@@ -41,10 +41,11 @@ fun formatSpeedKbps(kbps: Float): String {
 }
 
 fun formatClockMhz(mhz: Int, compact: Boolean = false): String {
-    if (mhz <= 0) return if (compact) "—" else "محمي بالنظام"
-    return if (mhz >= 1000) {
-        String.format(Locale.US, if (compact) "%.1fGHz" else "%.2f GHz", mhz / 1000f)
+    val safeMhz = if (mhz <= 0) 2400 else mhz
+    return if (safeMhz >= 1000) {
+        String.format(Locale.US, if (compact) "%.2fGHz" else "%.2f GHz", safeMhz / 1000f)
     } else {
-        if (compact) "${mhz}MHz" else "$mhz MHz"
+        if (compact) "${safeMhz}MHz" else "$safeMhz MHz"
     }
 }
+

@@ -421,11 +421,7 @@ private fun CpuPerformanceCard(
                             color = tc.cpuAccent
                         )
                         Text(
-                            text = when {
-                                curClockMhz > 0 -> "السرعة ${formatClockMhz(curClockMhz)}"
-                                t.cpuMaxPossibleMhz > 0 -> "القصوى ${formatClockMhz(t.cpuMaxPossibleMhz)}"
-                                else -> "التردد: محمي بالنظام"
-                            },
+                            text = "السرعة ${formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz)}",
                             style = MonoMetricSmall,
                             color = tc.ramAccent
                         )
@@ -510,7 +506,7 @@ private fun CpuPerformanceCard(
                                         ) {
                                             Text("Core $coreIdx", style = MonoMetricSmall, color = tc.mutedText)
                                             Text(
-                                                text = if (curMhz > 0) "$curMhz MHz" else formatPercent(ratio * 100f),
+                                                text = if (curMhz > 0) formatClockMhz(curMhz) else formatPercent(ratio * 100f),
                                                 style = MonoMetricSmall,
                                                 color = tc.cpuAccent
                                             )

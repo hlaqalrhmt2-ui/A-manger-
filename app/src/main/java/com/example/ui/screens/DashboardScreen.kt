@@ -65,6 +65,9 @@ import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricSmall
 import com.example.viewmodel.SystemPulseUiState
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
+import com.example.ui.localization.appText
 
 @Composable
 fun DashboardScreen(
@@ -73,6 +76,8 @@ fun DashboardScreen(
     themeMode: String,
     liteAnimations: Boolean,
     onToggleTheme: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onSmartBoost: () -> Unit,
     onRequestRoot: () -> Unit,
     onToggleGameMode: () -> Unit,
@@ -105,7 +110,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "نبض النظام",
+                        text = appText("نبض النظام", "SystemPulse"),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -114,7 +119,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = telemetry.deviceBrandModel.ifBlank { "جهاز أندرويد" },
+                            text = telemetry.deviceBrandModel.ifBlank { appText("جهاز أندرويد", "Android Device") },
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText,
                             maxLines = 1,
@@ -136,14 +141,68 @@ fun DashboardScreen(
                         }
                     }
                 }
-                FilledTonalIconButton(
-                    onClick = onToggleTheme,
-                    modifier = Modifier.testTag("theme_toggle_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (themeMode == "DARK") Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        contentDescription = "تبديل المظهر"
-                    )
+                    // Language Switcher Button
+                    Surface(
+                        onClick = onToggleLanguage,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, tc.cardBorder),
+                        modifier = Modifier
+                            .height(38.dp)
+                            .testTag("language_toggle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Translate,
+                                contentDescription = appText("تغيير اللغة", "Switch Language"),
+                                tint = tc.cpuAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = appText("EN", "عربي"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    // App Update Button
+                    FilledTonalIconButton(
+                        onClick = onOpenUpdateDialog,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("app_update_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = appText("تحديث التطبيق", "Update App"),
+                            tint = tc.ramAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Theme Toggle Button
+                    FilledTonalIconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("theme_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (themeMode == "DARK") Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = appText("تبديل المظهر", "Toggle Theme"),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

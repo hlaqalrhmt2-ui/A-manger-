@@ -148,6 +148,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = GameGraphicsConfig()
     )
 
+    val appLanguage: StateFlow<String> = prefs.appLanguage.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "ARABIC"
+    )
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    fun openUpdateDialog() {
+        _showUpdateDialog.value = true
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun toggleAppLanguage() {
+        viewModelScope.launch {
+            val current = appLanguage.value
+            val next = if (current.equals("ENGLISH", ignoreCase = true)) "ARABIC" else "ENGLISH"
+            prefs.setAppLanguage(next)
+        }
+    }
+
+    fun setAppLanguage(lang: String) {
+        viewModelScope.launch {
+            prefs.setAppLanguage(lang)
+        }
+    }
+
     private var latestProtected: Set<String> = emptySet()
     private var latestRestricted: Set<String> = emptySet()
     private var latestCustomGames: Set<String> = emptySet()

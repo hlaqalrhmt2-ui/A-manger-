@@ -75,6 +75,11 @@ import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.PerformanceScreen
 import com.example.ui.screens.TaskManagerScreen
 import com.example.ui.screens.ToolsScreen
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.localization.AppLanguage
+import com.example.ui.localization.LocalAppLanguage
+import com.example.ui.localization.appText
+import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.SystemPulseTheme
 import com.example.viewmodel.MainViewModel
@@ -93,6 +98,8 @@ class MainActivity : ComponentActivity() {
             val liteAnimations by viewModel.liteAnimations.collectAsStateWithLifecycle()
             val thermalAlertConfig by viewModel.thermalAlertConfig.collectAsStateWithLifecycle()
             val antiLagConfig by viewModel.antiLagConfig.collectAsStateWithLifecycle()
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+            val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
 
             // Refresh permissions & apps whenever returning from Android System Settings
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -132,9 +139,15 @@ class MainActivity : ComponentActivity() {
                 window.attributes = lp
             }
 
-            // Enforce RTL Arabic layout cleanly across all screens
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            val activeLayoutDirection = getLayoutDirectionForLanguage(appLanguage)
+
+            // Dynamic layout direction flipping cleanly between RTL (Arabic) and LTR (English)
+            CompositionLocalProvider(
+                LocalLayoutDirection provides activeLayoutDirection,
+                LocalAppLanguage provides AppLanguage.fromString(appLanguage)
+            ) {
                 SystemPulseTheme(themeMode = themeMode) {
+                    val tc = LocalTelemetryColors.current
                     SystemPulseAppShell(
                         viewModel = viewModel,
                         uiState = uiState,
@@ -145,6 +158,11 @@ class MainActivity : ComponentActivity() {
                         antiLagConfig = antiLagConfig,
                         themeMode = themeMode,
                         liteAnimations = liteAnimations
+                    )
+                    AppUpdateDialog(
+                        isOpen = showUpdateDialog,
+                        onDismiss = { viewModel.dismissUpdateDialog() },
+                        tc = tc
                     )
                 }
             }
@@ -179,16 +197,14 @@ private fun SystemPulseAppShell(
         viewModel.selectTab(MainTab.DASHBOARD)
     }
 
-    val navItems = remember {
-        listOf(
-            Triple(MainTab.DASHBOARD, "الرئيسية", Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
-            Triple(MainTab.PERFORMANCE, "الأداء", Icons.Rounded.Speed to Icons.Outlined.Speed),
-            Triple(MainTab.TASK_MANAGER, "المهام", Icons.Rounded.Dns to Icons.Outlined.Dns),
-            Triple(MainTab.GAMES, "الألعاب", Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
-            Triple(MainTab.TOOLS, "الأدوات", Icons.Rounded.Tune to Icons.Outlined.Tune),
-            Triple(MainTab.CLEANER, "التنظيف", Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
-        )
-    }
+    val navItems = listOf(
+        Triple(MainTab.DASHBOARD, appText("الرئيسية", "Dashboard"), Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
+        Triple(MainTab.PERFORMANCE, appText("الأداء", "Performance"), Icons.Rounded.Speed to Icons.Outlined.Speed),
+        Triple(MainTab.TASK_MANAGER, appText("المهام", "Tasks"), Icons.Rounded.Dns to Icons.Outlined.Dns),
+        Triple(MainTab.GAMES, appText("الألعاب", "Gaming"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
+        Triple(MainTab.TOOLS, appText("الأدوات", "Tools"), Icons.Rounded.Tune to Icons.Outlined.Tune),
+        Triple(MainTab.CLEANER, appText("التنظيف", "Cleaner"), Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
+    )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
@@ -316,6 +332,8 @@ private fun SystemPulseAppShell(
                             onToggleTheme = {
                                 viewModel.setThemeMode(if (themeMode == "DARK") "LIGHT" else "DARK")
                             },
+                            onToggleLanguage = { viewModel.toggleAppLanguage() },
+                            onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
@@ -447,7 +465,8 @@ private fun SystemPulseAppShell(
                             onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
                             onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
                             onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
-                            onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() }
+                            onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() },
+                            onOpenUpdateDialog = { viewModel.openUpdateDialog() }
                         )
 
                         MainTab.CLEANER -> CleanerScreen(

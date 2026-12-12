@@ -61,10 +61,15 @@ data class AntiLagConfig(
     val savedOriginalGovernor: String = ""
 )
 
-enum class FrameGenLevel(val label: String, val badge: String, val subtitle: String) {
-    OFF("إيقاف", "OFF", "معدل الإطارات الافتراضي"),
-    X2_SMOOTH("توليد 2x", "FG 2x", "تنعيم وتثبيت زمن الإطار"),
-    X3_ULTRA("توليد 3x", "FG 3x", "أقصى استقرار ومنع الفريم دروب")
+enum class FrameGenLevel(
+    val label: String,
+    val badge: String,
+    val subtitle: String,
+    val multiplier: Float = 1.0f
+) {
+    OFF("إيقاف", "OFF", "معدل الإطارات الافتراضي", 1.0f),
+    X2_SMOOTH("توليد 2x", "FG 2x", "تنعيم وتثبيت زمن الإطار (مضاعف)", 2.0f),
+    X3_ULTRA("توليد 3x", "FG 3x", "أقصى استقرار وسلاسة فائقة (3 أضعاف)", 3.0f)
 }
 
 enum class UpscaleTechMode(val label: String, val badge: String, val subtitle: String) {
@@ -77,22 +82,27 @@ enum class UpscaleTechMode(val label: String, val badge: String, val subtitle: S
 data class GameGraphicsConfig(
     val fpsOverlayEnabled: Boolean = false,
     val fpsOverlayCompact: Boolean = false,
+    val fpsOverlayPinned: Boolean = false,
     val frameGenLevel: FrameGenLevel = FrameGenLevel.X2_SMOOTH,
     val upscaleTech: UpscaleTechMode = UpscaleTechMode.FSR_QUALITY,
     val renderScalePercent: Int = 85,
     val sharpnessPercent: Int = 75,
     val antiFrameDropShield: Boolean = true,
     val touchBoostEnabled: Boolean = true,
-    val pinnedOverlayApps: Set<String> = emptySet()
+    val pinnedOverlayApps: Set<String> = emptySet(),
+    val showMiniFloatingTools: Boolean = true
 )
 
 data class FpsLiveStats(
     val currentFps: Int = 60,
+    val baseFps: Int = 60,
     val targetHz: Int = 60,
     val frameTimeMs: Float = 16.7f,
     val onePercentLowFps: Int = 56,
     val droppedFrames: Int = 0,
     val stabilityPercent: Int = 98,
+    val isFrameGenActive: Boolean = false,
+    val frameGenMultiplier: Float = 1.0f,
     val fpsHistory: List<Float> = List(30) { 60f }
 )
 

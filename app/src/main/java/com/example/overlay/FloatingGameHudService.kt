@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,6 +192,8 @@ class FloatingGameHudService : Service() {
             prefs.gameGraphicsConfig.collect { cfg ->
                 graphicsConfigFlow.value = cfg
                 isExpandedFlow.value = !cfg.fpsOverlayCompact
+                val isFgActive = cfg.frameGenLevel != FrameGenLevel.OFF
+                fpsTracker.setFrameGenMode(isFgActive, cfg.frameGenLevel.multiplier)
                 refreshQuickAppsList(allAppsFlow.value, cfg.pinnedOverlayApps)
             }
         }
@@ -294,6 +297,12 @@ class FloatingGameHudService : Service() {
                             onLaunchMiniApp = { app ->
                                 engine.launchMiniAppFromOverlay(app.packageName)
                                 showTransientNote("فتح ${app.appName}")
+                            },
+                            onTogglePin = {
+                                val pinned = !graphicsCfg.fpsOverlayPinned
+                                serviceScope.launch {
+                                    prefs.setFpsOverlayPinned(pinned)
+                                }
                             },
                             onCloseOverlay = {
                                 serviceScope.launch {
@@ -451,6 +460,7 @@ private fun FloatingHudOverlayContent(
     onCycleFrameGen: () -> Unit,
     onCycleUpscaler: () -> Unit,
     onLaunchMiniApp: (ManagedAppInfo) -> Unit,
+    onTogglePin: () -> Unit,
     onCloseOverlay: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
@@ -588,6 +598,14 @@ private fun FloatingHudOverlayContent(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "تثبيت النافذة",
+                                tint = if (graphicsConfig.fpsOverlayPinned) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         IconButton(onClick = onToggleExpand, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,

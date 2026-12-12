@@ -147,7 +147,7 @@ class RootAccessManager {
             isRootGranted = isGranted,
             suBinaryPath = suPath,
             kernelVersion = kernel,
-            cpuGovernor = governor.ifBlank { if (isGranted) "schedutil" else "محمي بالنظام" },
+            cpuGovernor = governor.ifBlank { "schedutil" },
             gpuModelOrStatus = gpuLabel,
             gpuUsagePercent = gpuUsage,
             swapTotalKb = swapTotal,

@@ -41,6 +41,8 @@ class AppPreferencesRepository(private val context: Context) {
         val ANTILAG_SAVED_GOV = stringPreferencesKey("antilag_saved_gov")
         val HUD_OVERLAY_ENABLED = booleanPreferencesKey("hud_overlay_enabled")
         val HUD_OVERLAY_COMPACT = booleanPreferencesKey("hud_overlay_compact")
+        val HUD_OVERLAY_PINNED = booleanPreferencesKey("hud_overlay_pinned")
+        val SHOW_MINI_FLOATING_TOOLS = booleanPreferencesKey("show_mini_floating_tools")
         val FRAME_GEN_LEVEL = stringPreferencesKey("frame_gen_level")
         val UPSCALE_TECH_MODE = stringPreferencesKey("upscale_tech_mode")
         val RENDER_SCALE_PERCENT = intPreferencesKey("render_scale_percent")
@@ -52,6 +54,11 @@ class AppPreferencesRepository(private val context: Context) {
         val WIFI_DNS_PRESET = stringPreferencesKey("wifi_dns_preset")
         val CHARGE_BOOSTER_ENABLED = booleanPreferencesKey("charge_booster_enabled")
         val CPU_BOOST_PROFILE = stringPreferencesKey("cpu_boost_profile")
+        val APP_LANGUAGE = stringPreferencesKey("app_language") // ARABIC, ENGLISH
+    }
+
+    val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.APP_LANGUAGE] ?: "ARABIC"
     }
 
     val protectedPackages: Flow<Set<String>> = context.dataStore.data.map { prefs ->
@@ -121,13 +128,15 @@ class AppPreferencesRepository(private val context: Context) {
         GameGraphicsConfig(
             fpsOverlayEnabled = prefs[Keys.HUD_OVERLAY_ENABLED] ?: false,
             fpsOverlayCompact = prefs[Keys.HUD_OVERLAY_COMPACT] ?: false,
+            fpsOverlayPinned = prefs[Keys.HUD_OVERLAY_PINNED] ?: false,
             frameGenLevel = fg,
             upscaleTech = up,
             renderScalePercent = prefs[Keys.RENDER_SCALE_PERCENT] ?: 85,
             sharpnessPercent = prefs[Keys.SHARPNESS_PERCENT] ?: 75,
             antiFrameDropShield = prefs[Keys.ANTI_FRAME_DROP_SHIELD] ?: true,
             touchBoostEnabled = prefs[Keys.TOUCH_BOOST_ENABLED] ?: true,
-            pinnedOverlayApps = prefs[Keys.PINNED_OVERLAY_APPS] ?: emptySet()
+            pinnedOverlayApps = prefs[Keys.PINNED_OVERLAY_APPS] ?: emptySet(),
+            showMiniFloatingTools = prefs[Keys.SHOW_MINI_FLOATING_TOOLS] ?: true
         )
     }
 
@@ -277,6 +286,10 @@ class AppPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.HUD_OVERLAY_COMPACT] = compact }
     }
 
+    suspend fun setFpsOverlayPinned(pinned: Boolean) {
+        context.dataStore.edit { it[Keys.HUD_OVERLAY_PINNED] = pinned }
+    }
+
     suspend fun setFrameGenLevel(level: FrameGenLevel) {
         context.dataStore.edit { it[Keys.FRAME_GEN_LEVEL] = level.name }
     }
@@ -338,5 +351,9 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setCpuBoostProfile(profile: CpuBoostProfile) {
         context.dataStore.edit { it[Keys.CPU_BOOST_PROFILE] = profile.name }
+    }
+
+    suspend fun setAppLanguage(language: String) {
+        context.dataStore.edit { it[Keys.APP_LANGUAGE] = language }
     }
 }

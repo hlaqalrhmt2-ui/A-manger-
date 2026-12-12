@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.SystemUpdate
+import com.example.ui.localization.appText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -112,6 +114,7 @@ fun ToolsScreen(
     onToggleChargeBooster: (Boolean) -> Unit,
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
     onBoostCpuSpeedNow: () -> Unit,
+    onOpenUpdateDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Background, 1 = Advanced, 2 = Wi-Fi, 3 = Charger
@@ -176,7 +179,8 @@ fun ToolsScreen(
                 onRunBenchmark = onRunBenchmark,
                 onRunThermalCooler = onRunThermalCooler,
                 onSelectCpuBoostProfile = onSelectCpuBoostProfile,
-                onBoostCpuSpeedNow = onBoostCpuSpeedNow
+                onBoostCpuSpeedNow = onBoostCpuSpeedNow,
+                onOpenUpdateDialog = onOpenUpdateDialog
             )
             2 -> WifiDoctorSection(
                 uiState = uiState,
@@ -393,7 +397,8 @@ private fun AdvancedToolboxSection(
     onRunBenchmark: () -> Unit,
     onRunThermalCooler: () -> Unit,
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
-    onBoostCpuSpeedNow: () -> Unit
+    onBoostCpuSpeedNow: () -> Unit,
+    onOpenUpdateDialog: () -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     val t = uiState.telemetry
@@ -409,6 +414,63 @@ private fun AdvancedToolboxSection(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // App Updates Card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tc.ramAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = tc.ramAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = appText("تحديث التطبيق والإصدارات", "App Updates & Releases"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = appText("الإصدار v1.4.0 • فحص التحديثات وتنزيل APK", "Version v1.4.0 • Check updates & download APK"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onOpenUpdateDialog,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("tools_check_update_button")
+                    ) {
+                        Text(appText("فحص", "Check"))
+                    }
+                }
+            }
+        }
+
         // 0. CPU Speed Booster Card
         item {
             CpuSpeedBoosterCard(

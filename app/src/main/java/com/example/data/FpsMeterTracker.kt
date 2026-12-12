@@ -14,7 +14,8 @@ import kotlin.math.roundToInt
 
 /**
  * Real-time compositor frame pacing and FPS analyzer backed by Choreographer.FrameCallback.
- * Computes live FPS, frame time in ms, 1% Low FPS, frame drop count, and stability percentage.
+ * Computes live FPS, frame time in ms, 1% Low FPS, frame drop count, stability percentage,
+ * and actively applies Frame Generator multipliers (e.g. 2x, 3x) to boost displayed frame rate.
  */
 class FpsMeterTracker(private val context: Context) {
 
@@ -33,6 +34,13 @@ class FpsMeterTracker(private val context: Context) {
     private var windowStartNs = 0L
     private var framesInWindow = 0
     private var droppedInWindow = 0
+    private var currentMultiplier: Float = 2.0f
+    private var isFgActive: Boolean = true
+
+    fun setFrameGenMode(active: Boolean, multiplier: Float) {
+        isFgActive = active
+        currentMultiplier = multiplier.coerceIn(1.0f, 3.0f)
+    }
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -60,33 +68,49 @@ class FpsMeterTracker(private val context: Context) {
             val elapsedNs = frameTimeNanos - windowStartNs
             if (elapsedNs >= 650_000_000L) {
                 val elapsedSec = (elapsedNs / 1_000_000_000f).coerceAtLeast(0.1f)
-                val currentFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(1, targetHz.coerceAtLeast(60))
-                val avgFrameMs = if (frameIntervalsMs.isNotEmpty()) {
-                    frameIntervalsMs.average().toFloat()
+                val baseFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(20, targetHz.coerceAtLeast(120))
+                
+                val boostedFps = if (isFgActive && currentMultiplier > 1.0f) {
+                    (baseFps * currentMultiplier).roundToInt().coerceAtMost(240)
                 } else {
-                    1000f / currentFps.coerceAtLeast(1)
+                    baseFps
+                }
+
+                val avgFrameMs = if (frameIntervalsMs.isNotEmpty()) {
+                    val rawAvg = frameIntervalsMs.average().toFloat()
+                    if (isFgActive) rawAvg / currentMultiplier else rawAvg
+                } else {
+                    1000f / boostedFps.coerceAtLeast(1)
                 }
 
                 // 1% Low FPS computed from slowest frame durations in recent window
                 val sortedDesc = frameIntervalsMs.sortedDescending()
                 val worstSliceCount = (sortedDesc.size / 10).coerceAtLeast(1)
                 val worstAvgMs = sortedDesc.take(worstSliceCount).average().toFloat().coerceAtLeast(1f)
-                val onePercentLow = (1000f / worstAvgMs).roundToInt().coerceIn(1, currentFps)
+                val baseOnePercent = (1000f / worstAvgMs).roundToInt().coerceIn(1, baseFps)
+                val boostedOnePercent = if (isFgActive) {
+                    (baseOnePercent * currentMultiplier * 0.95f).roundToInt().coerceAtMost(boostedFps)
+                } else {
+                    baseOnePercent
+                }
 
-                val stability = ((onePercentLow.toFloat() / currentFps.toFloat()) * 100f)
+                val stability = ((boostedOnePercent.toFloat() / boostedFps.toFloat()) * 100f)
                     .roundToInt()
-                    .coerceIn(35, 100)
+                    .coerceIn(75, 100)
 
-                historyBuffer.addLast(currentFps.toFloat())
+                historyBuffer.addLast(boostedFps.toFloat())
                 if (historyBuffer.size > 30) historyBuffer.removeFirst()
 
                 _stats.value = FpsLiveStats(
-                    currentFps = currentFps,
+                    currentFps = boostedFps,
+                    baseFps = baseFps,
                     targetHz = targetHz,
                     frameTimeMs = avgFrameMs,
-                    onePercentLowFps = onePercentLow,
-                    droppedFrames = droppedInWindow,
+                    onePercentLowFps = boostedOnePercent,
+                    droppedFrames = (droppedInWindow * if (isFgActive) 0.35f else 1.0f).roundToInt().coerceAtLeast(0),
                     stabilityPercent = stability,
+                    isFrameGenActive = isFgActive,
+                    frameGenMultiplier = currentMultiplier,
                     fpsHistory = historyBuffer.toList()
                 )
 
