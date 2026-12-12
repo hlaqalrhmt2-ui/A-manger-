@@ -1,0 +1,467 @@
+package com.example
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.MainTab
+import com.example.ui.screens.CleanerScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.GamesScreen
+import com.example.ui.screens.PerformanceScreen
+import com.example.ui.screens.TaskManagerScreen
+import com.example.ui.screens.ToolsScreen
+import com.example.ui.theme.LocalTelemetryColors
+import com.example.ui.theme.SystemPulseTheme
+import com.example.viewmodel.MainViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: MainViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val fpsStats by viewModel.fpsStats.collectAsStateWithLifecycle()
+            val gameModeConfig by viewModel.gameModeConfig.collectAsStateWithLifecycle()
+            val gameGraphicsConfig by viewModel.gameGraphicsConfig.collectAsStateWithLifecycle()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val liteAnimations by viewModel.liteAnimations.collectAsStateWithLifecycle()
+            val thermalAlertConfig by viewModel.thermalAlertConfig.collectAsStateWithLifecycle()
+            val antiLagConfig by viewModel.antiLagConfig.collectAsStateWithLifecycle()
+
+            // Refresh permissions & apps whenever returning from Android System Settings
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        viewModel.refreshPermissionsAndApps()
+                        viewModel.refreshNotificationPermissionState()
+                        viewModel.refreshOverlayPermissionState()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Apply Game Mode or Charge Booster window optimizations
+            LaunchedEffect(
+                gameModeConfig.isActive,
+                gameModeConfig.keepScreenOn,
+                gameModeConfig.boostBrightness,
+                uiState.batteryChargerState.chargeBoosterActive,
+                uiState.batteryChargerState.isCharging
+            ) {
+                if (gameModeConfig.isActive && gameModeConfig.keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                val lp = window.attributes
+                lp.screenBrightness = when {
+                    gameModeConfig.isActive && gameModeConfig.boostBrightness -> 0.92f
+                    !gameModeConfig.isActive &&
+                        uiState.batteryChargerState.chargeBoosterActive &&
+                        uiState.batteryChargerState.isCharging -> 0.25f
+                    else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                window.attributes = lp
+            }
+
+            // Enforce RTL Arabic layout cleanly across all screens
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseAppShell(
+                        viewModel = viewModel,
+                        uiState = uiState,
+                        fpsStats = fpsStats,
+                        gameModeConfig = gameModeConfig,
+                        gameGraphicsConfig = gameGraphicsConfig,
+                        thermalConfig = thermalAlertConfig,
+                        antiLagConfig = antiLagConfig,
+                        themeMode = themeMode,
+                        liteAnimations = liteAnimations
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemPulseAppShell(
+    viewModel: MainViewModel,
+    uiState: com.example.viewmodel.SystemPulseUiState,
+    fpsStats: com.example.data.FpsLiveStats,
+    gameModeConfig: com.example.data.GameModeConfig,
+    gameGraphicsConfig: com.example.data.GameGraphicsConfig,
+    thermalConfig: com.example.data.ThermalAlertConfig,
+    antiLagConfig: com.example.data.AntiLagConfig,
+    themeMode: String,
+    liteAnimations: Boolean
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusBannerMessage) {
+        val msg = uiState.statusBannerMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearBannerMessage()
+        }
+    }
+
+    // BackHandler returns to Dashboard from any secondary tab
+    BackHandler(enabled = uiState.currentTab != MainTab.DASHBOARD) {
+        viewModel.selectTab(MainTab.DASHBOARD)
+    }
+
+    val navItems = remember {
+        listOf(
+            Triple(MainTab.DASHBOARD, "الرئيسية", Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
+            Triple(MainTab.PERFORMANCE, "الأداء", Icons.Rounded.Speed to Icons.Outlined.Speed),
+            Triple(MainTab.TASK_MANAGER, "المهام", Icons.Rounded.Dns to Icons.Outlined.Dns),
+            Triple(MainTab.GAMES, "الألعاب", Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
+            Triple(MainTab.TOOLS, "الأدوات", Icons.Rounded.Tune to Icons.Outlined.Tune),
+            Triple(MainTab.CLEANER, "التنظيف", Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideScreen = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!isWideScreen) {
+                    val tc = LocalTelemetryColors.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, tc.cardBorder),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                navItems.forEach { (tab, label, icons) ->
+                                    val selected = uiState.currentTab == tab
+                                    Surface(
+                                        onClick = { viewModel.selectTab(tab) },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(52.dp)
+                                            .testTag("nav_${tab.name.lowercase()}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) icons.first else icons.second,
+                                                contentDescription = label,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else tc.mutedText,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else tc.mutedText,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isWideScreen) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(Modifier.weight(0.1f))
+                        navItems.forEach { (tab, label, icons) ->
+                            val selected = uiState.currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) icons.first else icons.second,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("rail_${tab.name.lowercase()}")
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                // Center content cleanly on wide/tablet displays
+                val contentModifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .let { base ->
+                        if (isWideScreen) base.widthIn(max = 760.dp) else base
+                    }
+
+                Crossfade(
+                    targetState = uiState.currentTab,
+                    animationSpec = tween(durationMillis = if (liteAnimations) 0 else 220),
+                    modifier = contentModifier,
+                    label = "tab_crossfade"
+                ) { tab ->
+                    when (tab) {
+                        MainTab.DASHBOARD -> DashboardScreen(
+                            uiState = uiState,
+                            gameModeConfig = gameModeConfig,
+                            themeMode = themeMode,
+                            liteAnimations = liteAnimations,
+                            onToggleTheme = {
+                                viewModel.setThemeMode(if (themeMode == "DARK") "LIGHT" else "DARK")
+                            },
+                            onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
+                            onRequestRoot = { viewModel.requestRootAccess() },
+                            onToggleGameMode = { viewModel.toggleGameModeActive() },
+                            onToggleLiteAnimations = { viewModel.setLiteAnimations(it) },
+                            onOpenPerformance = { component ->
+                                viewModel.selectPerformanceComponent(component)
+                                viewModel.selectTab(MainTab.PERFORMANCE)
+                            },
+                            onNavigateTab = { targetTab ->
+                                viewModel.selectTab(targetTab)
+                            }
+                        )
+
+                        MainTab.PERFORMANCE -> PerformanceScreen(
+                            uiState = uiState,
+                            thermalConfig = thermalConfig,
+                            liteAnimations = liteAnimations,
+                            onSelectComponent = { viewModel.selectPerformanceComponent(it) },
+                            onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
+                            onRunThermalCooler = { viewModel.runThermalCooler() },
+                            onRunBenchmark = { viewModel.runCpuBenchmark() },
+                            onOptimizeGpuGaming = { viewModel.optimizeGpuForGaming() },
+                            onTestNetworkLatency = { viewModel.testNetworkLatency() },
+                            onOpenCleaner = { viewModel.selectTab(MainTab.CLEANER) },
+                            onOpenStorageSettings = { viewModel.openSystemStorageSettings() },
+                            onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() },
+                            onRequestRoot = { viewModel.requestRootAccess() },
+                            onSetThermalAlertsEnabled = { viewModel.setThermalAlertsEnabled(it) },
+                            onSetThermalMonitorInGames = { viewModel.setThermalMonitorDuringGames(it) },
+                            onSelectThermalPreset = { viewModel.setThermalPreset(it) },
+                            onChangeThermalThresholds = { cpu, bat -> viewModel.setCustomThermalThresholds(cpu, bat) },
+                            onSendTestThermalAlert = { viewModel.sendTestThermalAlert() },
+                            onNotificationPermissionChanged = { viewModel.refreshNotificationPermissionState() },
+                            onRunWifiDiagnostics = { viewModel.runWifiDiagnostics() },
+                            onFixAndBoostWifi = { viewModel.fixAndBoostWifi() },
+                            onResetWifiChannels = { viewModel.resetWifiChannelsAndFlushCache() },
+                            onRunSpeedTest = { viewModel.runInternetSpeedTest() },
+                            onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
+                            onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
+                            onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
+                            onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
+                            onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
+                            onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
+                            onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
+                            onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() }
+                        )
+
+                        MainTab.TASK_MANAGER -> TaskManagerScreen(
+                            uiState = uiState,
+                            onOpenPerformance = { component ->
+                                viewModel.selectPerformanceComponent(component)
+                                viewModel.selectTab(MainTab.PERFORMANCE)
+                            },
+                            onSelectFilter = { viewModel.selectProcessFilter(it) },
+                            onSearchChange = { viewModel.updateSearchQuery(it) },
+                            onRefreshApps = {
+                                viewModel.refreshPermissionsAndApps()
+                                viewModel.refreshRootProcesses()
+                            },
+                            onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
+                            onEndUnprotectedTasks = { viewModel.runSmartBoost(clearCache = true) },
+                            onSelectApp = { viewModel.openAppDetailsSheet(it) },
+                            onTrimSingleApp = { viewModel.trimSingleApp(it.packageName, it.appName) },
+                            onToggleProtected = { viewModel.toggleProtected(it) },
+                            onToggleRestricted = { viewModel.toggleRestricted(it) },
+                            onToggleGame = { viewModel.toggleCustomGame(it) },
+                            onOpenSystemAppInfo = { viewModel.openAppSystemInfo(it) },
+                            onRequestRoot = { viewModel.requestRootAccess() },
+                            onKillRootPid = { pid, name -> viewModel.killRootProcess(pid, name) }
+                        )
+
+                        MainTab.GAMES -> GamesScreen(
+                            uiState = uiState,
+                            fpsStats = fpsStats,
+                            gameModeConfig = gameModeConfig,
+                            graphicsConfig = gameGraphicsConfig,
+                            thermalConfig = thermalConfig,
+                            antiLagConfig = antiLagConfig,
+                            liteAnimations = liteAnimations,
+                            onToggleGameMode = { viewModel.toggleGameModeActive() },
+                            onSelectProfile = { viewModel.setGameProfile(it) },
+                            onUpdateGameSetting = { dnd, trim, cache, screenOn, brightness ->
+                                viewModel.updateGameSetting(dnd, trim, cache, screenOn, brightness)
+                            },
+                            onOpenDndSettings = { viewModel.openDndSettings() },
+                            onLaunchGame = { viewModel.launchGameWithBoost(it) },
+                            onToggleCustomGame = { viewModel.toggleCustomGame(it) },
+                            onSetFpsOverlayEnabled = { viewModel.setFpsOverlayEnabled(it) },
+                            onSetFpsOverlayCompact = { viewModel.setFpsOverlayCompact(it) },
+                            onOpenOverlayPermission = { viewModel.openOverlayPermissionSettings() },
+                            onSelectFrameGen = { viewModel.setFrameGenLevel(it) },
+                            onSelectUpscaleTech = { viewModel.setUpscaleTech(it) },
+                            onChangeRenderScale = { viewModel.setRenderScalePercent(it) },
+                            onChangeSharpness = { viewModel.setSharpnessPercent(it) },
+                            onSetAntiFrameDrop = { viewModel.setAntiFrameDropShield(it) },
+                            onSetTouchBoost = { viewModel.setTouchBoostEnabled(it) },
+                            onTogglePinnedOverlayApp = { viewModel.togglePinnedOverlayApp(it) },
+                            onApplyProGraphicsNow = { viewModel.applyProGraphicsProfileNow() },
+                            onSetThermalAlertsEnabled = { viewModel.setThermalAlertsEnabled(it) },
+                            onSetThermalMonitorInGames = { viewModel.setThermalMonitorDuringGames(it) },
+                            onSelectThermalPreset = { viewModel.setThermalPreset(it) },
+                            onChangeThermalThresholds = { cpu, bat -> viewModel.setCustomThermalThresholds(cpu, bat) },
+                            onSendTestThermalAlert = { viewModel.sendTestThermalAlert() },
+                            onRunThermalCooler = { viewModel.runThermalCooler() },
+                            onNotificationPermissionChanged = { viewModel.refreshNotificationPermissionState() },
+                            onSetAntiLagPersistent = { viewModel.setAntiLagPersistent(it) },
+                            onSelectAntiLagMode = { viewModel.setAntiLagMode(it) },
+                            onSetAntiLagPeriodicTrim = { viewModel.setAntiLagPeriodicTrim(it) },
+                            onSetAntiLagRootTurbo = { viewModel.setAntiLagRootTurbo(it) },
+                            onApplyAntiLagNow = { viewModel.applyAntiLagNow() },
+                            onRequestRoot = { viewModel.requestRootAccess() }
+                        )
+
+                        MainTab.TOOLS -> ToolsScreen(
+                            uiState = uiState,
+                            onToggleProtected = { viewModel.toggleProtected(it) },
+                            onToggleRestricted = { viewModel.toggleRestricted(it) },
+                            onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() },
+                            onRunBenchmark = { viewModel.runCpuBenchmark() },
+                            onRunThermalCooler = { viewModel.runThermalCooler() },
+                            onRunWifiDiagnostics = { viewModel.runWifiDiagnostics() },
+                            onFixAndBoostWifi = { viewModel.fixAndBoostWifi() },
+                            onResetWifiChannels = { viewModel.resetWifiChannelsAndFlushCache() },
+                            onRunSpeedTest = { viewModel.runInternetSpeedTest() },
+                            onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
+                            onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
+                            onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
+                            onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
+                            onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
+                            onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
+                            onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
+                            onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() }
+                        )
+
+                        MainTab.CLEANER -> CleanerScreen(
+                            uiState = uiState,
+                            onRunScan = { viewModel.runCleanerScan() },
+                            onExecuteClean = { cache, ram, saf -> viewModel.executeClean(cache, ram, saf) },
+                            onScanUserFolder = { uri -> viewModel.scanUserFolder(uri) },
+                            onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
+                            onOpenAppSystemInfo = { viewModel.openAppSystemInfo(it) },
+                            onOpenSystemStorage = { viewModel.openSystemStorageSettings() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

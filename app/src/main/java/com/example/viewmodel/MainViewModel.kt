@@ -1,0 +1,1487 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AntiLagConfig
+import com.example.data.AntiLagMode
+import com.example.data.AppPreferencesRepository
+import com.example.data.BatteryChargerEngine
+import com.example.data.BatteryChargerState
+import com.example.data.BenchmarkResult
+import com.example.data.BoostOutcome
+import com.example.data.CleanScanResult
+import com.example.data.CpuBoostProfile
+import com.example.data.CpuSpeedBoostState
+import com.example.data.FpsLiveStats
+import com.example.data.FpsMeterTracker
+import com.example.data.FrameGenLevel
+import com.example.data.GameGraphicsConfig
+import com.example.data.GameModeConfig
+import com.example.data.GameModeProfile
+import com.example.data.HardwareDiagnosticItem
+import com.example.data.MainTab
+import com.example.data.ManagedAppInfo
+import com.example.data.OptimizationLogEntry
+import com.example.data.PerformanceComponent
+import com.example.data.RootProcessItem
+import com.example.data.SafJunkFile
+import com.example.data.SpeedTestState
+import com.example.data.SystemTelemetryEngine
+import com.example.data.TelemetrySnapshot
+import com.example.data.ThermalAlertConfig
+import com.example.data.ThermalPreset
+import com.example.data.ThermalSeverity
+import com.example.data.UpscaleTechMode
+import com.example.data.WifiDnsPreset
+import com.example.data.WifiHealthState
+import com.example.data.WifiOptimizerEngine
+import com.example.overlay.FloatingGameHudService
+import com.example.thermal.ThermalMonitorService
+import com.example.thermal.ThermalNotificationHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class ProcessFilter {
+    ALL,
+    ACTIVE,
+    GAMES,
+    PROTECTED,
+    RESTRICTED
+}
+
+data class SystemPulseUiState(
+    val currentTab: MainTab = MainTab.DASHBOARD,
+    val selectedPerfComponent: PerformanceComponent = PerformanceComponent.CPU,
+    val processFilter: ProcessFilter = ProcessFilter.ALL,
+    val searchQuery: String = "",
+    val telemetry: TelemetrySnapshot = TelemetrySnapshot(),
+    val apps: List<ManagedAppInfo> = emptyList(),
+    val isLoadingApps: Boolean = true,
+    val hasUsageAccess: Boolean = false,
+    val hasDndAccess: Boolean = false,
+    val cleanScan: CleanScanResult = CleanScanResult(),
+    val isBoosting: Boolean = false,
+    val lastBoostOutcome: BoostOutcome? = null,
+    val statusBannerMessage: String? = null,
+    val selectedAppForDetails: ManagedAppInfo? = null,
+    val isBenchmarking: Boolean = false,
+    val benchmarkResult: BenchmarkResult? = null,
+    val hardwareDiagnostics: List<HardwareDiagnosticItem> = emptyList(),
+    val optimizationLogs: List<OptimizationLogEntry> = emptyList(),
+    val isCooling: Boolean = false,
+    val isRequestingRoot: Boolean = false,
+    val rootProcesses: List<RootProcessItem> = emptyList(),
+    val isTestingNetwork: Boolean = false,
+    val networkLatencyMs: Int? = null,
+    val thermalSeverity: ThermalSeverity = ThermalSeverity.NORMAL,
+    val hasNotificationPermission: Boolean = true,
+    val hasOverlayPermission: Boolean = true,
+    val coolingEffectTrigger: Int = 0,
+    val coolTempOffsetC: Float = 0f,
+    val wifiState: WifiHealthState = WifiHealthState(),
+    val speedTestState: SpeedTestState = SpeedTestState(),
+    val batteryChargerState: BatteryChargerState = BatteryChargerState(),
+    val cpuBoostState: CpuSpeedBoostState = CpuSpeedBoostState()
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val engine = SystemTelemetryEngine(application)
+    private val wifiEngine = WifiOptimizerEngine(application, engine.rootAccessManager)
+    private val batteryEngine = BatteryChargerEngine(application, engine.rootAccessManager)
+    private val prefs = AppPreferencesRepository(application)
+    private val fpsTracker = FpsMeterTracker(application)
+
+    private val _uiState = MutableStateFlow(SystemPulseUiState())
+    val uiState: StateFlow<SystemPulseUiState> = _uiState.asStateFlow()
+
+    val fpsStats: StateFlow<FpsLiveStats> = fpsTracker.stats
+
+    val gameModeConfig: StateFlow<GameModeConfig> = prefs.gameModeConfig.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = GameModeConfig()
+    )
+
+    val themeMode: StateFlow<String> = prefs.themeMode.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = "DARK"
+    )
+
+    val liteAnimations: StateFlow<Boolean> = prefs.liteAnimations.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    val thermalAlertConfig: StateFlow<ThermalAlertConfig> = prefs.thermalAlertConfig.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ThermalAlertConfig()
+    )
+
+    val antiLagConfig: StateFlow<AntiLagConfig> = prefs.antiLagConfig.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AntiLagConfig()
+    )
+
+    val gameGraphicsConfig: StateFlow<GameGraphicsConfig> = prefs.gameGraphicsConfig.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = GameGraphicsConfig()
+    )
+
+    private var latestProtected: Set<String> = emptySet()
+    private var latestRestricted: Set<String> = emptySet()
+    private var latestCustomGames: Set<String> = emptySet()
+    private var latestThermalConfig: ThermalAlertConfig = ThermalAlertConfig()
+    private var latestWifiDnsPreset: WifiDnsPreset = WifiDnsPreset.CLOUDFLARE
+    private var latestChargeBoosterEnabled: Boolean = false
+    private var lastInAppAlertMs: Long = 0L
+
+    init {
+        ThermalNotificationHelper.ensureChannels(application)
+        fpsTracker.start()
+        observePreferences()
+        startLiveTelemetryLoop()
+        refreshPermissionsAndApps()
+        refreshOverlayPermissionState()
+        loadDiagnostics()
+    }
+
+    private fun observePreferences() {
+        viewModelScope.launch {
+            combine(
+                prefs.protectedPackages,
+                prefs.restrictedPackages,
+                prefs.customGamePackages
+            ) { prot, rest, games ->
+                Triple(prot, rest, games)
+            }.collect { (prot, rest, games) ->
+                latestProtected = prot
+                latestRestricted = rest
+                latestCustomGames = games
+                _uiState.update { state ->
+                    state.copy(
+                        apps = state.apps.map { app ->
+                            app.copy(
+                                isProtected = prot.contains(app.packageName),
+                                isRestricted = rest.contains(app.packageName),
+                                isGame = app.isGame || games.contains(app.packageName)
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                prefs.thermalAlertConfig,
+                prefs.gameModeConfig,
+                prefs.antiLagConfig,
+                prefs.gameGraphicsConfig
+            ) { thermalCfg, gameCfg, antiLagCfg, gfxCfg ->
+                listOf(thermalCfg, gameCfg, antiLagCfg, gfxCfg)
+            }.collect { values ->
+                val thermalCfg = values[0] as ThermalAlertConfig
+                val gameCfg = values[1] as GameModeConfig
+                val antiLagCfg = values[2] as AntiLagConfig
+                val gfxCfg = values[3] as GameGraphicsConfig
+                latestThermalConfig = thermalCfg
+                val shouldRunGuard =
+                    (gameCfg.isActive && thermalCfg.monitorDuringGames) ||
+                        antiLagCfg.persistentBackground
+                ThermalMonitorService.syncServiceState(getApplication(), shouldRunGuard)
+                FloatingGameHudService.syncOverlayState(getApplication(), gfxCfg.fpsOverlayEnabled)
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                prefs.wifiLowLatencyEnabled,
+                prefs.wifiDnsPreset,
+                prefs.chargeBoosterEnabled,
+                prefs.cpuBoostProfile
+            ) { lowLatency, dnsPreset, chargeBooster, cpuProfile ->
+                listOf(lowLatency, dnsPreset, chargeBooster, cpuProfile)
+            }.collect { values ->
+                val lowLatency = values[0] as Boolean
+                val dnsPreset = values[1] as WifiDnsPreset
+                val chargeBooster = values[2] as Boolean
+                val cpuProfile = values[3] as CpuBoostProfile
+                latestWifiDnsPreset = dnsPreset
+                latestChargeBoosterEnabled = chargeBooster
+                val lockHeld = withContext(Dispatchers.IO) {
+                    wifiEngine.setLowLatencyWifiLock(lowLatency)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        wifiState = state.wifiState.copy(
+                            lowLatencyLockActive = lockHeld,
+                            selectedDnsPreset = dnsPreset
+                        ),
+                        batteryChargerState = state.batteryChargerState.copy(
+                            chargeBoosterActive = chargeBooster
+                        ),
+                        cpuBoostState = state.cpuBoostState.copy(
+                            profile = cpuProfile,
+                            isBoostActive = cpuProfile != CpuBoostProfile.BALANCED
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startLiveTelemetryLoop() {
+        viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val snapshot = engine.readTelemetrySnapshot()
+                val usageGranted = engine.hasUsageStatsPermission()
+                val dndGranted = engine.hasNotificationPolicyAccess()
+                val notifGranted = ThermalNotificationHelper.hasNotificationPermission(getApplication())
+
+                val cfg = latestThermalConfig
+                val severity = when {
+                    snapshot.cpuTempCelsius >= cfg.cpuThresholdC ||
+                        snapshot.batteryTempCelsius >= cfg.batteryThresholdC -> ThermalSeverity.OVERHEAT
+                    snapshot.cpuTempCelsius >= (cfg.cpuThresholdC - 6) ||
+                        snapshot.batteryTempCelsius >= (cfg.batteryThresholdC - 3) -> ThermalSeverity.WARM
+                    else -> ThermalSeverity.NORMAL
+                }
+
+                if (severity == ThermalSeverity.OVERHEAT && cfg.alertsEnabled) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastInAppAlertMs >= 120_000L) {
+                        lastInAppAlertMs = now
+                        ThermalNotificationHelper.postOverheatAlertNotification(
+                            context = getApplication(),
+                            cpuTempC = snapshot.cpuTempCelsius,
+                            batteryTempC = snapshot.batteryTempCelsius,
+                            isTest = false
+                        )
+                    }
+                }
+
+                val wifiSnap = wifiEngine.readLiveWifiSnapshot(
+                    selectedDnsPreset = latestWifiDnsPreset,
+                    previous = _uiState.value.wifiState
+                )
+                val chargerSnap = batteryEngine.readBatteryChargerState(
+                    previous = _uiState.value.batteryChargerState,
+                    chargeBoosterActive = latestChargeBoosterEnabled
+                )
+
+                _uiState.update {
+                    it.copy(
+                        telemetry = snapshot,
+                        hasUsageAccess = usageGranted,
+                        hasDndAccess = dndGranted,
+                        hasNotificationPermission = notifGranted,
+                        thermalSeverity = severity,
+                        wifiState = wifiSnap,
+                        batteryChargerState = chargerSnap
+                    )
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun loadDiagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val diag = engine.readHardwareDiagnostics()
+            _uiState.update { it.copy(hardwareDiagnostics = diag) }
+        }
+    }
+
+    private fun appendOptimizationLog(title: String, detail: String, freedBytes: Long) {
+        _uiState.update { state ->
+            val entry = OptimizationLogEntry(
+                id = System.nanoTime(),
+                title = title,
+                detail = detail,
+                freedBytes = freedBytes
+            )
+            state.copy(optimizationLogs = (listOf(entry) + state.optimizationLogs).take(20))
+        }
+    }
+
+    fun refreshPermissionsAndApps() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingApps = true) }
+            val loaded = withContext(Dispatchers.IO) {
+                engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
+            }
+            val scan = withContext(Dispatchers.IO) {
+                engine.scanCleanableStorage(loaded)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    apps = loaded,
+                    cleanScan = scan.copy(
+                        safJunkFiles = state.cleanScan.safJunkFiles,
+                        safFolderLabel = state.cleanScan.safFolderLabel,
+                        lastCleanedBytes = state.cleanScan.lastCleanedBytes,
+                        lastFreedRamBytes = state.cleanScan.lastFreedRamBytes,
+                        lastTrimmedCount = state.cleanScan.lastTrimmedCount,
+                        showCelebration = state.cleanScan.showCelebration
+                    ),
+                    isLoadingApps = false,
+                    hasUsageAccess = engine.hasUsageStatsPermission(),
+                    hasDndAccess = engine.hasNotificationPolicyAccess()
+                )
+            }
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _uiState.update { it.copy(currentTab = tab, selectedAppForDetails = null) }
+    }
+
+    fun selectPerformanceComponent(component: PerformanceComponent) {
+        _uiState.update { it.copy(selectedPerfComponent = component) }
+    }
+
+    fun testNetworkLatency() {
+        if (_uiState.value.isTestingNetwork) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingNetwork = true) }
+            val ms = withContext(Dispatchers.IO) {
+                engine.measureNetworkLatencyMs()
+            }
+            _uiState.update {
+                it.copy(
+                    isTestingNetwork = false,
+                    networkLatencyMs = ms,
+                    statusBannerMessage = if (ms != null) {
+                        "استجابة الشبكة (Ping): $ms ms"
+                    } else {
+                        "تعذر قياس زمن الاستجابة — تحقق من الاتصال بالإنترنت"
+                    }
+                )
+            }
+        }
+    }
+
+    fun optimizeGpuForGaming() {
+        viewModelScope.launch {
+            prefs.setGameProfile(GameModeProfile.PERFORMANCE)
+            prefs.setGameModeActive(true)
+            val outcome = withContext(Dispatchers.IO) {
+                engine.runSmartBoost(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    clearOwnCache = true
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    lastBoostOutcome = outcome,
+                    statusBannerMessage = "تم تفعيل وضع الأداء الفائق وتفريغ ${outcome.trimmedProcessCount} عملية لتعزيز GPU"
+                )
+            }
+            appendOptimizationLog(
+                title = "تعزيز الرسوميات والألعاب",
+                detail = "تفعيل وضع الأداء الفائق وتفريغ الذاكرة",
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+        }
+    }
+
+    fun selectProcessFilter(filter: ProcessFilter) {
+        _uiState.update { it.copy(processFilter = filter) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openAppDetailsSheet(app: ManagedAppInfo?) {
+        _uiState.update { it.copy(selectedAppForDetails = app) }
+    }
+
+    fun clearBannerMessage() {
+        _uiState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    fun runSmartBoost(clearCache: Boolean = true) {
+        if (_uiState.value.isBoosting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBoosting = true) }
+            val outcome = withContext(Dispatchers.IO) {
+                delay(450L)
+                engine.runSmartBoost(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    clearOwnCache = clearCache
+                )
+            }
+            val refreshedScan = withContext(Dispatchers.IO) {
+                engine.scanCleanableStorage(_uiState.value.apps)
+            }
+            val snapshot = withContext(Dispatchers.IO) {
+                engine.readTelemetrySnapshot()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isBoosting = false,
+                    lastBoostOutcome = outcome,
+                    cleanScan = refreshedScan.copy(
+                        safJunkFiles = state.cleanScan.safJunkFiles,
+                        safFolderLabel = state.cleanScan.safFolderLabel,
+                        lastCleanedBytes = outcome.clearedCacheBytes,
+                        lastFreedRamBytes = outcome.freedRamBytes,
+                        lastTrimmedCount = outcome.trimmedProcessCount
+                    ),
+                    telemetry = snapshot,
+                    statusBannerMessage = "تم تحسين الجهاز وتقليص ${outcome.trimmedProcessCount} عملية خلفية"
+                )
+            }
+            appendOptimizationLog(
+                title = "تحسين ذكي فوري",
+                detail = "تقليص ${outcome.trimmedProcessCount} عملية خلفية",
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+        }
+    }
+
+    fun runCleanerScan() {
+        if (_uiState.value.cleanScan.isScanning || _uiState.value.cleanScan.isCleaning) return
+        viewModelScope.launch {
+            val phases = listOf(
+                0.22f to "فحص الذاكرة المؤقتة للنظام...",
+                0.55f to "تحليل مخلفات التطبيقات والسجلات...",
+                0.82f to "فحص استهلاك الذاكرة العشوائية..."
+            )
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        isScanning = true,
+                        showCelebration = false,
+                        cleanProgress = 0.08f,
+                        scanPhaseLabel = "بدء الفحص العميق..."
+                    )
+                )
+            }
+            for ((progress, label) in phases) {
+                delay(240L)
+                _uiState.update {
+                    it.copy(
+                        cleanScan = it.cleanScan.copy(
+                            cleanProgress = progress,
+                            scanPhaseLabel = label
+                        )
+                    )
+                }
+            }
+            val result = withContext(Dispatchers.IO) {
+                val apps = engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
+                _uiState.update { it.copy(apps = apps) }
+                engine.scanCleanableStorage(apps)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    cleanScan = result.copy(
+                        safJunkFiles = state.cleanScan.safJunkFiles,
+                        safFolderLabel = state.cleanScan.safFolderLabel,
+                        cleanProgress = 1f,
+                        scanPhaseLabel = "اكتمل الفحص بنجاح"
+                    )
+                )
+            }
+        }
+    }
+
+    fun executeClean(cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean = true) {
+        if (_uiState.value.cleanScan.isScanning || _uiState.value.cleanScan.isCleaning) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        isCleaning = true,
+                        showCelebration = false,
+                        cleanProgress = 0.15f,
+                        scanPhaseLabel = "إزالة الملفات المؤقتة والمخلفات..."
+                    )
+                )
+            }
+            delay(280L)
+
+            var clearedBytes = 0L
+            var trimmedApps = 0
+            var freedRam = 0L
+            var remainingSaf = _uiState.value.cleanScan.safJunkFiles
+
+            withContext(Dispatchers.IO) {
+                if (cleanOwnCache) {
+                    clearedBytes += engine.clearOwnCaches()
+                }
+                if (cleanSafJunk && remainingSaf.isNotEmpty()) {
+                    val safDeleted = engine.deleteSafJunkFiles(remainingSaf)
+                    clearedBytes += safDeleted
+                    remainingSaf = emptyList()
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        cleanProgress = 0.65f,
+                        scanPhaseLabel = "تفريغ الذاكرة وتقليص الخلفية..."
+                    )
+                )
+            }
+            delay(280L)
+
+            withContext(Dispatchers.IO) {
+                if (trimRam) {
+                    val outcome = engine.runSmartBoost(
+                        apps = _uiState.value.apps,
+                        protectedSet = latestProtected,
+                        restrictedSet = latestRestricted,
+                        clearOwnCache = false
+                    )
+                    trimmedApps = outcome.trimmedProcessCount
+                    freedRam = outcome.freedRamBytes
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        cleanProgress = 0.95f,
+                        scanPhaseLabel = "إعادة قياس المساحة المتاحة..."
+                    )
+                )
+            }
+            delay(200L)
+
+            val updatedScan = withContext(Dispatchers.IO) {
+                engine.scanCleanableStorage(_uiState.value.apps)
+            }
+            val snapshot = withContext(Dispatchers.IO) {
+                engine.readTelemetrySnapshot()
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    telemetry = snapshot,
+                    cleanScan = updatedScan.copy(
+                        safJunkFiles = remainingSaf,
+                        safFolderLabel = state.cleanScan.safFolderLabel,
+                        isCleaning = false,
+                        cleanProgress = 1f,
+                        scanPhaseLabel = "تم التنظيف بنجاح!",
+                        lastCleanedBytes = clearedBytes,
+                        lastFreedRamBytes = freedRam,
+                        lastTrimmedCount = trimmedApps,
+                        showCelebration = true
+                    ),
+                    statusBannerMessage = "تم تحرير ${trimmedApps} عملية ومسح المهملات بنجاح"
+                )
+            }
+            appendOptimizationLog(
+                title = "منظف المهملات",
+                detail = "تنظيف الكاش والمخلفات وتقليص $trimmedApps عملية",
+                freedBytes = clearedBytes + freedRam
+            )
+        }
+    }
+
+    fun scanUserFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        isScanning = true,
+                        cleanProgress = 0.4f,
+                        scanPhaseLabel = "جاري فحص المجلد المحدد للمخلفات..."
+                    )
+                )
+            }
+            val (folderName, junkFiles) = withContext(Dispatchers.IO) {
+                engine.scanSafFolderJunk(treeUri)
+            }
+            _uiState.update { state ->
+                state.copy(
+                    cleanScan = state.cleanScan.copy(
+                        isScanning = false,
+                        cleanProgress = 1f,
+                        scanPhaseLabel = "اكتمل فحص المجلد",
+                        safFolderLabel = folderName,
+                        safJunkFiles = junkFiles
+                    ),
+                    statusBannerMessage = if (junkFiles.isEmpty()) "المجلد «$folderName» نظيف تماماً"
+                    else "تم العثور على ${junkFiles.size} ملف مؤقت في «$folderName»"
+                )
+            }
+        }
+    }
+
+    fun runCpuBenchmark() {
+        if (_uiState.value.isBenchmarking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBenchmarking = true) }
+            val result = withContext(Dispatchers.IO) {
+                engine.runCpuBenchmark()
+            }
+            _uiState.update {
+                it.copy(
+                    isBenchmarking = false,
+                    benchmarkResult = result,
+                    statusBannerMessage = "نتيجة اختبار المعالج: ${result.multiCoreScore} نقطة"
+                )
+            }
+            appendOptimizationLog(
+                title = "اختبار سرعة المعالج",
+                detail = "نواة واحدة ${result.singleCoreScore} • متعدد الأنوية ${result.multiCoreScore}",
+                freedBytes = 0L
+            )
+        }
+    }
+
+    fun runThermalCooler() {
+        if (_uiState.value.isCooling) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCooling = true,
+                    coolingEffectTrigger = it.coolingEffectTrigger + 1,
+                    coolTempOffsetC = 3.2f
+                )
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                delay(550L)
+                engine.runSmartBoost(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    clearOwnCache = true
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) {
+                engine.readTelemetrySnapshot()
+            }
+            _uiState.update {
+                it.copy(
+                    isCooling = false,
+                    telemetry = snapshot,
+                    lastBoostOutcome = outcome,
+                    statusBannerMessage = "تم التبريد الجليدي وتخفيف الحمل (${outcome.trimmedProcessCount} عملية)"
+                )
+            }
+            appendOptimizationLog(
+                title = "مبرد المعالج والبطارية",
+                detail = "تبريد فوري وتخفيف حمل ${outcome.trimmedProcessCount} عملية عند ${snapshot.batteryTempCelsius.toInt()}°C",
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+            // Gradual cool-down recovery after the frost wave completes
+            delay(1650L)
+            _uiState.update { it.copy(coolTempOffsetC = 1.4f) }
+            delay(650L)
+            _uiState.update { it.copy(coolTempOffsetC = 0f) }
+        }
+    }
+
+    fun trimSingleApp(packageName: String, appName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            engine.trimSinglePackage(packageName)
+            _uiState.update {
+                it.copy(statusBannerMessage = "تم إيقاف العمليات الخلفية لـ $appName")
+            }
+        }
+    }
+
+    fun toggleProtected(packageName: String) {
+        viewModelScope.launch {
+            prefs.toggleProtectedPackage(packageName)
+        }
+    }
+
+    fun toggleRestricted(packageName: String) {
+        viewModelScope.launch {
+            prefs.toggleRestrictedPackage(packageName)
+        }
+    }
+
+    fun toggleCustomGame(packageName: String) {
+        viewModelScope.launch {
+            prefs.toggleCustomGamePackage(packageName)
+        }
+    }
+
+    fun setGameProfile(profile: GameModeProfile) {
+        viewModelScope.launch {
+            prefs.setGameProfile(profile)
+        }
+    }
+
+    fun toggleGameModeActive() {
+        viewModelScope.launch {
+            val current = gameModeConfig.value
+            val nextActive = !current.isActive
+            prefs.setGameModeActive(nextActive)
+            if (nextActive) {
+                if (current.autoTrimBackground || current.autoClearCache) {
+                    withContext(Dispatchers.IO) {
+                        engine.runSmartBoost(
+                            apps = _uiState.value.apps,
+                            protectedSet = latestProtected,
+                            restrictedSet = latestRestricted,
+                            clearOwnCache = current.autoClearCache
+                        )
+                    }
+                }
+                if (current.autoDnd) {
+                    engine.setDoNotDisturb(true)
+                }
+                _uiState.update { it.copy(statusBannerMessage = "تم تفعيل وضع الألعاب وتوجيه الموارد") }
+                appendOptimizationLog("وضع الألعاب", "تفعيل وضع التركيز والأداء الفائق", 0L)
+            } else {
+                if (current.autoDnd) {
+                    engine.setDoNotDisturb(false)
+                }
+                _uiState.update { it.copy(statusBannerMessage = "تم إيقاف وضع الألعاب واستعادة الوضع الطبيعي") }
+            }
+        }
+    }
+
+    fun launchGameWithBoost(app: ManagedAppInfo) {
+        viewModelScope.launch {
+            val cfg = gameModeConfig.value
+            prefs.setGameModeActive(true)
+            withContext(Dispatchers.IO) {
+                if (cfg.autoTrimBackground || cfg.autoClearCache) {
+                    val tempProtected = latestProtected + app.packageName
+                    engine.runSmartBoost(
+                        apps = _uiState.value.apps,
+                        protectedSet = tempProtected,
+                        restrictedSet = latestRestricted,
+                        clearOwnCache = cfg.autoClearCache
+                    )
+                }
+            }
+            if (cfg.autoDnd) {
+                engine.setDoNotDisturb(true)
+            }
+            appendOptimizationLog("تشغيل لعبة معزز", app.appName, 0L)
+            val launched = engine.launchApp(app.packageName)
+            if (!launched) {
+                _uiState.update { it.copy(statusBannerMessage = "تعذر تشغيل ${app.appName}") }
+            }
+        }
+    }
+
+    fun updateGameSetting(
+        autoDnd: Boolean? = null,
+        autoTrimBackground: Boolean? = null,
+        autoClearCache: Boolean? = null,
+        keepScreenOn: Boolean? = null,
+        boostBrightness: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefs.updateGameSetting(
+                autoDnd = autoDnd,
+                autoTrimBackground = autoTrimBackground,
+                autoClearCache = autoClearCache,
+                keepScreenOn = keepScreenOn,
+                boostBrightness = boostBrightness
+            )
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setLiteAnimations(enabled: Boolean) {
+        viewModelScope.launch { prefs.setLiteAnimations(enabled) }
+    }
+
+    fun setThermalAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setThermalAlertsEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    hasNotificationPermission = ThermalNotificationHelper.hasNotificationPermission(getApplication())
+                )
+            }
+        }
+    }
+
+    fun setThermalMonitorDuringGames(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setThermalMonitorDuringGames(enabled)
+        }
+    }
+
+    fun setThermalPreset(preset: ThermalPreset) {
+        viewModelScope.launch {
+            prefs.setThermalPreset(preset)
+        }
+    }
+
+    fun setCustomThermalThresholds(cpuC: Int, batteryC: Int) {
+        viewModelScope.launch {
+            prefs.setCustomThermalThresholds(cpuC, batteryC)
+        }
+    }
+
+    fun refreshNotificationPermissionState() {
+        _uiState.update {
+            it.copy(
+                hasNotificationPermission = ThermalNotificationHelper.hasNotificationPermission(getApplication())
+            )
+        }
+    }
+
+    fun sendTestThermalAlert() {
+        val snap = _uiState.value.telemetry
+        val hasPerm = ThermalNotificationHelper.hasNotificationPermission(getApplication())
+        if (!hasPerm) {
+            _uiState.update {
+                it.copy(
+                    hasNotificationPermission = false,
+                    statusBannerMessage = "يرجى منح صلاحية الإشعارات أولاً لتظهر تنبيهات الحرارة أثناء اللعب"
+                )
+            }
+            return
+        }
+        ThermalNotificationHelper.postOverheatAlertNotification(
+            context = getApplication(),
+            cpuTempC = snap.cpuTempCelsius,
+            batteryTempC = snap.batteryTempCelsius,
+            isTest = true
+        )
+        _uiState.update {
+            it.copy(statusBannerMessage = "تم إرسال إشعار حرارة تجريبي مع زر التبريد السريع")
+        }
+    }
+
+    fun setAntiLagPersistent(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAntiLagPersistent(enabled)
+            _uiState.update {
+                it.copy(
+                    hasNotificationPermission = ThermalNotificationHelper.hasNotificationPermission(getApplication())
+                )
+            }
+            if (enabled) {
+                applyAntiLagNowInternal()
+            } else {
+                val savedGov = antiLagConfig.value.savedOriginalGovernor
+                withContext(Dispatchers.IO) {
+                    engine.restoreDefaultHardwareTuning(savedGov)
+                }
+                prefs.setSavedOriginalGovernor("")
+                val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+                _uiState.update {
+                    it.copy(
+                        telemetry = snapshot,
+                        statusBannerMessage = "تم إيقاف معزز الخلفية واستعادة الترددات الافتراضية"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setAntiLagMode(mode: AntiLagMode) {
+        viewModelScope.launch {
+            prefs.setAntiLagMode(mode)
+            if (antiLagConfig.value.persistentBackground) {
+                applyAntiLagNowInternal()
+            }
+        }
+    }
+
+    fun setAntiLagPeriodicTrim(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAntiLagPeriodicTrim(enabled)
+        }
+    }
+
+    fun setAntiLagRootTurbo(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setAntiLagRootTurbo(enabled)
+            if (!enabled) {
+                val savedGov = antiLagConfig.value.savedOriginalGovernor
+                withContext(Dispatchers.IO) {
+                    engine.restoreDefaultHardwareTuning(savedGov)
+                }
+                prefs.setSavedOriginalGovernor("")
+            }
+        }
+    }
+
+    fun applyAntiLagNow() {
+        viewModelScope.launch {
+            applyAntiLagNowInternal()
+        }
+    }
+
+    private suspend fun applyAntiLagNowInternal() {
+        val cfg = antiLagConfig.value
+        val (outcome, prevGov) = withContext(Dispatchers.IO) {
+            engine.applyAntiLagBoost(
+                apps = _uiState.value.apps,
+                protectedSet = latestProtected,
+                restrictedSet = latestRestricted,
+                mode = cfg.mode,
+                useRootTurbo = cfg.rootTurboEnabled
+            )
+        }
+        if (!prevGov.isNullOrBlank() && cfg.savedOriginalGovernor.isBlank()) {
+            prefs.setSavedOriginalGovernor(prevGov)
+        }
+        val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+        val modeDesc = cfg.mode.label
+        _uiState.update {
+            it.copy(
+                telemetry = snapshot,
+                lastBoostOutcome = outcome,
+                statusBannerMessage = if (snapshot.rootSnapshot.isRootGranted && cfg.rootTurboEnabled) {
+                    "تم تفعيل $modeDesc وتعزيز CPU/GPU وتفريغ ${outcome.trimmedProcessCount} عملية"
+                } else {
+                    "تم تفعيل $modeDesc وتفريغ ${outcome.trimmedProcessCount} عملية لمنع التقطيع"
+                }
+            )
+        }
+        appendOptimizationLog(
+            title = "محرك السلاسة ومكافحة التقطيع",
+            detail = "$modeDesc • تقليص ${outcome.trimmedProcessCount} عملية",
+            freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+        )
+    }
+
+    fun setFpsOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val canDraw = FloatingGameHudService.canDrawOverlays(getApplication())
+            _uiState.update { it.copy(hasOverlayPermission = canDraw) }
+            if (enabled && !canDraw) {
+                openOverlayPermissionSettings()
+                _uiState.update {
+                    it.copy(statusBannerMessage = "يرجى منح صلاحية الظهور فوق التطبيقات لتعمل شاشة FPS داخل الألعاب")
+                }
+                return@launch
+            }
+            prefs.setFpsOverlayEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (enabled) {
+                        "تم تشغيل شاشة FPS والنافذة العائمة فوق الألعاب"
+                    } else {
+                        "تم إخفاء الشاشة العائمة"
+                    }
+                )
+            }
+        }
+    }
+
+    fun setFpsOverlayCompact(compact: Boolean) {
+        viewModelScope.launch { prefs.setFpsOverlayCompact(compact) }
+    }
+
+    fun setFrameGenLevel(level: FrameGenLevel) {
+        viewModelScope.launch { prefs.setFrameGenLevel(level) }
+    }
+
+    fun setUpscaleTech(mode: UpscaleTechMode) {
+        viewModelScope.launch { prefs.setUpscaleTech(mode) }
+    }
+
+    fun setRenderScalePercent(scale: Int) {
+        viewModelScope.launch { prefs.setRenderScalePercent(scale) }
+    }
+
+    fun setSharpnessPercent(sharpness: Int) {
+        viewModelScope.launch { prefs.setSharpnessPercent(sharpness) }
+    }
+
+    fun setAntiFrameDropShield(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAntiFrameDropShield(enabled) }
+    }
+
+    fun setTouchBoostEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setTouchBoostEnabled(enabled) }
+    }
+
+    fun togglePinnedOverlayApp(packageName: String) {
+        viewModelScope.launch { prefs.togglePinnedOverlayApp(packageName) }
+    }
+
+    fun applyProGraphicsProfileNow() {
+        viewModelScope.launch {
+            val gfx = gameGraphicsConfig.value
+            val (outcome, prevGov) = withContext(Dispatchers.IO) {
+                engine.applyProGameGraphicsProfile(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    graphicsConfig = gfx
+                )
+            }
+            if (!prevGov.isNullOrBlank() && antiLagConfig.value.savedOriginalGovernor.isBlank()) {
+                prefs.setSavedOriginalGovernor(prevGov)
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    lastBoostOutcome = outcome,
+                    statusBannerMessage = "تم تطبيق ${gfx.upscaleTech.label} + ${gfx.frameGenLevel.label} وتفريغ ${outcome.trimmedProcessCount} عملية"
+                )
+            }
+            appendOptimizationLog(
+                title = "تحسين الرسوميات والإطارات",
+                detail = "${gfx.frameGenLevel.badge} • ${gfx.upscaleTech.badge} (${gfx.renderScalePercent}%)",
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+        }
+    }
+
+    fun refreshOverlayPermissionState() {
+        val granted = FloatingGameHudService.canDrawOverlays(getApplication())
+        _uiState.update { it.copy(hasOverlayPermission = granted) }
+    }
+
+    fun openOverlayPermissionSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${getApplication<Application>().packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { getApplication<Application>().startActivity(intent) }
+        }
+    }
+
+    fun runWifiDiagnostics() {
+        if (_uiState.value.wifiState.isDiagnosing || _uiState.value.wifiState.isBoostingWifi) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(wifiState = it.wifiState.copy(isDiagnosing = true))
+            }
+            val result = withContext(Dispatchers.IO) {
+                wifiEngine.runDeepWifiDiagnostics(
+                    selectedDnsPreset = latestWifiDnsPreset,
+                    previous = _uiState.value.wifiState
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    wifiState = result,
+                    networkLatencyMs = result.pingMs ?: it.networkLatencyMs,
+                    statusBannerMessage = if (result.pingMs != null) {
+                        "اكتمل فحص الواي فاي: Ping ${result.pingMs}ms • التقييم ${result.wifiHealthScore}/100"
+                    } else {
+                        "اكتمل فحص الواي فاي — التقييم ${result.wifiHealthScore}/100"
+                    }
+                )
+            }
+        }
+    }
+
+    fun fixAndBoostWifi() {
+        if (_uiState.value.wifiState.isBoostingWifi) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(wifiState = it.wifiState.copy(isBoostingWifi = true))
+            }
+            prefs.setWifiLowLatencyEnabled(true)
+
+            val outcome = withContext(Dispatchers.IO) {
+                engine.runSmartBoost(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    clearOwnCache = true
+                )
+            }
+            val (boostedWifi, summary) = withContext(Dispatchers.IO) {
+                wifiEngine.fixAllAndBoostWifi(
+                    selectedDnsPreset = latestWifiDnsPreset,
+                    previous = _uiState.value.wifiState
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            val fastest = boostedWifi.dnsBenchmarks.firstOrNull { it.isFastest }
+            val fullSummary = buildString {
+                append(summary)
+                if (outcome.trimmedProcessCount > 0) {
+                    append(" • إيقاف ${outcome.trimmedProcessCount} تطبيق يستهلك الشبكة")
+                }
+                if (fastest?.latencyMs != null) {
+                    append(" • أسرع DNS: ${fastest.preset.badge} (${fastest.latencyMs}ms)")
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    lastBoostOutcome = outcome,
+                    wifiState = boostedWifi.copy(lastFixSummary = fullSummary),
+                    networkLatencyMs = boostedWifi.pingMs ?: it.networkLatencyMs,
+                    statusBannerMessage = "تم إصلاح مشاكل الواي فاي وتسريع الاستجابة بنجاح"
+                )
+            }
+            appendOptimizationLog(
+                title = "مسرّع ومعالج الواي فاي",
+                detail = fullSummary,
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+        }
+    }
+
+    fun toggleWifiLowLatencyLock(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setWifiLowLatencyEnabled(enabled)
+            val held = withContext(Dispatchers.IO) {
+                wifiEngine.setLowLatencyWifiLock(enabled)
+            }
+            _uiState.update {
+                it.copy(
+                    wifiState = it.wifiState.copy(lowLatencyLockActive = held),
+                    statusBannerMessage = if (held) {
+                        "تم تفعيل قفل الأداء المنخفض للواي فاي (Low-Latency)"
+                    } else {
+                        "تم إيقاف قفل الواي فاي العالي الأداء"
+                    }
+                )
+            }
+        }
+    }
+
+    fun selectWifiDnsPreset(preset: WifiDnsPreset) {
+        viewModelScope.launch {
+            prefs.setWifiDnsPreset(preset)
+            latestWifiDnsPreset = preset
+            val appliedRoot = if (engine.isRootGranted()) {
+                withContext(Dispatchers.IO) {
+                    engine.rootAccessManager.optimizeWifiKernelRoot(preset.hostname)
+                }
+            } else false
+            _uiState.update {
+                it.copy(
+                    wifiState = it.wifiState.copy(selectedDnsPreset = preset),
+                    statusBannerMessage = if (appliedRoot) {
+                        "تم تطبيق DNS ${preset.badge} بالروت مباشرة"
+                    } else {
+                        "تم اختيار ${preset.title} — اضغط «إعداد Private DNS» لتفعيله على مستوى النظام"
+                    }
+                )
+            }
+        }
+    }
+
+    fun openSystemWifiPanel() = wifiEngine.openSystemWifiPanel()
+
+    fun openPrivateDnsSettings() {
+        val preset = latestWifiDnsPreset
+        wifiEngine.copyAndOpenPrivateDnsSettings(preset)
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = "تم نسخ ${preset.hostname} — اختر Private DNS ثم الصق العنوان"
+            )
+        }
+    }
+
+    fun runInternetSpeedTest() {
+        if (_uiState.value.speedTestState.isRunning) return
+        viewModelScope.launch {
+            val finalResult = withContext(Dispatchers.IO) {
+                wifiEngine.runRealSpeedTest { progressState ->
+                    _uiState.update { it.copy(speedTestState = progressState) }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    speedTestState = finalResult,
+                    networkLatencyMs = finalResult.pingMs ?: it.networkLatencyMs,
+                    statusBannerMessage = if (finalResult.errorMessage != null) {
+                        finalResult.errorMessage
+                    } else {
+                        "التنزيل ${String.format("%.1f", finalResult.downloadMbps)} Mbps • الرفع ${String.format("%.1f", finalResult.uploadMbps)} Mbps"
+                    }
+                )
+            }
+            if (finalResult.errorMessage == null) {
+                appendOptimizationLog(
+                    title = "اختبار سرعة الإنترنت الفعلي",
+                    detail = "تنزيل ${String.format("%.1f", finalResult.downloadMbps)} Mbps • رفع ${String.format("%.1f", finalResult.uploadMbps)} Mbps • Ping ${finalResult.pingMs ?: 0}ms",
+                    freedBytes = 0L
+                )
+            }
+        }
+    }
+
+    fun resetWifiChannelsAndFlushCache() {
+        if (_uiState.value.wifiState.isResettingChannels || _uiState.value.wifiState.isBoostingWifi) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(wifiState = it.wifiState.copy(isResettingChannels = true))
+            }
+            prefs.setWifiLowLatencyEnabled(true)
+            val outcome = withContext(Dispatchers.IO) {
+                engine.runSmartBoost(
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    clearOwnCache = true
+                )
+            }
+            val (resetState, summary) = withContext(Dispatchers.IO) {
+                wifiEngine.resetWifiChannelsAndFlushCache(
+                    selectedDnsPreset = latestWifiDnsPreset,
+                    previous = _uiState.value.wifiState
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    wifiState = resetState,
+                    lastBoostOutcome = outcome,
+                    networkLatencyMs = resetState.pingMs ?: it.networkLatencyMs,
+                    statusBannerMessage = "تمت إعادة ضبط قنوات الواي فاي وتفريغ الكاش بنجاح"
+                )
+            }
+            appendOptimizationLog(
+                title = "إعادة ضبط قنوات الواي فاي والكاش",
+                detail = summary,
+                freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+            )
+        }
+    }
+
+    fun runResidualDischargeProtection() {
+        if (_uiState.value.batteryChargerState.isDischargingResidual) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    batteryChargerState = it.batteryChargerState.copy(
+                        isDischargingResidual = true,
+                        dischargeProgress = 0.08f
+                    )
+                )
+            }
+            val (updatedCharger, verdict) = withContext(Dispatchers.IO) {
+                batteryEngine.runResidualDischargeAndProtect(
+                    telemetryEngine = engine,
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    onProgress = { progress ->
+                        _uiState.update {
+                            it.copy(
+                                batteryChargerState = it.batteryChargerState.copy(
+                                    isDischargingResidual = true,
+                                    dischargeProgress = progress
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    batteryChargerState = updatedCharger.copy(
+                        chargeBoosterActive = latestChargeBoosterEnabled
+                    ),
+                    statusBannerMessage = "اكتمل تفريغ الشحنات وحماية لوحة الشحن"
+                )
+            }
+            appendOptimizationLog(
+                title = "مفرغ الشحنات وحماية البورد",
+                detail = verdict,
+                freedBytes = 0L
+            )
+        }
+    }
+
+    fun toggleChargeBooster(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setChargeBoosterEnabled(enabled)
+            latestChargeBoosterEnabled = enabled
+            val (outcome, msg) = withContext(Dispatchers.IO) {
+                batteryEngine.applyChargeBooster(
+                    enabled = enabled,
+                    telemetryEngine = engine,
+                    apps = _uiState.value.apps,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted
+                )
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            val chargerSnap = withContext(Dispatchers.IO) {
+                batteryEngine.readBatteryChargerState(
+                    previous = _uiState.value.batteryChargerState,
+                    chargeBoosterActive = enabled
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    lastBoostOutcome = outcome ?: it.lastBoostOutcome,
+                    batteryChargerState = chargerSnap.copy(lastChargeBoostSummary = msg),
+                    statusBannerMessage = msg
+                )
+            }
+            if (enabled) {
+                appendOptimizationLog(
+                    title = "مسرّع الشحن الذكي",
+                    detail = msg,
+                    freedBytes = (outcome?.freedRamBytes ?: 0L) + (outcome?.clearedCacheBytes ?: 0L)
+                )
+            }
+        }
+    }
+
+    fun selectCpuBoostProfile(profile: CpuBoostProfile) {
+        viewModelScope.launch {
+            prefs.setCpuBoostProfile(profile)
+            applyCpuBoostInternal(profile)
+        }
+    }
+
+    fun boostCpuSpeedNow() {
+        val current = _uiState.value.cpuBoostState.profile
+        val target = if (current == CpuBoostProfile.BALANCED) CpuBoostProfile.HIGH_SPEED else current
+        viewModelScope.launch {
+            prefs.setCpuBoostProfile(target)
+            applyCpuBoostInternal(target)
+        }
+    }
+
+    private suspend fun applyCpuBoostInternal(profile: CpuBoostProfile) {
+        if (_uiState.value.cpuBoostState.isApplying) return
+        _uiState.update {
+            it.copy(cpuBoostState = it.cpuBoostState.copy(isApplying = true, profile = profile))
+        }
+        val (outcome, rootApplied) = withContext(Dispatchers.IO) {
+            engine.applyCpuSpeedBoost(
+                profile = profile,
+                apps = _uiState.value.apps,
+                protectedSet = latestProtected,
+                restrictedSet = latestRestricted
+            )
+        }
+        val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+        val summary = when {
+            profile == CpuBoostProfile.BALANCED ->
+                if (rootApplied) "تمت استعادة تردد المعالج الافتراضي (${snapshot.cpuGovernorLabel})"
+                else "تم ضبط وضع التوازن الذكي للمعالج"
+            rootApplied ->
+                "تم رفع تردد المعالج إلى ${profile.title} (${snapshot.cpuGovernorLabel}) وتفريغ ${outcome.trimmedProcessCount} عملية"
+            else ->
+                "تم تفريغ ${outcome.trimmedProcessCount} عملية خلفية وتوجيه قوة المعالج للأمام (${profile.title})"
+        }
+        _uiState.update {
+            it.copy(
+                telemetry = snapshot,
+                lastBoostOutcome = outcome,
+                cpuBoostState = CpuSpeedBoostState(
+                    profile = profile,
+                    isBoostActive = profile != CpuBoostProfile.BALANCED,
+                    isApplying = false,
+                    lastBoostSummary = summary
+                ),
+                statusBannerMessage = summary
+            )
+        }
+        appendOptimizationLog(
+            title = "مسرّع سرعة المعالج (${profile.badge})",
+            detail = summary,
+            freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+        )
+    }
+
+    override fun onCleared() {
+        wifiEngine.setLowLatencyWifiLock(false)
+        fpsTracker.stop()
+        super.onCleared()
+    }
+
+    fun openUsageAccessSettings() = engine.openUsageAccessSettings()
+    fun openDndSettings() = engine.openDndSettings()
+    fun openAppSystemInfo(pkg: String) = engine.openAppSystemInfo(pkg)
+    fun openSystemStorageSettings() = engine.openSystemStorageSettings()
+    fun openBatteryOptimizationSettings() = engine.openBatteryOptimizationSettings()
+
+    fun requestRootAccess() {
+        if (_uiState.value.isRequestingRoot) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRequestingRoot = true) }
+            val granted = withContext(Dispatchers.IO) {
+                engine.requestRootAccess()
+            }
+            val procs = if (granted) {
+                withContext(Dispatchers.IO) { engine.readRootProcesses() }
+            } else emptyList()
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            _uiState.update {
+                it.copy(
+                    isRequestingRoot = false,
+                    telemetry = snapshot,
+                    rootProcesses = procs,
+                    statusBannerMessage = if (granted) {
+                        "تم تفعيل صلاحية الروت (SU) وقراءة مكونات النواة"
+                    } else {
+                        "لم يتم العثور على صلاحية روت — يعمل التطبيق بالوضع القياسي الآمن"
+                    }
+                )
+            }
+            if (granted) {
+                appendOptimizationLog("صلاحية الروت", "تفعيل الوصول الكامل للنواة والمستشعرات", 0L)
+            }
+        }
+    }
+
+    fun refreshRootProcesses() {
+        if (!engine.isRootGranted()) return
+        viewModelScope.launch {
+            val procs = withContext(Dispatchers.IO) { engine.readRootProcesses() }
+            _uiState.update { it.copy(rootProcesses = procs) }
+        }
+    }
+
+    fun killRootProcess(pid: Int, name: String) {
+        viewModelScope.launch {
+            val killed = withContext(Dispatchers.IO) { engine.killRootProcess(pid) }
+            if (killed) {
+                val procs = withContext(Dispatchers.IO) { engine.readRootProcesses() }
+                _uiState.update {
+                    it.copy(
+                        rootProcesses = procs,
+                        statusBannerMessage = "تم إنهاء العملية $name (PID: $pid)"
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(statusBannerMessage = "تعذر إنهاء العملية $name") }
+            }
+        }
+    }
+}

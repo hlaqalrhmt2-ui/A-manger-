@@ -1,0 +1,6 @@
+{
+  "name": "نبض النظام",
+  "description": "مدير مهام ومراقب موارد حي للجهاز مع منظف للذاكرة ووضع الألعاب وإدارة تطبيقات الخلفية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

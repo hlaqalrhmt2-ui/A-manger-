@@ -1,0 +1,583 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VideogameAsset
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.DeviceTier
+import com.example.data.GameModeConfig
+import com.example.data.MainTab
+import com.example.data.PerformanceComponent
+import com.example.ui.components.HealthRadialGauge
+import com.example.ui.components.TelemetryBentoCard
+import com.example.ui.formatBytes
+import com.example.ui.formatClockMhz
+import com.example.ui.formatPercent
+import com.example.ui.theme.LocalTelemetryColors
+import com.example.ui.theme.MonoMetricSmall
+import com.example.viewmodel.SystemPulseUiState
+import kotlin.math.roundToInt
+
+@Composable
+fun DashboardScreen(
+    uiState: SystemPulseUiState,
+    gameModeConfig: GameModeConfig,
+    themeMode: String,
+    liteAnimations: Boolean,
+    onToggleTheme: () -> Unit,
+    onSmartBoost: () -> Unit,
+    onRequestRoot: () -> Unit,
+    onToggleGameMode: () -> Unit,
+    onToggleLiteAnimations: (Boolean) -> Unit,
+    onOpenPerformance: (PerformanceComponent) -> Unit,
+    onNavigateTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val telemetry = uiState.telemetry
+    val root = telemetry.rootSnapshot
+    val specs = telemetry.componentSpecs
+    val tc = LocalTelemetryColors.current
+    val healthColor = when {
+        telemetry.healthScore >= 80 -> tc.ramAccent
+        telemetry.healthScore >= 55 -> tc.batteryAccent
+        else -> tc.dangerAccent
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header Row
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "نبض النظام",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = telemetry.deviceBrandModel.ifBlank { "جهاز أندرويد" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tc.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        DeviceTierBadge(tier = telemetry.deviceTier)
+                        if (root.isRootGranted) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = tc.ramAccent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "ROOT",
+                                    style = MonoMetricSmall,
+                                    color = tc.ramAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                FilledTonalIconButton(
+                    onClick = onToggleTheme,
+                    modifier = Modifier.testTag("theme_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (themeMode == "DARK") Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = "تبديل المظهر"
+                    )
+                }
+            }
+        }
+
+        // Simplified Hero Cockpit Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    healthColor.copy(alpha = 0.16f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            HealthRadialGauge(
+                                score = telemetry.healthScore,
+                                accentColor = healthColor,
+                                isBusy = uiState.isBoosting,
+                                size = 124.dp
+                            )
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                val statusTitle = when {
+                                    telemetry.healthScore >= 85 -> "الأداء مستقر وممتاز"
+                                    telemetry.healthScore >= 60 -> "حمل متوسط على الموارد"
+                                    else -> "يُنصح بتحسين الذاكرة"
+                                }
+                                Text(
+                                    text = statusTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "متاح: ${formatBytes(telemetry.ramAvailableBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tc.mutedText
+                                )
+                                val clockDisplay = telemetry.cpuPeakCurrentMhz.takeIf { it > 0 }
+                                    ?: telemetry.cpuMaxPossibleMhz
+                                val clockBadge = if (clockDisplay > 0) {
+                                    " • ${formatClockMhz(clockDisplay, compact = true)}"
+                                } else ""
+                                Text(
+                                    text = "${telemetry.cpuCores} أنوية$clockBadge • ${telemetry.batteryTempCelsius.roundToInt()}°C • ${telemetry.refreshRateHz.roundToInt()}Hz",
+                                    style = MonoMetricSmall,
+                                    color = tc.cpuAccent
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onSmartBoost,
+                            enabled = !uiState.isBoosting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("smart_boost_button"),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            if (uiState.isBoosting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("جاري التحسين...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.RocketLaunch,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (root.isRootGranted) "تحسين ذكي عميق (Root)" else "تحسين ذكي فوري",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = uiState.lastBoostOutcome != null) {
+                            uiState.lastBoostOutcome?.let { outcome ->
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "تقليص ${outcome.trimmedProcessCount} عملية • كاش ${formatBytes(outcome.clearedCacheBytes)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (outcome.freedRamBytes > 0L) {
+                                            Text(
+                                                text = "+${formatBytes(outcome.freedRamBytes)}",
+                                                style = MonoMetricSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Auto-Detected Hardware + Root Strip
+        item {
+            Surface(
+                onClick = { onOpenPerformance(PerformanceComponent.ALL_COMPONENTS) },
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (root.isRootGranted) tc.ramAccent.copy(alpha = 0.5f) else tc.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dashboard_hardware_strip")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (root.isRootGranted) Icons.Rounded.VerifiedUser else Icons.Rounded.DeveloperBoard,
+                            contentDescription = "مكونات الجهاز",
+                            tint = if (root.isRootGranted) tc.ramAccent else tc.cpuAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "${specs.cpuModel.ifBlank { telemetry.cpuHardwareName }} • ${specs.gpuRenderer.take(18)}",
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${specs.sensorCount} مستشعر • ${specs.cameraCount} كاميرا • اضغط لعرض كل المكونات",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!root.isRootGranted) {
+                        OutlinedButton(
+                            onClick = onRequestRoot,
+                            enabled = !uiState.isRequestingRoot,
+                            modifier = Modifier.testTag("request_root_button")
+                        ) {
+                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("روت")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section Label
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "الأداء الحي",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(tc.ramAccent)
+                    )
+                    Text(
+                        text = "مباشر",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tc.ramAccent
+                    )
+                }
+            }
+        }
+
+        // Clean 2x2 Bento Grid (each card jumps directly to Performance tab for that component)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val cpuClockVal = telemetry.cpuPeakCurrentMhz.takeIf { it > 0 }
+                        ?: telemetry.cpuMaxPossibleMhz
+                    val cpuSub = when {
+                        telemetry.cpuPeakCurrentMhz > 0 ->
+                            "${formatClockMhz(telemetry.cpuPeakCurrentMhz)} • ${telemetry.cpuCores} أنوية"
+                        telemetry.cpuMaxPossibleMhz > 0 ->
+                            "أقصى ${formatClockMhz(telemetry.cpuMaxPossibleMhz)} • ${telemetry.cpuCores} أنوية"
+                        else -> "${telemetry.cpuCores} أنوية"
+                    }
+                    TelemetryBentoCard(
+                        title = "المعالج CPU",
+                        primaryMetric = if (cpuClockVal > 0) {
+                            "${formatPercent(telemetry.cpuUsagePercent)} • ${formatClockMhz(cpuClockVal, compact = true)}"
+                        } else {
+                            formatPercent(telemetry.cpuUsagePercent)
+                        },
+                        subtitle = cpuSub,
+                        icon = Icons.Rounded.Speed,
+                        accentColor = tc.cpuAccent,
+                        history = telemetry.cpuHistory,
+                        onClick = { onOpenPerformance(PerformanceComponent.CPU) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bento_cpu_card")
+                    )
+                    TelemetryBentoCard(
+                        title = "الذاكرة RAM",
+                        primaryMetric = formatPercent(telemetry.ramPercent),
+                        subtitle = "${formatBytes(telemetry.ramUsedBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                        icon = Icons.Rounded.Memory,
+                        accentColor = tc.ramAccent,
+                        history = telemetry.ramHistory,
+                        onClick = { onOpenPerformance(PerformanceComponent.RAM) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bento_ram_card")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val gpuLatest = telemetry.gpuHistory.lastOrNull() ?: 0f
+                    TelemetryBentoCard(
+                        title = "الرسوميات GPU",
+                        primaryMetric = formatPercent(gpuLatest),
+                        subtitle = specs.gpuRenderer.take(18),
+                        icon = Icons.Rounded.VideogameAsset,
+                        accentColor = tc.storageAccent,
+                        history = telemetry.gpuHistory,
+                        onClick = { onOpenPerformance(PerformanceComponent.GPU) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bento_gpu_card")
+                    )
+                    TelemetryBentoCard(
+                        title = "البطارية",
+                        primaryMetric = "${telemetry.batteryLevel}%",
+                        subtitle = "${telemetry.batteryTempCelsius.roundToInt()}°C • ${if (telemetry.isCharging) "يشحن" else "تفريغ"}",
+                        icon = if (telemetry.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                        accentColor = if (telemetry.batteryTempCelsius >= 40f) tc.dangerAccent else tc.batteryAccent,
+                        history = telemetry.batteryHistory,
+                        onClick = { onOpenPerformance(PerformanceComponent.BATTERY) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("bento_battery_card")
+                    )
+                }
+            }
+        }
+
+        // Quick Game Mode Card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (gameModeConfig.isActive) tc.ramAccent else tc.cardBorder
+                ),
+                onClick = { onNavigateTab(MainTab.GAMES) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (gameModeConfig.isActive) tc.ramAccent.copy(alpha = 0.2f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SportsEsports,
+                                contentDescription = "وضع الألعاب",
+                                tint = if (gameModeConfig.isActive) tc.ramAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "وضع الألعاب",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (gameModeConfig.isActive) "نشط الآن • أقصى أداء"
+                                else "تهيئة الألعاب وتوجيه الموارد",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = gameModeConfig.isActive,
+                        onCheckedChange = { onToggleGameMode() },
+                        modifier = Modifier.testTag("dashboard_game_mode_switch")
+                    )
+                }
+            }
+        }
+
+        // Compact Lite Mode Row
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text(
+                                text = "وضع الأجهزة الخفيفة",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "تقليل المؤثرات لتوفير البطارية والرام",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = liteAnimations,
+                        onCheckedChange = onToggleLiteAnimations,
+                        modifier = Modifier.testTag("lite_mode_switch")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceTierBadge(tier: DeviceTier) {
+    val tc = LocalTelemetryColors.current
+    val (label, color) = when (tier) {
+        DeviceTier.HIGH_END -> "فئة قوية" to tc.ramAccent
+        DeviceTier.BALANCED -> "متوازن" to tc.cpuAccent
+        DeviceTier.LITE_DEVICE -> "فئة خفيفة" to tc.batteryAccent
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.16f)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}

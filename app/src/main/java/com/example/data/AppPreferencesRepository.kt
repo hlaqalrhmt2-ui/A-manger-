@@ -1,0 +1,342 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "system_pulse_prefs")
+
+class AppPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val PROTECTED_PACKAGES = stringSetPreferencesKey("protected_packages")
+        val RESTRICTED_PACKAGES = stringSetPreferencesKey("restricted_packages")
+        val CUSTOM_GAME_PACKAGES = stringSetPreferencesKey("custom_game_packages")
+        val GAME_MODE_ACTIVE = booleanPreferencesKey("game_mode_active")
+        val GAME_PROFILE = stringPreferencesKey("game_profile")
+        val GAME_AUTO_DND = booleanPreferencesKey("game_auto_dnd")
+        val GAME_AUTO_TRIM = booleanPreferencesKey("game_auto_trim")
+        val GAME_AUTO_CACHE = booleanPreferencesKey("game_auto_cache")
+        val GAME_KEEP_SCREEN_ON = booleanPreferencesKey("game_keep_screen_on")
+        val GAME_BOOST_BRIGHTNESS = booleanPreferencesKey("game_boost_brightness")
+        val DARK_MODE_OVERRIDE = stringPreferencesKey("theme_mode") // SYSTEM, DARK, LIGHT
+        val LITE_ANIMATIONS = booleanPreferencesKey("lite_animations")
+        val THERMAL_ALERTS_ENABLED = booleanPreferencesKey("thermal_alerts_enabled")
+        val THERMAL_MONITOR_IN_GAMES = booleanPreferencesKey("thermal_monitor_in_games")
+        val THERMAL_PRESET = stringPreferencesKey("thermal_preset")
+        val THERMAL_CPU_THRESHOLD = intPreferencesKey("thermal_cpu_threshold")
+        val THERMAL_BATTERY_THRESHOLD = intPreferencesKey("thermal_battery_threshold")
+        val ANTILAG_PERSISTENT = booleanPreferencesKey("antilag_persistent")
+        val ANTILAG_MODE = stringPreferencesKey("antilag_mode")
+        val ANTILAG_PERIODIC_TRIM = booleanPreferencesKey("antilag_periodic_trim")
+        val ANTILAG_ROOT_TURBO = booleanPreferencesKey("antilag_root_turbo")
+        val ANTILAG_SAVED_GOV = stringPreferencesKey("antilag_saved_gov")
+        val HUD_OVERLAY_ENABLED = booleanPreferencesKey("hud_overlay_enabled")
+        val HUD_OVERLAY_COMPACT = booleanPreferencesKey("hud_overlay_compact")
+        val FRAME_GEN_LEVEL = stringPreferencesKey("frame_gen_level")
+        val UPSCALE_TECH_MODE = stringPreferencesKey("upscale_tech_mode")
+        val RENDER_SCALE_PERCENT = intPreferencesKey("render_scale_percent")
+        val SHARPNESS_PERCENT = intPreferencesKey("sharpness_percent")
+        val ANTI_FRAME_DROP_SHIELD = booleanPreferencesKey("anti_frame_drop_shield")
+        val TOUCH_BOOST_ENABLED = booleanPreferencesKey("touch_boost_enabled")
+        val PINNED_OVERLAY_APPS = stringSetPreferencesKey("pinned_overlay_apps")
+        val WIFI_LOW_LATENCY_LOCK = booleanPreferencesKey("wifi_low_latency_lock")
+        val WIFI_DNS_PRESET = stringPreferencesKey("wifi_dns_preset")
+        val CHARGE_BOOSTER_ENABLED = booleanPreferencesKey("charge_booster_enabled")
+        val CPU_BOOST_PROFILE = stringPreferencesKey("cpu_boost_profile")
+    }
+
+    val protectedPackages: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.PROTECTED_PACKAGES] ?: emptySet()
+    }
+
+    val restrictedPackages: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.RESTRICTED_PACKAGES] ?: emptySet()
+    }
+
+    val customGamePackages: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.CUSTOM_GAME_PACKAGES] ?: emptySet()
+    }
+
+    val gameModeConfig: Flow<GameModeConfig> = context.dataStore.data.map { prefs ->
+        val profileName = prefs[Keys.GAME_PROFILE] ?: GameModeProfile.PERFORMANCE.name
+        val profile = runCatching { GameModeProfile.valueOf(profileName) }
+            .getOrDefault(GameModeProfile.PERFORMANCE)
+        GameModeConfig(
+            isActive = prefs[Keys.GAME_MODE_ACTIVE] ?: false,
+            profile = profile,
+            autoDnd = prefs[Keys.GAME_AUTO_DND] ?: true,
+            autoTrimBackground = prefs[Keys.GAME_AUTO_TRIM] ?: true,
+            autoClearCache = prefs[Keys.GAME_AUTO_CACHE] ?: true,
+            keepScreenOn = prefs[Keys.GAME_KEEP_SCREEN_ON] ?: true,
+            boostBrightness = prefs[Keys.GAME_BOOST_BRIGHTNESS] ?: false
+        )
+    }
+
+    val themeMode: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.DARK_MODE_OVERRIDE] ?: "DARK"
+    }
+
+    val liteAnimations: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LITE_ANIMATIONS] ?: false
+    }
+
+    val thermalAlertConfig: Flow<ThermalAlertConfig> = context.dataStore.data.map { prefs ->
+        val presetName = prefs[Keys.THERMAL_PRESET] ?: ThermalPreset.BALANCED.name
+        val preset = runCatching { ThermalPreset.valueOf(presetName) }.getOrDefault(ThermalPreset.BALANCED)
+        ThermalAlertConfig(
+            alertsEnabled = prefs[Keys.THERMAL_ALERTS_ENABLED] ?: true,
+            monitorDuringGames = prefs[Keys.THERMAL_MONITOR_IN_GAMES] ?: true,
+            preset = preset,
+            cpuThresholdC = prefs[Keys.THERMAL_CPU_THRESHOLD] ?: preset.cpuThresholdC,
+            batteryThresholdC = prefs[Keys.THERMAL_BATTERY_THRESHOLD] ?: preset.batteryThresholdC
+        )
+    }
+
+    val antiLagConfig: Flow<AntiLagConfig> = context.dataStore.data.map { prefs ->
+        val modeName = prefs[Keys.ANTILAG_MODE] ?: AntiLagMode.FRAME_PACING.name
+        val mode = runCatching { AntiLagMode.valueOf(modeName) }.getOrDefault(AntiLagMode.FRAME_PACING)
+        AntiLagConfig(
+            persistentBackground = prefs[Keys.ANTILAG_PERSISTENT] ?: false,
+            mode = mode,
+            periodicTrimEnabled = prefs[Keys.ANTILAG_PERIODIC_TRIM] ?: true,
+            rootTurboEnabled = prefs[Keys.ANTILAG_ROOT_TURBO] ?: true,
+            savedOriginalGovernor = prefs[Keys.ANTILAG_SAVED_GOV] ?: ""
+        )
+    }
+
+    val gameGraphicsConfig: Flow<GameGraphicsConfig> = context.dataStore.data.map { prefs ->
+        val fgName = prefs[Keys.FRAME_GEN_LEVEL] ?: FrameGenLevel.X2_SMOOTH.name
+        val fg = runCatching { FrameGenLevel.valueOf(fgName) }.getOrDefault(FrameGenLevel.X2_SMOOTH)
+        val upName = prefs[Keys.UPSCALE_TECH_MODE] ?: UpscaleTechMode.FSR_QUALITY.name
+        val up = runCatching { UpscaleTechMode.valueOf(upName) }.getOrDefault(UpscaleTechMode.FSR_QUALITY)
+        GameGraphicsConfig(
+            fpsOverlayEnabled = prefs[Keys.HUD_OVERLAY_ENABLED] ?: false,
+            fpsOverlayCompact = prefs[Keys.HUD_OVERLAY_COMPACT] ?: false,
+            frameGenLevel = fg,
+            upscaleTech = up,
+            renderScalePercent = prefs[Keys.RENDER_SCALE_PERCENT] ?: 85,
+            sharpnessPercent = prefs[Keys.SHARPNESS_PERCENT] ?: 75,
+            antiFrameDropShield = prefs[Keys.ANTI_FRAME_DROP_SHIELD] ?: true,
+            touchBoostEnabled = prefs[Keys.TOUCH_BOOST_ENABLED] ?: true,
+            pinnedOverlayApps = prefs[Keys.PINNED_OVERLAY_APPS] ?: emptySet()
+        )
+    }
+
+    val wifiLowLatencyEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.WIFI_LOW_LATENCY_LOCK] ?: false
+    }
+
+    val wifiDnsPreset: Flow<WifiDnsPreset> = context.dataStore.data.map { prefs ->
+        val name = prefs[Keys.WIFI_DNS_PRESET] ?: WifiDnsPreset.CLOUDFLARE.name
+        runCatching { WifiDnsPreset.valueOf(name) }.getOrDefault(WifiDnsPreset.CLOUDFLARE)
+    }
+
+    val chargeBoosterEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.CHARGE_BOOSTER_ENABLED] ?: false
+    }
+
+    val cpuBoostProfile: Flow<CpuBoostProfile> = context.dataStore.data.map { prefs ->
+        val name = prefs[Keys.CPU_BOOST_PROFILE] ?: CpuBoostProfile.BALANCED.name
+        runCatching { CpuBoostProfile.valueOf(name) }.getOrDefault(CpuBoostProfile.BALANCED)
+    }
+
+    suspend fun toggleProtectedPackage(packageName: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.PROTECTED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            val restricted = prefs[Keys.RESTRICTED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(packageName)) {
+                current.remove(packageName)
+            } else {
+                current.add(packageName)
+                restricted.remove(packageName)
+            }
+            prefs[Keys.PROTECTED_PACKAGES] = current
+            prefs[Keys.RESTRICTED_PACKAGES] = restricted
+        }
+    }
+
+    suspend fun toggleRestrictedPackage(packageName: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RESTRICTED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            val protectedSet = prefs[Keys.PROTECTED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(packageName)) {
+                current.remove(packageName)
+            } else {
+                current.add(packageName)
+                protectedSet.remove(packageName)
+            }
+            prefs[Keys.RESTRICTED_PACKAGES] = current
+            prefs[Keys.PROTECTED_PACKAGES] = protectedSet
+        }
+    }
+
+    suspend fun toggleCustomGamePackage(packageName: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_GAME_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(packageName)) {
+                current.remove(packageName)
+            } else {
+                current.add(packageName)
+            }
+            prefs[Keys.CUSTOM_GAME_PACKAGES] = current
+        }
+    }
+
+    suspend fun setGameModeActive(active: Boolean) {
+        context.dataStore.edit { it[Keys.GAME_MODE_ACTIVE] = active }
+    }
+
+    suspend fun setGameProfile(profile: GameModeProfile) {
+        context.dataStore.edit { it[Keys.GAME_PROFILE] = profile.name }
+    }
+
+    suspend fun updateGameSetting(
+        autoDnd: Boolean? = null,
+        autoTrimBackground: Boolean? = null,
+        autoClearCache: Boolean? = null,
+        keepScreenOn: Boolean? = null,
+        boostBrightness: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            autoDnd?.let { prefs[Keys.GAME_AUTO_DND] = it }
+            autoTrimBackground?.let { prefs[Keys.GAME_AUTO_TRIM] = it }
+            autoClearCache?.let { prefs[Keys.GAME_AUTO_CACHE] = it }
+            keepScreenOn?.let { prefs[Keys.GAME_KEEP_SCREEN_ON] = it }
+            boostBrightness?.let { prefs[Keys.GAME_BOOST_BRIGHTNESS] = it }
+        }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        context.dataStore.edit { it[Keys.DARK_MODE_OVERRIDE] = mode }
+    }
+
+    suspend fun setLiteAnimations(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LITE_ANIMATIONS] = enabled }
+    }
+
+    suspend fun setThermalAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.THERMAL_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setThermalMonitorDuringGames(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.THERMAL_MONITOR_IN_GAMES] = enabled }
+    }
+
+    suspend fun setThermalPreset(preset: ThermalPreset) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THERMAL_PRESET] = preset.name
+            if (preset != ThermalPreset.CUSTOM) {
+                prefs[Keys.THERMAL_CPU_THRESHOLD] = preset.cpuThresholdC
+                prefs[Keys.THERMAL_BATTERY_THRESHOLD] = preset.batteryThresholdC
+            }
+        }
+    }
+
+    suspend fun setCustomThermalThresholds(cpuC: Int, batteryC: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THERMAL_PRESET] = ThermalPreset.CUSTOM.name
+            prefs[Keys.THERMAL_CPU_THRESHOLD] = cpuC.coerceIn(48, 82)
+            prefs[Keys.THERMAL_BATTERY_THRESHOLD] = batteryC.coerceIn(36, 48)
+        }
+    }
+
+    suspend fun setAntiLagPersistent(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTILAG_PERSISTENT] = enabled }
+    }
+
+    suspend fun setAntiLagMode(mode: AntiLagMode) {
+        context.dataStore.edit { it[Keys.ANTILAG_MODE] = mode.name }
+    }
+
+    suspend fun setAntiLagPeriodicTrim(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTILAG_PERIODIC_TRIM] = enabled }
+    }
+
+    suspend fun setAntiLagRootTurbo(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTILAG_ROOT_TURBO] = enabled }
+    }
+
+    suspend fun setSavedOriginalGovernor(governor: String) {
+        context.dataStore.edit { it[Keys.ANTILAG_SAVED_GOV] = governor }
+    }
+
+    suspend fun setFpsOverlayEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HUD_OVERLAY_ENABLED] = enabled }
+    }
+
+    suspend fun setFpsOverlayCompact(compact: Boolean) {
+        context.dataStore.edit { it[Keys.HUD_OVERLAY_COMPACT] = compact }
+    }
+
+    suspend fun setFrameGenLevel(level: FrameGenLevel) {
+        context.dataStore.edit { it[Keys.FRAME_GEN_LEVEL] = level.name }
+    }
+
+    suspend fun setUpscaleTech(mode: UpscaleTechMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.UPSCALE_TECH_MODE] = mode.name
+            prefs[Keys.RENDER_SCALE_PERCENT] = when (mode) {
+                UpscaleTechMode.OFF -> 100
+                UpscaleTechMode.FSR_QUALITY -> 88
+                UpscaleTechMode.DLSS_PERFORMANCE -> 80
+                UpscaleTechMode.ULTRA_FSR_PLUS -> 74
+            }
+        }
+    }
+
+    suspend fun setRenderScalePercent(scale: Int) {
+        context.dataStore.edit { it[Keys.RENDER_SCALE_PERCENT] = scale.coerceIn(70, 100) }
+    }
+
+    suspend fun setSharpnessPercent(sharpness: Int) {
+        context.dataStore.edit { it[Keys.SHARPNESS_PERCENT] = sharpness.coerceIn(0, 100) }
+    }
+
+    suspend fun setAntiFrameDropShield(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ANTI_FRAME_DROP_SHIELD] = enabled }
+    }
+
+    suspend fun setTouchBoostEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TOUCH_BOOST_ENABLED] = enabled }
+    }
+
+    suspend fun togglePinnedOverlayApp(packageName: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.PINNED_OVERLAY_APPS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(packageName)) {
+                current.remove(packageName)
+            } else {
+                if (current.size >= 8) {
+                    current.remove(current.first())
+                }
+                current.add(packageName)
+            }
+            prefs[Keys.PINNED_OVERLAY_APPS] = current
+        }
+    }
+
+    suspend fun setWifiLowLatencyEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.WIFI_LOW_LATENCY_LOCK] = enabled }
+    }
+
+    suspend fun setWifiDnsPreset(preset: WifiDnsPreset) {
+        context.dataStore.edit { it[Keys.WIFI_DNS_PRESET] = preset.name }
+    }
+
+    suspend fun setChargeBoosterEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CHARGE_BOOSTER_ENABLED] = enabled }
+    }
+
+    suspend fun setCpuBoostProfile(profile: CpuBoostProfile) {
+        context.dataStore.edit { it[Keys.CPU_BOOST_PROFILE] = profile.name }
+    }
+}

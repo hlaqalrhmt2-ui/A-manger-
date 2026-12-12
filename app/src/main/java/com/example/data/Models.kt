@@ -1,0 +1,387 @@
+package com.example.data
+
+import android.graphics.drawable.Drawable
+
+enum class MainTab {
+    DASHBOARD,
+    PERFORMANCE,
+    TASK_MANAGER,
+    GAMES,
+    TOOLS,
+    CLEANER
+}
+
+enum class PerformanceComponent {
+    CPU,
+    RAM,
+    GPU,
+    THERMAL,
+    STORAGE,
+    NETWORK,
+    BATTERY,
+    ALL_COMPONENTS
+}
+
+enum class ThermalPreset(
+    val label: String,
+    val cpuThresholdC: Int,
+    val batteryThresholdC: Int
+) {
+    EARLY("حماية مبكرة", 58, 39),
+    BALANCED("متوازن (ذكي)", 65, 42),
+    HIGH("تحمّل عالٍ", 72, 44),
+    CUSTOM("مخصص", 65, 42)
+}
+
+enum class ThermalSeverity {
+    NORMAL,
+    WARM,
+    OVERHEAT
+}
+
+data class ThermalAlertConfig(
+    val alertsEnabled: Boolean = true,
+    val monitorDuringGames: Boolean = true,
+    val preset: ThermalPreset = ThermalPreset.BALANCED,
+    val cpuThresholdC: Int = 65,
+    val batteryThresholdC: Int = 42
+)
+
+enum class AntiLagMode(val label: String, val subtitle: String) {
+    FRAME_PACING("سلاسة فائقة", "تثبيت زمن الإطار"),
+    ANTI_LAG("مكافحة التقطيع", "أولوية قصوى للذاكرة"),
+    THERMAL_BALANCE("توازن حراري", "ثبات طويل بدون حرارة")
+}
+
+data class AntiLagConfig(
+    val persistentBackground: Boolean = false,
+    val mode: AntiLagMode = AntiLagMode.FRAME_PACING,
+    val periodicTrimEnabled: Boolean = true,
+    val rootTurboEnabled: Boolean = true,
+    val savedOriginalGovernor: String = ""
+)
+
+enum class FrameGenLevel(val label: String, val badge: String, val subtitle: String) {
+    OFF("إيقاف", "OFF", "معدل الإطارات الافتراضي"),
+    X2_SMOOTH("توليد 2x", "FG 2x", "تنعيم وتثبيت زمن الإطار"),
+    X3_ULTRA("توليد 3x", "FG 3x", "أقصى استقرار ومنع الفريم دروب")
+}
+
+enum class UpscaleTechMode(val label: String, val badge: String, val subtitle: String) {
+    OFF("أصلي", "Native", "دقة العرض الكاملة"),
+    FSR_QUALITY("FSR جودة", "FSR-Q", "وضوح عالٍ للحواف وتخفيف العبء"),
+    DLSS_PERFORMANCE("DLSS أداء", "DLSS-P", "أولوية قصوى للرسوميات والإطارات"),
+    ULTRA_FSR_PLUS("Ultra FSR+", "FSR+", "أقصى سلاسة في الألعاب الثقيلة")
+}
+
+data class GameGraphicsConfig(
+    val fpsOverlayEnabled: Boolean = false,
+    val fpsOverlayCompact: Boolean = false,
+    val frameGenLevel: FrameGenLevel = FrameGenLevel.X2_SMOOTH,
+    val upscaleTech: UpscaleTechMode = UpscaleTechMode.FSR_QUALITY,
+    val renderScalePercent: Int = 85,
+    val sharpnessPercent: Int = 75,
+    val antiFrameDropShield: Boolean = true,
+    val touchBoostEnabled: Boolean = true,
+    val pinnedOverlayApps: Set<String> = emptySet()
+)
+
+data class FpsLiveStats(
+    val currentFps: Int = 60,
+    val targetHz: Int = 60,
+    val frameTimeMs: Float = 16.7f,
+    val onePercentLowFps: Int = 56,
+    val droppedFrames: Int = 0,
+    val stabilityPercent: Int = 98,
+    val fpsHistory: List<Float> = List(30) { 60f }
+)
+
+enum class DeviceTier {
+    HIGH_END,
+    BALANCED,
+    LITE_DEVICE
+}
+
+enum class GameModeProfile {
+    BALANCED,
+    PERFORMANCE,
+    ECO_GAMING
+}
+
+data class TelemetrySnapshot(
+    val cpuUsagePercent: Float = 0f,
+    val cpuHistory: List<Float> = List(30) { 0f },
+    val cpuCoreCurrentMhz: List<Int> = emptyList(),
+    val cpuCoreMaxMhz: List<Int> = emptyList(),
+    val cpuAvgClockMhz: Int = 0,
+    val cpuPeakCurrentMhz: Int = 0,
+    val cpuMaxPossibleMhz: Int = 0,
+    val cpuClockHistoryMhz: List<Float> = List(30) { 0f },
+    val cpuGovernorLabel: String = "",
+    val cpuCores: Int = Runtime.getRuntime().availableProcessors(),
+    val cpuHardwareName: String = "",
+    val cpuKernelProtected: Boolean = false,
+    val ramUsedBytes: Long = 0L,
+    val ramTotalBytes: Long = 1L,
+    val ramAvailableBytes: Long = 0L,
+    val ramPercent: Float = 0f,
+    val ramHistory: List<Float> = List(30) { 0f },
+    val ramThresholdBytes: Long = 0L,
+    val isLowMemory: Boolean = false,
+    val isLowRamDevice: Boolean = false,
+    val storageUsedBytes: Long = 0L,
+    val storageTotalBytes: Long = 1L,
+    val storageFreeBytes: Long = 0L,
+    val storagePercent: Float = 0f,
+    val batteryLevel: Int = 100,
+    val batteryTempCelsius: Float = 30f,
+    val batteryVoltageMv: Int = 3900,
+    val isCharging: Boolean = false,
+    val batteryHealthCode: Int = 0,
+    val batteryHistory: List<Float> = List(30) { 100f },
+    val thermalLevel: Int = 0,
+    val networkRxKbps: Float = 0f,
+    val networkTxKbps: Float = 0f,
+    val networkHistory: List<Float> = List(30) { 0f },
+    val gpuHistory: List<Float> = List(30) { 0f },
+    val cpuTempCelsius: Float = 36f,
+    val isCpuTempEstimated: Boolean = true,
+    val cpuTempSourceLabel: String = "تقدير حراري ذكي",
+    val cpuTempHistory: List<Float> = List(30) { 36f },
+    val batteryTempHistory: List<Float> = List(30) { 30f },
+    val peakCpuTempCelsius: Float = 36f,
+    val peakBatteryTempCelsius: Float = 30f,
+    val deviceBrandModel: String = "",
+    val androidVersion: String = "",
+    val abiSummary: String = "",
+    val refreshRateHz: Float = 60f,
+    val deviceTier: DeviceTier = DeviceTier.BALANCED,
+    val healthScore: Int = 85,
+    val rootSnapshot: RootHardwareSnapshot = RootHardwareSnapshot(),
+    val componentSpecs: DeviceComponentSpecs = DeviceComponentSpecs()
+)
+
+data class ManagedAppInfo(
+    val packageName: String,
+    val appName: String,
+    val icon: Drawable? = null,
+    val isGame: Boolean = false,
+    val isSystemApp: Boolean = false,
+    val lastUsedTimeMs: Long = 0L,
+    val totalForegroundTimeMs: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val appBytes: Long = 0L,
+    val dataBytes: Long = 0L,
+    val isProtected: Boolean = false,
+    val isRestricted: Boolean = false,
+    val isActiveRecently: Boolean = false,
+    val estimatedMemoryScore: Int = 0
+)
+
+data class GameModeConfig(
+    val isActive: Boolean = false,
+    val profile: GameModeProfile = GameModeProfile.PERFORMANCE,
+    val autoDnd: Boolean = true,
+    val autoTrimBackground: Boolean = true,
+    val autoClearCache: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val boostBrightness: Boolean = false,
+    val activeGamePackage: String? = null
+)
+
+data class SafJunkFile(
+    val uriString: String,
+    val name: String,
+    val sizeBytes: Long
+)
+
+data class CleanScanResult(
+    val ownCacheBytes: Long = 0L,
+    val codeCacheBytes: Long = 0L,
+    val tempFilesBytes: Long = 0L,
+    val externalAppCacheBytes: Long = 0L,
+    val heavyCacheApps: List<ManagedAppInfo> = emptyList(),
+    val largeApps: List<ManagedAppInfo> = emptyList(),
+    val safJunkFiles: List<SafJunkFile> = emptyList(),
+    val safFolderLabel: String? = null,
+    val reclaimableRamBytes: Long = 0L,
+    val isScanning: Boolean = false,
+    val isCleaning: Boolean = false,
+    val cleanProgress: Float = 0f,
+    val scanPhaseLabel: String = "",
+    val hasScanned: Boolean = false,
+    val lastCleanedBytes: Long = 0L,
+    val lastFreedRamBytes: Long = 0L,
+    val lastTrimmedCount: Int = 0,
+    val showCelebration: Boolean = false
+)
+
+data class BoostOutcome(
+    val trimmedProcessCount: Int,
+    val freedRamBytes: Long,
+    val clearedCacheBytes: Long,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class BenchmarkResult(
+    val singleCoreScore: Int,
+    val multiCoreScore: Int,
+    val durationMs: Long,
+    val ratingLabel: String
+)
+
+data class HardwareDiagnosticItem(
+    val title: String,
+    val detail: String,
+    val available: Boolean
+)
+
+data class OptimizationLogEntry(
+    val id: Long,
+    val title: String,
+    val detail: String,
+    val freedBytes: Long,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+enum class WifiDnsPreset(
+    val title: String,
+    val ipPrimary: String,
+    val hostname: String,
+    val badge: String
+) {
+    CLOUDFLARE("Cloudflare السريع", "1.1.1.1", "one.one.one.one", "1.1.1.1"),
+    GOOGLE("Google DNS", "8.8.8.8", "dns.google", "8.8.8.8"),
+    ADGUARD("AdGuard للحماية", "94.140.14.14", "dns.adguard-dns.com", "AdGuard"),
+    QUAD9("Quad9 الآمن", "9.9.9.9", "dns.quad9.net", "9.9.9.9")
+}
+
+enum class WifiIssueSeverity {
+    OK,
+    WARNING,
+    CRITICAL
+}
+
+data class WifiDiagnosticIssue(
+    val title: String,
+    val detail: String,
+    val severity: WifiIssueSeverity,
+    val fixed: Boolean = false
+)
+
+data class WifiDnsBenchmarkResult(
+    val preset: WifiDnsPreset,
+    val latencyMs: Int?,
+    val isFastest: Boolean = false
+)
+
+data class WifiHealthState(
+    val isWifiConnected: Boolean = false,
+    val isInternetValidated: Boolean = false,
+    val isCaptivePortal: Boolean = false,
+    val signalRssiDbm: Int = -127,
+    val signalPercent: Int = 0,
+    val signalHistory: List<Float> = List(20) { 0f },
+    val linkSpeedMbps: Int = 0,
+    val frequencyMhz: Int = 0,
+    val channelNumber: Int = 0,
+    val bandLabel: String = "—",
+    val wifiStandardLabel: String = "Wi-Fi",
+    val supports5Ghz: Boolean = false,
+    val activeDnsList: List<String> = emptyList(),
+    val privateDnsHost: String? = null,
+    val downstreamKbps: Int = 0,
+    val upstreamKbps: Int = 0,
+    val pingMs: Int? = null,
+    val jitterMs: Int? = null,
+    val packetLossPercent: Int = 0,
+    val dnsLookupMs: Int? = null,
+    val lowLatencyLockActive: Boolean = false,
+    val selectedDnsPreset: WifiDnsPreset = WifiDnsPreset.CLOUDFLARE,
+    val dnsBenchmarks: List<WifiDnsBenchmarkResult> = emptyList(),
+    val issues: List<WifiDiagnosticIssue> = emptyList(),
+    val isDiagnosing: Boolean = false,
+    val isBoostingWifi: Boolean = false,
+    val isResettingChannels: Boolean = false,
+    val lastFixSummary: String? = null,
+    val lastChannelResetSummary: String? = null,
+    val wifiHealthScore: Int = 0
+)
+
+enum class SpeedTestPhase(val label: String) {
+    IDLE("جاهز للقياس"),
+    PING("قياس زمن الاستجابة (Ping)..."),
+    DOWNLOAD("قياس سرعة التنزيل الفعلية..."),
+    UPLOAD("قياس سرعة الرفع الفعلية..."),
+    COMPLETED("اكتمل قياس السرعة"),
+    ERROR("تعذر إتمام القياس")
+}
+
+data class SpeedTestState(
+    val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
+    val isRunning: Boolean = false,
+    val progress: Float = 0f,
+    val currentLiveMbps: Float = 0f,
+    val pingMs: Int? = null,
+    val jitterMs: Int? = null,
+    val downloadMbps: Float = 0f,
+    val peakDownloadMbps: Float = 0f,
+    val uploadMbps: Float = 0f,
+    val peakUploadMbps: Float = 0f,
+    val downloadHistoryMbps: List<Float> = emptyList(),
+    val uploadHistoryMbps: List<Float> = emptyList(),
+    val pingHistoryMs: List<Float> = emptyList(),
+    val serverLabel: String = "Cloudflare Edge",
+    val errorMessage: String? = null,
+    val lastUpdatedMs: Long = 0L
+)
+
+enum class ChargerSafetyStatus(val label: String) {
+    NOT_CHARGING("غير موصول بالشاحن"),
+    SAFE_STABLE("شحن مستقر وآمن على البورد"),
+    SLOW_OR_WEAK_CABLE("شحن بطيء — كابل أو محول ضعيف"),
+    UNSTABLE_VOLTAGE("تذبذب كهربائي — يُنصح بفصل الشاحن"),
+    OVERHEAT_RISK("حرارة مرتفعة أثناء الشحن")
+}
+
+data class BatteryChargerState(
+    val batteryPercent: Int = 100,
+    val isCharging: Boolean = false,
+    val pluggedSourceLabel: String = "البطارية",
+    val voltageMv: Int = 3900,
+    val currentMa: Float = 0f,
+    val chargingWatts: Float = 0f,
+    val peakWatts: Float = 0f,
+    val avgWatts: Float = 0f,
+    val wattageHistory: List<Float> = List(24) { 0f },
+    val tempCelsius: Float = 30f,
+    val safetyStatus: ChargerSafetyStatus = ChargerSafetyStatus.NOT_CHARGING,
+    val safetyMessage: String = "الجهاز يعمل على البطارية حالياً",
+    val voltageRippleMv: Int = 0,
+    val chargeBoosterActive: Boolean = false,
+    val isDischargingResidual: Boolean = false,
+    val dischargeProgress: Float = 0f,
+    val lastDischargeSummary: String? = null,
+    val lastChargeBoostSummary: String? = null,
+    val estimatedMinutesToFull: Int? = null
+)
+
+enum class CpuBoostProfile(
+    val title: String,
+    val badge: String,
+    val subtitle: String,
+    val targetGovernor: String
+) {
+    BALANCED("توازن ذكي", "Balanced", "توزيع تلقائي للتردد والحرارة", "schedutil"),
+    HIGH_SPEED("سرعة عالية", "High Speed", "رفع الحد الأدنى لتردد الأنوية للاستجابة السريعة", "performance"),
+    ULTRA_TURBO("أقصى سرعة Turbo", "Turbo Max", "تثبيت التردد الأقصى للأنوية وتفريغ منافسة الخلفية", "performance")
+}
+
+data class CpuSpeedBoostState(
+    val profile: CpuBoostProfile = CpuBoostProfile.BALANCED,
+    val isBoostActive: Boolean = false,
+    val isApplying: Boolean = false,
+    val lastBoostSummary: String? = null
+)
+
+

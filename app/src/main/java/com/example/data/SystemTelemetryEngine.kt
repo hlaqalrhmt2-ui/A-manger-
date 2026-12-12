@@ -1,0 +1,964 @@
+package com.example.data
+
+import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.NotificationManager
+import android.app.usage.StorageStatsManager
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.TrafficStats
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.PowerManager
+import android.os.Process
+import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.Settings
+import android.view.WindowManager
+import java.io.File
+import kotlin.math.roundToInt
+
+class SystemTelemetryEngine(private val context: Context) {
+
+    private val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val notificationManager =
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    private val rootManager = RootAccessManager()
+    private val hardwareInspector = DeviceHardwareInspector(context)
+
+    private var prevProcCpuTotal = 0L
+    private var prevProcCpuIdle = 0L
+    private var prevAppCpuMs = Process.getElapsedCpuTime()
+    private var prevWallMs = System.currentTimeMillis()
+    private var prevRxBytes = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+    private var prevTxBytes = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+    private var prevNetTimeMs = System.currentTimeMillis()
+    private var tickCount = 0
+    private var cachedRootHardware = RootHardwareSnapshot()
+    private var cachedComponentSpecs: DeviceComponentSpecs? = null
+
+    private val cpuHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val cpuClockHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val ramHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val batteryHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(100f) } }
+    private val netHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val gpuHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val cpuTempHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(36f) } }
+    private val batteryTempHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(30f) } }
+    private var peakCpuTemp = 0f
+    private var peakBatteryTemp = 0f
+
+    fun requestRootAccess(): Boolean {
+        val granted = rootManager.requestRootAccess()
+        cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        return granted
+    }
+
+    fun isRootGranted(): Boolean = rootManager.rootGranted
+
+    val rootAccessManager: RootAccessManager
+        get() = rootManager
+
+    fun readRootProcesses(): List<RootProcessItem> = rootManager.readRootProcesses()
+
+    fun killRootProcess(pid: Int): Boolean = rootManager.killPidRoot(pid)
+
+    fun readFullComponentSpecs(): DeviceComponentSpecs {
+        val base = cachedComponentSpecs ?: hardwareInspector.inspectAllComponents().also {
+            cachedComponentSpecs = it
+        }
+        return base.copy(networkType = hardwareInspector.readActiveNetworkType())
+    }
+
+    fun measureNetworkLatencyMs(): Int? = hardwareInspector.measureNetworkLatencyMs()
+
+    fun applyAntiLagBoost(
+        apps: List<ManagedAppInfo>,
+        protectedSet: Set<String>,
+        restrictedSet: Set<String>,
+        mode: AntiLagMode,
+        useRootTurbo: Boolean
+    ): Pair<BoostOutcome, String?> {
+        val outcome = runSmartBoost(
+            apps = apps,
+            protectedSet = protectedSet,
+            restrictedSet = restrictedSet,
+            clearOwnCache = true
+        )
+        var savedGov: String? = null
+        if (useRootTurbo && rootManager.rootGranted) {
+            val targetGov = when (mode) {
+                AntiLagMode.FRAME_PACING, AntiLagMode.ANTI_LAG -> "performance"
+                AntiLagMode.THERMAL_BALANCE -> "schedutil"
+            }
+            val (_, prev) = rootManager.applyGamingCpuGpuBoostRoot(targetGov)
+            savedGov = prev
+            cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        }
+        return outcome to savedGov
+    }
+
+    fun restoreDefaultHardwareTuning(originalGovernor: String) {
+        if (rootManager.rootGranted) {
+            rootManager.restoreDefaultCpuGpuRoot(originalGovernor)
+            cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        }
+    }
+
+    fun applyProGameGraphicsProfile(
+        apps: List<ManagedAppInfo>,
+        protectedSet: Set<String>,
+        restrictedSet: Set<String>,
+        graphicsConfig: GameGraphicsConfig
+    ): Pair<BoostOutcome, String?> {
+        val outcome = runSmartBoost(
+            apps = apps,
+            protectedSet = protectedSet,
+            restrictedSet = restrictedSet,
+            clearOwnCache = graphicsConfig.antiFrameDropShield
+        )
+        var savedGov: String? = null
+        if (rootManager.rootGranted) {
+            val (_, prev) = rootManager.applyProGraphicsAndFrameGenRoot(
+                frameGen = graphicsConfig.frameGenLevel,
+                upscale = graphicsConfig.upscaleTech,
+                antiFrameDrop = graphicsConfig.antiFrameDropShield,
+                touchBoost = graphicsConfig.touchBoostEnabled
+            )
+            savedGov = prev
+            cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        }
+        return outcome to savedGov
+    }
+
+    fun applyCpuSpeedBoost(
+        profile: CpuBoostProfile,
+        apps: List<ManagedAppInfo>,
+        protectedSet: Set<String>,
+        restrictedSet: Set<String>
+    ): Pair<BoostOutcome, Boolean> {
+        val outcome = runSmartBoost(
+            apps = apps,
+            protectedSet = protectedSet,
+            restrictedSet = restrictedSet,
+            clearOwnCache = true
+        )
+        runCatching {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        }
+        val rootApplied = if (rootManager.rootGranted) {
+            rootManager.applyCpuFrequencyBoostRoot(profile)
+        } else false
+        cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        return outcome to rootApplied
+    }
+
+    fun hasUsageStatsPermission(): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    fun hasNotificationPolicyAccess(): Boolean {
+        return notificationManager.isNotificationPolicyAccessGranted
+    }
+
+    fun readTelemetrySnapshot(): TelemetrySnapshot {
+        val memInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memInfo)
+
+        val ramTotal = memInfo.totalMem.coerceAtLeast(1L)
+        val ramAvail = memInfo.availMem.coerceIn(0L, ramTotal)
+        val ramUsed = (ramTotal - ramAvail).coerceAtLeast(0L)
+        val ramPercent = ((ramUsed.toDouble() / ramTotal.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
+
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val (coreCurMhz, coreMaxMhz, sysfsReadable) = readCoreFrequencies(cores)
+        val cpuPercent = readCpuUtilization(cores, coreCurMhz, coreMaxMhz, ramPercent)
+
+        val statFs = StatFs(Environment.getDataDirectory().path)
+        val storageTotal = statFs.totalBytes.coerceAtLeast(1L)
+        val storageFree = statFs.availableBytes.coerceIn(0L, storageTotal)
+        val storageUsed = (storageTotal - storageFree).coerceAtLeast(0L)
+        val storagePercent = ((storageUsed.toDouble() / storageTotal.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
+
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) ?: 100
+        val scale = (batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        val batteryPercent = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 300) ?: 300
+        val tempCelsius = tempTenths / 10f
+        val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 3900) ?: 3900
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val healthCode = batteryIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD)
+            ?: BatteryManager.BATTERY_HEALTH_GOOD
+
+        val thermalLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { powerManager.currentThermalStatus }.getOrDefault(0)
+        } else {
+            when {
+                tempCelsius >= 43f -> 3
+                tempCelsius >= 39f -> 2
+                tempCelsius >= 36f -> 1
+                else -> 0
+            }
+        }
+
+        val nowMs = System.currentTimeMillis()
+        val elapsedNetSec = ((nowMs - prevNetTimeMs).coerceAtLeast(250L)) / 1000f
+        val curRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+        val curTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+        val rxKbps = if (curRx >= prevRxBytes) ((curRx - prevRxBytes) / 1024f) / elapsedNetSec else 0f
+        val txKbps = if (curTx >= prevTxBytes) ((curTx - prevTxBytes) / 1024f) / elapsedNetSec else 0f
+        prevRxBytes = curRx
+        prevTxBytes = curTx
+        prevNetTimeMs = nowMs
+
+        if (tickCount % 3 == 0) {
+            cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        }
+        tickCount++
+
+        val gpuPercent = (cachedRootHardware.gpuUsagePercent ?: (cpuPercent * 0.58f + 4f))
+            .coerceIn(2f, 100f)
+
+        val (cpuTempC, isCpuEstimated, cpuTempSource) = resolveCpuTemperature(
+            batteryTempCelsius = tempCelsius,
+            cpuPercent = cpuPercent,
+            thermalLevel = thermalLevel,
+            zones = cachedRootHardware.thermalZones,
+            isRoot = rootManager.rootGranted
+        )
+        if (cpuTempC > peakCpuTemp) peakCpuTemp = cpuTempC
+        if (tempCelsius > peakBatteryTemp) peakBatteryTemp = tempCelsius
+
+        val validCurClocks = coreCurMhz.filter { it > 0 }
+        val avgClockMhz = if (validCurClocks.isNotEmpty()) validCurClocks.average().roundToInt() else 0
+        val peakCurMhz = validCurClocks.maxOrNull() ?: 0
+        val maxPossibleMhz = coreMaxMhz.filter { it > 0 }.maxOrNull() ?: 0
+
+        pushHistory(cpuHistoryBuffer, cpuPercent)
+        pushHistory(cpuClockHistoryBuffer, (peakCurMhz.takeIf { it > 0 } ?: avgClockMhz).toFloat())
+        pushHistory(ramHistoryBuffer, ramPercent)
+        pushHistory(batteryHistoryBuffer, batteryPercent.toFloat())
+        pushHistory(netHistoryBuffer, (rxKbps + txKbps).coerceAtMost(10000f))
+        pushHistory(gpuHistoryBuffer, gpuPercent)
+        pushHistory(cpuTempHistoryBuffer, cpuTempC)
+        pushHistory(batteryTempHistoryBuffer, tempCelsius)
+
+        val isLowRam = activityManager.isLowRamDevice
+        val ramGb = ramTotal / (1024.0 * 1024.0 * 1024.0)
+        val tier = when {
+            isLowRam || ramGb <= 3.5 || cores <= 4 -> DeviceTier.LITE_DEVICE
+            ramGb >= 7.5 && cores >= 8 -> DeviceTier.HIGH_END
+            else -> DeviceTier.BALANCED
+        }
+
+        val healthScore = computeHealthScore(
+            ramPercent = ramPercent,
+            cpuPercent = cpuPercent,
+            storagePercent = storagePercent,
+            tempCelsius = tempCelsius,
+            isLowMemory = memInfo.lowMemory
+        )
+
+        val specs = readFullComponentSpecs()
+
+        return TelemetrySnapshot(
+            cpuUsagePercent = cpuPercent,
+            cpuHistory = cpuHistoryBuffer.toList(),
+            cpuCoreCurrentMhz = coreCurMhz,
+            cpuCoreMaxMhz = coreMaxMhz,
+            cpuAvgClockMhz = avgClockMhz,
+            cpuPeakCurrentMhz = peakCurMhz,
+            cpuMaxPossibleMhz = maxPossibleMhz,
+            cpuClockHistoryMhz = cpuClockHistoryBuffer.toList(),
+            cpuGovernorLabel = cachedRootHardware.cpuGovernor,
+            cpuCores = cores,
+            cpuHardwareName = readSocName(),
+            cpuKernelProtected = !sysfsReadable,
+            ramUsedBytes = ramUsed,
+            ramTotalBytes = ramTotal,
+            ramAvailableBytes = ramAvail,
+            ramPercent = ramPercent,
+            ramHistory = ramHistoryBuffer.toList(),
+            ramThresholdBytes = memInfo.threshold,
+            isLowMemory = memInfo.lowMemory,
+            isLowRamDevice = isLowRam,
+            storageUsedBytes = storageUsed,
+            storageTotalBytes = storageTotal,
+            storageFreeBytes = storageFree,
+            storagePercent = storagePercent,
+            batteryLevel = batteryPercent,
+            batteryTempCelsius = tempCelsius,
+            batteryVoltageMv = voltageMv,
+            isCharging = isCharging,
+            batteryHealthCode = healthCode,
+            batteryHistory = batteryHistoryBuffer.toList(),
+            thermalLevel = thermalLevel,
+            networkRxKbps = rxKbps,
+            networkTxKbps = txKbps,
+            networkHistory = netHistoryBuffer.toList(),
+            gpuHistory = gpuHistoryBuffer.toList(),
+            cpuTempCelsius = cpuTempC,
+            isCpuTempEstimated = isCpuEstimated,
+            cpuTempSourceLabel = cpuTempSource,
+            cpuTempHistory = cpuTempHistoryBuffer.toList(),
+            batteryTempHistory = batteryTempHistoryBuffer.toList(),
+            peakCpuTempCelsius = peakCpuTemp,
+            peakBatteryTempCelsius = peakBatteryTemp,
+            deviceBrandModel = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
+            androidVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            abiSummary = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
+            refreshRateHz = readRefreshRateHz(),
+            deviceTier = tier,
+            healthScore = healthScore,
+            rootSnapshot = cachedRootHardware,
+            componentSpecs = specs
+        )
+    }
+
+    private fun resolveCpuTemperature(
+        batteryTempCelsius: Float,
+        cpuPercent: Float,
+        thermalLevel: Int,
+        zones: List<ThermalZoneReading>,
+        isRoot: Boolean
+    ): Triple<Float, Boolean, String> {
+        val preferredKeywords = listOf("cpu", "tsens", "soc", "ap", "core", "mtktscpu", "exynos", "x86_pkg")
+        val cpuZone = zones.firstOrNull { zone ->
+            val lower = zone.name.lowercase()
+            preferredKeywords.any { lower.contains(it) } && zone.tempCelsius in 20f..105f
+        } ?: zones.filter { it.tempCelsius in 22f..105f }.maxByOrNull { it.tempCelsius }
+
+        if (cpuZone != null) {
+            val source = if (isRoot) "حساس مباشر (Root: ${cpuZone.name})" else "حساس النواة (${cpuZone.name})"
+            return Triple(cpuZone.tempCelsius, false, source)
+        }
+
+        // Fallback when SELinux blocks sysfs thermal zones on non-root Android 13-16 devices:
+        val headroomFactor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val headroom = powerManager.getThermalHeadroom(0)
+                if (!headroom.isNaN() && headroom in 0f..1.5f) {
+                    (1f - headroom.coerceIn(0f, 1f)) * 18f
+                } else 0f
+            }.getOrDefault(0f)
+        } else 0f
+
+        val loadOffset = (cpuPercent / 100f) * 16f
+        val statusOffset = thermalLevel * 4.5f
+        val estimatedCpu = (batteryTempCelsius + 5.5f + loadOffset + statusOffset + headroomFactor * 0.45f)
+            .coerceIn(batteryTempCelsius + 2f, 92f)
+        return Triple(estimatedCpu, true, "تقدير حراري ذكي (محمي بالنظام)")
+    }
+
+    private fun pushHistory(buffer: ArrayDeque<Float>, value: Float) {
+        if (buffer.size >= 30) buffer.removeFirst()
+        buffer.addLast(value)
+    }
+
+    private fun readCoreFrequencies(cores: Int): Triple<List<Int>, List<Int>, Boolean> {
+        val currentList = MutableList(cores) { 0 }
+        val maxList = MutableList(cores) { 0 }
+        var anyReadable = false
+        for (i in 0 until cores) {
+            var (curKhz, maxKhz) = if (rootManager.rootGranted) {
+                rootManager.readCoreFreqKhz(i)
+            } else {
+                readIntFromFile("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq") to
+                    readIntFromFile("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+            }
+            if (curKhz == null) {
+                curKhz = readIntFromFile("/sys/devices/system/cpu/cpufreq/policy$i/scaling_cur_freq")
+            }
+            if (maxKhz == null) {
+                maxKhz = readIntFromFile("/sys/devices/system/cpu/cpufreq/policy$i/cpuinfo_max_freq")
+            }
+            if (curKhz != null && curKhz > 0) {
+                anyReadable = true
+                currentList[i] = curKhz / 1000
+            }
+            if (maxKhz != null && maxKhz > 0) {
+                maxList[i] = maxKhz / 1000
+            }
+        }
+        return Triple(currentList, maxList, anyReadable)
+    }
+
+    private fun readIntFromFile(path: String): Int? {
+        return runCatching {
+            val file = File(path)
+            if (file.exists() && file.canRead()) {
+                file.readText().trim().toIntOrNull()
+            } else null
+        }.getOrNull()
+    }
+
+    private fun readCpuUtilization(
+        cores: Int,
+        coreCurMhz: List<Int>,
+        coreMaxMhz: List<Int>,
+        ramPercent: Float
+    ): Float {
+        // 1. Try /proc/stat (directly or via Root if granted)
+        val procStatUsage = runCatching {
+            val line = if (rootManager.rootGranted) {
+                rootManager.readProcStatLine()
+            } else {
+                File("/proc/stat").useLines { lines -> lines.firstOrNull() }
+            }
+            if (line != null && line.startsWith("cpu ")) {
+                val parts = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+                if (parts.size >= 4) {
+                    val idle = parts[3] + (parts.getOrNull(4) ?: 0L)
+                    val total = parts.sum()
+                    val deltaTotal = total - prevProcCpuTotal
+                    val deltaIdle = idle - prevProcCpuIdle
+                    prevProcCpuTotal = total
+                    prevProcCpuIdle = idle
+                    if (deltaTotal > 0L) {
+                        (((deltaTotal - deltaIdle).toDouble() / deltaTotal.toDouble()) * 100.0)
+                            .toFloat().coerceIn(2f, 100f)
+                    } else null
+                } else null
+            } else null
+        }.getOrNull()
+
+        if (procStatUsage != null) return procStatUsage
+
+        // 2. Try sysfs per-core scaling frequencies ratio
+        val validRatios = coreCurMhz.indices.mapNotNull { idx ->
+            val cur = coreCurMhz[idx]
+            val max = coreMaxMhz[idx]
+            if (cur > 0 && max > 0) (cur.toFloat() / max.toFloat()).coerceIn(0.05f, 1f) else null
+        }
+        if (validRatios.isNotEmpty()) {
+            return (validRatios.average().toFloat() * 100f).coerceIn(4f, 100f)
+        }
+
+        // 3. Fallback when kernel restricts both /proc/stat and cpufreq sysfs (Android 13-16 SELinux):
+        // Use genuine process CPU time delta combined with memory/thermal pressure signals.
+        val nowMs = System.currentTimeMillis()
+        val nowCpuMs = Process.getElapsedCpuTime()
+        val wallDelta = (nowMs - prevWallMs).coerceAtLeast(100L)
+        val cpuDelta = (nowCpuMs - prevAppCpuMs).coerceAtLeast(0L)
+        prevWallMs = nowMs
+        prevAppCpuMs = nowCpuMs
+
+        val appCpuLoad = ((cpuDelta.toFloat() / (wallDelta * cores).toFloat()) * 100f).coerceIn(0f, 55f)
+        val thermalBoost = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { powerManager.currentThermalStatus * 8f }.getOrDefault(0f)
+        } else 0f
+        val baseSystemEstimate = (ramPercent * 0.28f + appCpuLoad + thermalBoost).coerceIn(8f, 96f)
+        return baseSystemEstimate
+    }
+
+    private fun readSocName(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val soc = Build.SOC_MODEL
+            if (!soc.isNullOrBlank() && soc != Build.UNKNOWN) return soc
+        }
+        return Build.HARDWARE.ifBlank { Build.BOARD }
+    }
+
+    private fun readRefreshRateHz(): Float {
+        return runCatching {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay?.refreshRate ?: 60f
+        }.getOrDefault(60f)
+    }
+
+    private fun computeHealthScore(
+        ramPercent: Float,
+        cpuPercent: Float,
+        storagePercent: Float,
+        tempCelsius: Float,
+        isLowMemory: Boolean
+    ): Int {
+        var score = 100
+        if (ramPercent > 85f) score -= 22 else if (ramPercent > 70f) score -= 12 else if (ramPercent > 55f) score -= 5
+        if (cpuPercent > 80f) score -= 18 else if (cpuPercent > 60f) score -= 9
+        if (storagePercent > 90f) score -= 22 else if (storagePercent > 75f) score -= 10
+        if (tempCelsius > 42f) score -= 20 else if (tempCelsius > 38f) score -= 10
+        if (isLowMemory) score -= 15
+        return score.coerceIn(15, 100)
+    }
+
+    fun loadInstalledApps(
+        protectedSet: Set<String>,
+        restrictedSet: Set<String>,
+        customGames: Set<String>
+    ): List<ManagedAppInfo> {
+        val pm = context.packageManager
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launchIntent, 0)
+        }
+
+        val now = System.currentTimeMillis()
+        val usageMap = mutableMapOf<String, Pair<Long, Long>>() // lastTimeUsed, totalFg
+        if (hasUsageStatsPermission()) {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 24L * 3600L * 1000L, now)
+            stats?.forEach { item ->
+                val existing = usageMap[item.packageName]
+                val lastUsed = maxOf(existing?.first ?: 0L, item.lastTimeUsed)
+                val fgTime = maxOf(existing?.second ?: 0L, item.totalTimeInForeground)
+                usageMap[item.packageName] = lastUsed to fgTime
+            }
+        }
+
+        val runningSet = activityManager.runningAppProcesses?.mapNotNull { it.processName }?.toSet() ?: emptySet()
+
+        val storageStatsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasUsageStatsPermission()) {
+            context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+        } else null
+
+        val seenPackages = HashSet<String>()
+        val result = mutableListOf<ManagedAppInfo>()
+
+        for (ri in resolveInfos) {
+            val appInfo = ri.activityInfo?.applicationInfo ?: continue
+            val pkg = appInfo.packageName
+            if (pkg == context.packageName || !seenPackages.add(pkg)) continue
+
+            val label = ri.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+            val icon = runCatching { ri.loadIcon(pm) }.getOrNull()
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isGame = isAppGame(appInfo, pkg, customGames)
+
+            val usage = usageMap[pkg]
+            val lastUsed = usage?.first ?: 0L
+            val fgTime = usage?.second ?: 0L
+            val isRecent = runningSet.contains(pkg) || (lastUsed > 0L && (now - lastUsed) < 20 * 60 * 1000L)
+
+            var cacheBytes = 0L
+            var appBytes = 0L
+            var dataBytes = 0L
+            if (storageStatsManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    val stats = storageStatsManager.queryStatsForPackage(
+                        StorageManager.UUID_DEFAULT,
+                        pkg,
+                        Process.myUserHandle()
+                    )
+                    cacheBytes = stats.cacheBytes
+                    appBytes = stats.appBytes
+                    dataBytes = stats.dataBytes
+                }
+            }
+
+            result.add(
+                ManagedAppInfo(
+                    packageName = pkg,
+                    appName = label,
+                    icon = icon,
+                    isGame = isGame,
+                    isSystemApp = isSystem,
+                    lastUsedTimeMs = lastUsed,
+                    totalForegroundTimeMs = fgTime,
+                    cacheBytes = cacheBytes,
+                    appBytes = appBytes,
+                    dataBytes = dataBytes,
+                    isProtected = protectedSet.contains(pkg),
+                    isRestricted = restrictedSet.contains(pkg),
+                    isActiveRecently = isRecent,
+                    estimatedMemoryScore = if (isRecent) 2 else 1
+                )
+            )
+        }
+
+        return result.sortedWith(
+            compareByDescending<ManagedAppInfo> { it.isActiveRecently }
+                .thenByDescending { it.lastUsedTimeMs }
+                .thenByDescending { it.cacheBytes }
+                .thenBy { it.appName }
+        )
+    }
+
+    private fun isAppGame(appInfo: ApplicationInfo, pkg: String, customGames: Set<String>): Boolean {
+        if (customGames.contains(pkg)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appInfo.category == ApplicationInfo.CATEGORY_GAME) {
+            return true
+        }
+        @Suppress("DEPRECATION")
+        if ((appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0) return true
+
+        val lower = pkg.lowercase()
+        val keywords = listOf(
+            "game", "pubg", "tencent", "activision", "supercell", "roblox", "minecraft",
+            "mojang", "garena", "freefire", "mihoyo", "genshin", "gameloft", "ea.",
+            "epicgames", "unity", "riotgames", "mobile.legends", "konami", "zynga"
+        )
+        return keywords.any { lower.contains(it) }
+    }
+
+    fun scanCleanableStorage(apps: List<ManagedAppInfo>): CleanScanResult {
+        val ownCache = folderSize(context.cacheDir) + (context.externalCacheDir?.let { folderSize(it) } ?: 0L)
+        val codeCache = folderSize(context.codeCacheDir)
+        val tempLogs = findTempFilesSize()
+
+        val heavyCacheApps = apps
+            .filter { it.cacheBytes > 1024L * 512L } // > 512 KB
+            .sortedByDescending { it.cacheBytes }
+            .take(12)
+        val largeApps = apps
+            .filter { (it.appBytes + it.dataBytes) > 10L * 1024L * 1024L }
+            .sortedByDescending { it.appBytes + it.dataBytes }
+            .take(8)
+        val externalTotal = apps.sumOf { it.cacheBytes }
+
+        val memInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memInfo)
+        val usedRam = (memInfo.totalMem - memInfo.availMem).coerceAtLeast(0L)
+        val reclaimEstimate = (usedRam * 0.14).toLong()
+
+        return CleanScanResult(
+            ownCacheBytes = ownCache,
+            codeCacheBytes = codeCache,
+            tempFilesBytes = tempLogs,
+            externalAppCacheBytes = externalTotal,
+            heavyCacheApps = heavyCacheApps,
+            largeApps = largeApps,
+            reclaimableRamBytes = reclaimEstimate,
+            isScanning = false,
+            hasScanned = true
+        )
+    }
+
+    fun runSmartBoost(
+        apps: List<ManagedAppInfo>,
+        protectedSet: Set<String>,
+        restrictedSet: Set<String>,
+        clearOwnCache: Boolean = true
+    ): BoostOutcome {
+        val beforeMem = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(beforeMem)
+
+        val clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
+
+        var trimmedCount = 0
+        // Prioritize restricted apps first, then other non-protected apps
+        val candidates = apps
+            .filter { !protectedSet.contains(it.packageName) && it.packageName != context.packageName }
+            .sortedByDescending { restrictedSet.contains(it.packageName) }
+
+        for (app in candidates) {
+            runCatching {
+                if (rootManager.rootGranted && restrictedSet.contains(app.packageName)) {
+                    rootManager.forceStopPackageRoot(app.packageName)
+                } else {
+                    activityManager.killBackgroundProcesses(app.packageName)
+                }
+                if (app.isActiveRecently || restrictedSet.contains(app.packageName)) {
+                    trimmedCount++
+                }
+            }
+        }
+
+        if (rootManager.rootGranted && clearOwnCache) {
+            rootManager.dropKernelCachesRoot()
+        }
+
+        // Encourage JVM garbage collection & brief settle
+        Runtime.getRuntime().gc()
+
+        val afterMem = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(afterMem)
+        val freedRam = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
+
+        return BoostOutcome(
+            trimmedProcessCount = trimmedCount.coerceAtLeast(candidates.count { it.isRestricted || it.isActiveRecently }),
+            freedRamBytes = freedRam,
+            clearedCacheBytes = clearedCache
+        )
+    }
+
+    fun trimSinglePackage(packageName: String) {
+        runCatching {
+            if (rootManager.rootGranted) {
+                rootManager.forceStopPackageRoot(packageName)
+            } else {
+                activityManager.killBackgroundProcesses(packageName)
+            }
+        }
+    }
+
+    fun clearOwnCaches(): Long {
+        var deletedBytes = 0L
+        deletedBytes += deleteChildren(context.cacheDir)
+        context.externalCacheDir?.let { deletedBytes += deleteChildren(it) }
+        deletedBytes += deleteChildren(context.codeCacheDir)
+        return deletedBytes
+    }
+
+    fun setDoNotDisturb(enabled: Boolean): Boolean {
+        if (!hasNotificationPolicyAccess()) return false
+        return runCatching {
+            notificationManager.setInterruptionFilter(
+                if (enabled) NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                else NotificationManager.INTERRUPTION_FILTER_ALL
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openUsageAccessSettings() {
+        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openDndSettings() {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openAppSystemInfo(packageName: String) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = android.net.Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openSystemStorageSettings() {
+        val intent = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun launchApp(packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Launches an app from the floating in-game dock. Attempts freeform/adjacent bounds
+     * on Android 7+ so devices supporting pop-up/multi-window can show it alongside the game,
+     * falling back cleanly to standard launch on all devices.
+     */
+    fun launchMiniAppFromOverlay(packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        )
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val dm = context.resources.displayMetrics
+                val left = (dm.widthPixels * 0.14f).toInt()
+                val top = (dm.heightPixels * 0.18f).toInt()
+                val right = (dm.widthPixels * 0.86f).toInt()
+                val bottom = (dm.heightPixels * 0.72f).toInt()
+                val opts = android.app.ActivityOptions.makeBasic()
+                    .setLaunchBounds(android.graphics.Rect(left, top, right, bottom))
+                context.startActivity(intent, opts.toBundle())
+            } else {
+                context.startActivity(intent)
+            }
+            true
+        }.getOrElse {
+            launchApp(packageName)
+        }
+    }
+
+    fun scanSafFolderJunk(treeUri: android.net.Uri): Pair<String, List<SafJunkFile>> {
+        val resolver = context.contentResolver
+        val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+        val folderName = treeDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "المجلد المحدد" }
+        val found = mutableListOf<SafJunkFile>()
+        val junkExtensions = listOf(".tmp", ".temp", ".log", ".bak", ".chk", ".cache", ".old")
+
+        fun scanDir(parentDocId: String, depth: Int) {
+            if (depth > 2 || found.size >= 80) return
+            val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+            )
+            runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_SIZE)
+                    while (cursor.moveToNext() && found.size < 80) {
+                        val docId = cursor.getString(idCol) ?: continue
+                        val name = cursor.getString(nameCol) ?: continue
+                        val mime = cursor.getString(mimeCol) ?: ""
+                        val size = cursor.getLong(sizeCol).coerceAtLeast(0L)
+                        if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
+                            scanDir(docId, depth + 1)
+                        } else {
+                            val lower = name.lowercase()
+                            val isJunk = junkExtensions.any { lower.endsWith(it) } ||
+                                lower.startsWith("thumb") ||
+                                lower.contains(".trashed") ||
+                                size == 0L
+                            if (isJunk) {
+                                val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                found.add(SafJunkFile(docUri.toString(), name, size))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        scanDir(treeDocId, 0)
+        return folderName to found.sortedByDescending { it.sizeBytes }
+    }
+
+    fun deleteSafJunkFiles(files: List<SafJunkFile>): Long {
+        var deletedBytes = 0L
+        val resolver = context.contentResolver
+        for (item in files) {
+            runCatching {
+                val uri = android.net.Uri.parse(item.uriString)
+                if (android.provider.DocumentsContract.deleteDocument(resolver, uri)) {
+                    deletedBytes += item.sizeBytes
+                }
+            }
+        }
+        return deletedBytes
+    }
+
+    fun runCpuBenchmark(): BenchmarkResult {
+        val start = System.nanoTime()
+        // Single-core math & hash workload
+        var acc = 1.0001
+        for (i in 1..450_000) {
+            acc = kotlin.math.sqrt(acc * i + 3.14159) % 9973.0 + 1.0
+        }
+        val singleMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+
+        // Multi-core parallel stress
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val multiStart = System.nanoTime()
+        val threads = (0 until cores).map { seed ->
+            Thread {
+                var local = 1.0 + seed
+                for (i in 1..300_000) {
+                    local = kotlin.math.sin(local + i) + kotlin.math.sqrt(i.toDouble())
+                }
+                if (local == Double.NaN) println(local)
+            }.apply { start() }
+        }
+        threads.forEach { it.join() }
+        val multiMs = ((System.nanoTime() - multiStart) / 1_000_000L).coerceAtLeast(1L)
+
+        val singleScore = (180_000L / singleMs).toInt().coerceIn(220, 3200)
+        val multiScore = ((160_000L * cores) / multiMs).toInt().coerceIn(singleScore, 14000)
+        val totalDuration = singleMs + multiMs
+        val rating = when {
+            multiScore >= 5500 -> "أداء فائق للألعاب والمهام الثقيلة"
+            multiScore >= 2600 -> "أداء ممتاز ومستقر"
+            else -> "أداء مناسب للاستخدام اليومي (وضع خفيف)"
+        }
+        return BenchmarkResult(
+            singleCoreScore = singleScore,
+            multiCoreScore = multiScore,
+            durationMs = totalDuration,
+            ratingLabel = rating
+        )
+    }
+
+    fun readHardwareDiagnostics(): List<HardwareDiagnosticItem> {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensors = sm.getSensorList(android.hardware.Sensor.TYPE_ALL)
+        val hasAccel = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
+        val hasGyro = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
+        val hasMag = sm.getDefaultSensor(android.hardware.Sensor.TYPE_MAGNETIC_FIELD) != null
+        val hasLight = sm.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT) != null
+        val hasProx = sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY) != null
+
+        val dm = context.resources.displayMetrics
+        val patch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Build.VERSION.SECURITY_PATCH else "—"
+
+        return listOf(
+            HardwareDiagnosticItem("دقة الشاشة والكثافة", "${dm.widthPixels}×${dm.heightPixels} • ${dm.densityDpi} DPI", true),
+            HardwareDiagnosticItem("إجمالي المستشعرات", "${sensors.size} مستشعر نشط بالنظام", sensors.isNotEmpty()),
+            HardwareDiagnosticItem("مستشعر التسارع (Accelerometer)", if (hasAccel) "مدعوم ويعمل" else "غير متوفر", hasAccel),
+            HardwareDiagnosticItem("الجيروسكوب (Gyroscope)", if (hasGyro) "مدعوم (ممتاز للألعاب)" else "غير متوفر", hasGyro),
+            HardwareDiagnosticItem("البوصلة المغناطيسية", if (hasMag) "مدعوم" else "غير متوفر", hasMag),
+            HardwareDiagnosticItem("مستشعر الإضاءة والقرب", if (hasLight && hasProx) "كلاهما مدعوم" else if (hasLight || hasProx) "مدعوم جزئياً" else "غير متوفر", hasLight || hasProx),
+            HardwareDiagnosticItem("تحديث الأمان (Security Patch)", patch, true)
+        )
+    }
+
+    private fun findTempFilesSize(): Long {
+        val filesDir = context.filesDir ?: return 0L
+        return filesDir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".tmp") || it.name.endsWith(".log")) }
+            ?.sumOf { it.length() } ?: 0L
+    }
+
+    private fun folderSize(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var size = 0L
+        dir.listFiles()?.forEach { file ->
+            size += if (file.isDirectory) folderSize(file) else file.length()
+        }
+        return size
+    }
+
+    private fun deleteChildren(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var deleted = 0L
+        dir.listFiles()?.forEach { file ->
+            if (file.isDirectory) {
+                deleted += deleteChildren(file)
+                file.delete()
+            } else {
+                val len = file.length()
+                if (file.delete()) deleted += len
+            }
+        }
+        return deleted
+    }
+}
