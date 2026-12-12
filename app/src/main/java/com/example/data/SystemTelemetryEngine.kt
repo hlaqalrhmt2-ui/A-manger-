@@ -811,18 +811,20 @@ class SystemTelemetryEngine(private val context: Context) {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                0x00002000 // Intent.FLAG_ACTIVITY_PREVIOUS_IS_TOP
         )
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 val dm = context.resources.displayMetrics
-                val left = (dm.widthPixels * 0.14f).toInt()
-                val top = (dm.heightPixels * 0.18f).toInt()
-                val right = (dm.widthPixels * 0.86f).toInt()
-                val bottom = (dm.heightPixels * 0.72f).toInt()
-                val opts = android.app.ActivityOptions.makeBasic()
-                    .setLaunchBounds(android.graphics.Rect(left, top, right, bottom))
+                val width = (dm.widthPixels * 0.72f).toInt()
+                val height = (dm.heightPixels * 0.62f).toInt()
+                val left = (dm.widthPixels - width) / 2
+                val top = (dm.heightPixels - height) / 2
+                val opts = android.app.ActivityOptions.makeBasic().apply {
+                    setLaunchBounds(android.graphics.Rect(left, top, left + width, top + height))
+                }
                 context.startActivity(intent, opts.toBundle())
             } else {
                 context.startActivity(intent)
