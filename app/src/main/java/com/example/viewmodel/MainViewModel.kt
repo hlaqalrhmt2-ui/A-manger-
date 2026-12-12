@@ -1059,6 +1059,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setTouchBoostEnabled(enabled) }
     }
 
+    fun setMotionTraceBoostEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setMotionTraceBoostEnabled(enabled) }
+    }
+
     fun togglePinnedOverlayApp(packageName: String) {
         viewModelScope.launch { prefs.togglePinnedOverlayApp(packageName) }
     }

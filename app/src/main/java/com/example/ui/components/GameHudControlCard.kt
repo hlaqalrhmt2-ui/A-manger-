@@ -298,6 +298,7 @@ fun ProGraphicsAndFrameGenCard(
     onChangeSharpness: (Int) -> Unit,
     onSetAntiFrameDrop: (Boolean) -> Unit,
     onSetTouchBoost: (Boolean) -> Unit,
+    onSetMotionTraceBoost: (Boolean) -> Unit,
     onApplyNow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -504,20 +505,20 @@ fun ProGraphicsAndFrameGenCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = tc.batteryAccent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("استجابة اللمس الفائقة (Touch Turbo)", style = MaterialTheme.typography.titleSmall)
+                        Text("مضاعف الحركة والدقة (Motion Trace / 120Hz)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "تقليل تأخر استجابة اللمس أثناء المواجهات السريعة",
+                            text = "مضاعفة إطارات الشاشة (كأن جهازك 120Hz/144Hz) عبر دمج التتبع الحركي",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
                     }
                 }
                 Switch(
-                    checked = graphicsConfig.touchBoostEnabled,
-                    onCheckedChange = onSetTouchBoost,
-                    modifier = Modifier.testTag("touch_turbo_switch")
+                    checked = graphicsConfig.motionTraceBoostEnabled,
+                    onCheckedChange = onSetMotionTraceBoost,
+                    modifier = Modifier.testTag("motion_trace_boost_switch")
                 )
             }
 

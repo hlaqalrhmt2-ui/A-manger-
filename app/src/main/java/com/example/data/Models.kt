@@ -89,6 +89,7 @@ data class GameGraphicsConfig(
     val sharpnessPercent: Int = 75,
     val antiFrameDropShield: Boolean = true,
     val touchBoostEnabled: Boolean = true,
+    val motionTraceBoostEnabled: Boolean = true, // Double-Trace Frame 120Hz/144Hz interpolation booster
     val pinnedOverlayApps: Set<String> = emptySet(),
     val showMiniFloatingTools: Boolean = true
 )

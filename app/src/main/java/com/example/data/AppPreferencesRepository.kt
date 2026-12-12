@@ -49,6 +49,7 @@ class AppPreferencesRepository(private val context: Context) {
         val SHARPNESS_PERCENT = intPreferencesKey("sharpness_percent")
         val ANTI_FRAME_DROP_SHIELD = booleanPreferencesKey("anti_frame_drop_shield")
         val TOUCH_BOOST_ENABLED = booleanPreferencesKey("touch_boost_enabled")
+        val MOTION_TRACE_BOOST_ENABLED = booleanPreferencesKey("motion_trace_boost_enabled")
         val PINNED_OVERLAY_APPS = stringSetPreferencesKey("pinned_overlay_apps")
         val WIFI_LOW_LATENCY_LOCK = booleanPreferencesKey("wifi_low_latency_lock")
         val WIFI_DNS_PRESET = stringPreferencesKey("wifi_dns_preset")
@@ -135,9 +136,14 @@ class AppPreferencesRepository(private val context: Context) {
             sharpnessPercent = prefs[Keys.SHARPNESS_PERCENT] ?: 75,
             antiFrameDropShield = prefs[Keys.ANTI_FRAME_DROP_SHIELD] ?: true,
             touchBoostEnabled = prefs[Keys.TOUCH_BOOST_ENABLED] ?: true,
+            motionTraceBoostEnabled = prefs[Keys.MOTION_TRACE_BOOST_ENABLED] ?: true,
             pinnedOverlayApps = prefs[Keys.PINNED_OVERLAY_APPS] ?: emptySet(),
             showMiniFloatingTools = prefs[Keys.SHOW_MINI_FLOATING_TOOLS] ?: true
         )
+    }
+
+    suspend fun setMotionTraceBoostEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MOTION_TRACE_BOOST_ENABLED] = enabled }
     }
 
     val wifiLowLatencyEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->

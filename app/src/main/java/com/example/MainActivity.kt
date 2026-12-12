@@ -430,6 +430,7 @@ private fun SystemPulseAppShell(
                             onChangeSharpness = { viewModel.setSharpnessPercent(it) },
                             onSetAntiFrameDrop = { viewModel.setAntiFrameDropShield(it) },
                             onSetTouchBoost = { viewModel.setTouchBoostEnabled(it) },
+                            onSetMotionTraceBoost = { viewModel.setMotionTraceBoostEnabled(it) },
                             onTogglePinnedOverlayApp = { viewModel.togglePinnedOverlayApp(it) },
                             onApplyProGraphicsNow = { viewModel.applyProGraphicsProfileNow() },
                             onSetThermalAlertsEnabled = { viewModel.setThermalAlertsEnabled(it) },

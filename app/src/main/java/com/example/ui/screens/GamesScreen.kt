@@ -107,6 +107,7 @@ fun GamesScreen(
     onChangeSharpness: (Int) -> Unit,
     onSetAntiFrameDrop: (Boolean) -> Unit,
     onSetTouchBoost: (Boolean) -> Unit,
+    onSetMotionTraceBoost: (Boolean) -> Unit,
     onTogglePinnedOverlayApp: (String) -> Unit,
     onApplyProGraphicsNow: () -> Unit,
     onSetThermalAlertsEnabled: (Boolean) -> Unit,
@@ -301,6 +302,7 @@ fun GamesScreen(
                 onChangeSharpness = onChangeSharpness,
                 onSetAntiFrameDrop = onSetAntiFrameDrop,
                 onSetTouchBoost = onSetTouchBoost,
+                onSetMotionTraceBoost = onSetMotionTraceBoost,
                 onApplyNow = onApplyProGraphicsNow
             )
         }
