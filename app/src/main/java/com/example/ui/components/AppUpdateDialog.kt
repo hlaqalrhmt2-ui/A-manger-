@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
@@ -28,14 +31,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,9 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.localization.AppLanguage
-import com.example.ui.localization.LocalAppLanguage
+import com.example.BuildConfig
 import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.TelemetryColors
@@ -64,46 +66,64 @@ import java.net.URL
 private data class GitHubReleaseCheck(
     val tagName: String,
     val releasePageUrl: String,
-    val apkDownloadUrl: String?,
-    val notes: String
+    val apkDownloadUrl: String?
 )
+
+fun normalizeGitHubRepoSlug(raw: String): String? {
+    val cleaned = raw.trim()
+        .removePrefix("https://github.com/")
+        .removePrefix("http://github.com/")
+        .removePrefix("github.com/")
+        .substringBefore("/releases")
+        .substringBefore("/actions")
+        .trim('/')
+    val parts = cleaned.split('/').filter { it.isNotBlank() }
+    return if (parts.size >= 2) "${parts[0]}/${parts[1]}" else null
+}
 
 @Composable
 fun AppUpdateDialog(
     isOpen: Boolean,
+    savedRepoSlug: String,
+    onSaveRepoSlug: (String) -> Unit,
     onDismiss: () -> Unit,
     tc: TelemetryColors = LocalTelemetryColors.current,
-    currentVersion: String = "v2.0.0 (Build 20)"
+    currentVersion: String = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var repoSlug by remember { mutableStateOf("") }
+    val defaultRepo = remember(savedRepoSlug) {
+        savedRepoSlug.ifBlank { BuildConfig.GITHUB_REPO }.trim()
+    }
+    var repoInput by remember(defaultRepo) { mutableStateOf(defaultRepo) }
+    var showRepoEditor by remember(defaultRepo) { mutableStateOf(defaultRepo.isBlank()) }
     var isChecking by remember { mutableStateOf(false) }
     var releaseResult by remember { mutableStateOf<GitHubReleaseCheck?>(null) }
     var checkError by remember { mutableStateOf<String?>(null) }
 
-    val changelogItemsAr = listOf(
-        "• اسم وشعار جديد كلياً: تيربو بلس (TurboPulse) بتصميم درع التوربين.",
-        "• إزالة مسببات حظر Google Play للحماية وتثبيت توقيع التحديثات في GitHub.",
-        "• دعم كامل لجميع نسخ أندرويد (7 إلى 16) وأندرويد جو (Android Go) منخفض الرام.",
-        "• نافذة منبثقة عائمة مدمجة تعمل فوق الألعاب أو داخل التطبيق على أندرويد جو.",
-        "• مركز Shizuku + الروت لضبط دقة الرندر game_overlay وتنظيف الكاش بفاعلية."
-    )
+    suspend fun runCheck(slug: String) {
+        val normalized = normalizeGitHubRepoSlug(slug) ?: return
+        onSaveRepoSlug(normalized)
+        isChecking = true
+        checkError = null
+        val (res, err) = fetchLatestGitHubRelease(normalized)
+        isChecking = false
+        releaseResult = res
+        checkError = err
+        if (res != null) showRepoEditor = false
+    }
 
-    val changelogItemsEn = listOf(
-        "• Brand new identity & adaptive logo: TurboPulse (تيربو بلس).",
-        "• Removed Play Protect triggers & cached CI signing key for seamless updates.",
-        "• Full compatibility across Android 7-16 and Android Go (isLowRamDevice).",
-        "• Floating mini-window + built-in Android Go fallback without leaving apps.",
-        "• Shizuku & Root engine for real game_overlay render scaling and cache trim."
-    )
+    // Automatically check as soon as dialog opens if repo is already configured
+    LaunchedEffect(isOpen, defaultRepo) {
+        if (isOpen && normalizeGitHubRepoSlug(defaultRepo) != null && releaseResult == null && !isChecking) {
+            runCheck(defaultRepo)
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = {
-            if (!isChecking) onDismiss()
-        },
+        onDismissRequest = { if (!isChecking) onDismiss() },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("app_update_dialog"),
@@ -129,15 +149,14 @@ fun AppUpdateDialog(
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = appText("تحديث تيربو بلس من GitHub", "TurboPulse GitHub Updates"),
+                        text = appText("تحديث A Manager", "A Manager Updates"),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = appText("النسخة المثبتة: $currentVersion", "Installed: $currentVersion"),
+                        text = appText("الإصدار الحالي: $currentVersion", "Current: $currentVersion"),
                         style = MaterialTheme.typography.bodySmall,
                         color = tc.mutedText
                     )
@@ -151,195 +170,132 @@ fun AppUpdateDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
-                    value = repoSlug,
-                    onValueChange = {
-                        repoSlug = it
-                        checkError = null
-                    },
-                    label = { Text(appText("مستودع GitHub (owner/repo)", "GitHub Repository (owner/repo)")) },
-                    placeholder = { Text("username/TurboPulse") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("github_repo_input")
-                )
-
                 val result = releaseResult
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (checkError != null) tc.dangerAccent.copy(alpha = 0.1f) else tc.cpuAccent.copy(alpha = 0.08f),
-                    border = androidx.compose.foundation.BorderStroke(
+                    border = BorderStroke(
                         1.dp,
-                        if (checkError != null) tc.dangerAccent.copy(alpha = 0.35f) else tc.cpuAccent.copy(alpha = 0.22f)
+                        if (checkError != null) tc.dangerAccent.copy(alpha = 0.35f) else tc.cpuAccent.copy(alpha = 0.25f)
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = when {
-                                checkError != null -> Icons.Rounded.ErrorOutline
-                                result != null -> Icons.Rounded.CheckCircle
-                                else -> Icons.Rounded.NewReleases
-                            },
-                            contentDescription = null,
-                            tint = when {
-                                checkError != null -> tc.dangerAccent
-                                result != null -> tc.ramAccent
-                                else -> tc.cpuAccent
-                            },
-                            modifier = Modifier.size(22.dp)
-                        )
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = tc.cpuAccent,
+                                strokeWidth = 2.5.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = when {
+                                    checkError != null -> Icons.Rounded.ErrorOutline
+                                    result != null -> Icons.Rounded.CheckCircle
+                                    else -> Icons.Rounded.NewReleases
+                                },
+                                contentDescription = null,
+                                tint = when {
+                                    checkError != null -> tc.dangerAccent
+                                    result != null -> tc.ramAccent
+                                    else -> tc.cpuAccent
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
+                                    isChecking -> appText("جاري فحص التحديثات تلقائياً...", "Checking for updates...")
                                     checkError != null -> checkError!!
-                                    result != null -> appText(
-                                        "تم العثور على الإصدار ${result.tagName}",
-                                        "Found release ${result.tagName}"
-                                    )
-                                    else -> appText(
-                                        "أدخل اسم المستودع لفحص ملفات APK في Releases",
-                                        "Enter your GitHub repo to fetch latest APK release"
-                                    )
+                                    result != null -> appText("نسخة ${result.tagName} جاهزة للتنزيل المباشر", "Release ${result.tagName} ready")
+                                    else -> appText("الصق رابط GitHub لمرة واحدة فقط لتحديثه بضغطة واحدة دائماً", "Paste your GitHub URL once for 1-tap updates")
                                 },
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                fontWeight = FontWeight.SemiBold
                             )
-                            if (result != null) {
+                            val activeRepo = normalizeGitHubRepoSlug(repoInput)
+                            if (activeRepo != null && !showRepoEditor) {
                                 Text(
-                                    text = if (result.apkDownloadUrl != null) {
-                                        appText("ملف APK جاهز للتنزيل المباشر", "APK asset ready for direct download")
-                                    } else {
-                                        appText("افتح صفحة الإصدار أو Actions لتحميل APK", "Open release or Actions page for APK")
-                                    },
+                                    text = activeRepo,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = tc.ramAccent
+                                    color = tc.mutedText
                                 )
+                            }
+                        }
+                        if (!showRepoEditor) {
+                            TextButton(onClick = { showRepoEditor = true }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
                 }
 
-                Text(
-                    text = appText("أبرز ميزات هذا الإصدار:", "Highlights in this release:"),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(tc.cardBorder.copy(alpha = 0.25f))
-                        .padding(12.dp)
-                ) {
-                    val items = if (LocalAppLanguage.current == AppLanguage.ENGLISH) {
-                        changelogItemsEn
-                    } else {
-                        changelogItemsAr
-                    }
-                    items.forEach { item ->
-                        Text(
-                            text = item,
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                if (isChecking) {
-                    Row(
+                if (showRepoEditor) {
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = {
+                            repoInput = it
+                            checkError = null
+                        },
+                        label = { Text(appText("رابط المستودع أو owner/repo", "GitHub URL or owner/repo")) },
+                        placeholder = { Text("https://github.com/user/A-Manager") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .testTag("github_repo_input")
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val normalized = normalizeGitHubRepoSlug(repoInput)
+                            if (normalized == null) {
+                                checkError = "أدخل رابط المستودع الصحيح أو owner/repo"
+                            } else if (!isChecking) {
+                                scope.launch { runCheck(normalized) }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("check_updates_button")
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = tc.cpuAccent,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = appText("جاري الاتصال بـ GitHub Releases...", "Fetching GitHub Releases..."),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tc.mutedText
-                        )
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("حفظ وفحص التحديث الآن", "Save & Check Now"))
                     }
                 }
             }
         },
         confirmButton = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val activeSlug = normalizeGitHubRepoSlug(repoInput)
+            val directDownloadUrl = releaseResult?.apkDownloadUrl
+                ?: releaseResult?.releasePageUrl
+                ?: activeSlug?.let { "https://github.com/$it/releases/latest/download/AManager-latest.apk" }
+
+            Button(
+                onClick = {
+                    val url = directDownloadUrl ?: return@Button
+                    val normalized = activeSlug
+                    if (normalized != null) onSaveRepoSlug(normalized)
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(intent) }
+                },
+                enabled = directDownloadUrl != null && !isChecking,
+                modifier = Modifier.testTag("download_apk_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
             ) {
-                FilledTonalButton(
-                    onClick = {
-                        val cleaned = repoSlug.trim().removePrefix("https://github.com/").trim('/')
-                        if (!cleaned.contains('/') || cleaned.split('/').size != 2) {
-                            checkError = if (context.resources.configuration.locales[0]?.language == "en") {
-                                "Enter repository as owner/repo"
-                            } else {
-                                "أدخل اسم المستودع بصيغة: owner/repo"
-                            }
-                            return@FilledTonalButton
-                        }
-                        if (!isChecking) {
-                            scope.launch {
-                                isChecking = true
-                                checkError = null
-                                val (res, err) = fetchLatestGitHubRelease(cleaned)
-                                isChecking = false
-                                releaseResult = res
-                                checkError = err
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("check_updates_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(appText("فحص الآن", "Check Now"))
-                }
-
-                val targetUrl = releaseResult?.apkDownloadUrl
-                    ?: releaseResult?.releasePageUrl
-                    ?: repoSlug.trim()
-                        .removePrefix("https://github.com/")
-                        .trim('/')
-                        .takeIf { it.contains('/') }
-                        ?.let { "https://github.com/$it/releases/latest" }
-
-                Button(
-                    onClick = {
-                        val url = targetUrl ?: return@Button
-                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { context.startActivity(browserIntent) }
-                    },
-                    enabled = targetUrl != null,
-                    modifier = Modifier.testTag("download_apk_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
-                ) {
-                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(appText("تنزيل APK", "Download APK"))
-                }
+                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(appText("تنزيل وتحديث APK", "Update APK"))
             }
         },
         dismissButton = {
@@ -360,22 +316,21 @@ private suspend fun fetchLatestGitHubRelease(repoSlug: String): Pair<GitHubRelea
             val apiUrl = URL("https://api.github.com/repos/$repoSlug/releases/latest")
             val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 7000
+                readTimeout = 7000
                 setRequestProperty("Accept", "application/vnd.github+json")
             }
             val code = conn.responseCode
             if (code == 404) {
-                return@runCatching null to "لم يتم العثور على إصدار منشور في $repoSlug/releases"
+                return@runCatching null to "لم يتم نشر Release بعد — اضغط الزر بالأسفل لفتح صفحة الإصدارات"
             }
             if (code !in 200..299) {
-                return@runCatching null to "فشل الاتصال بـ GitHub (HTTP $code)"
+                return@runCatching null to "تعذر التحقق الآن (HTTP $code)"
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "latest")
             val htmlUrl = json.optString("html_url", "https://github.com/$repoSlug/releases")
-            val notes = json.optString("body", "")
             val assets = json.optJSONArray("assets")
             var apkUrl: String? = null
             if (assets != null) {
@@ -388,9 +343,9 @@ private suspend fun fetchLatestGitHubRelease(repoSlug: String): Pair<GitHubRelea
                     }
                 }
             }
-            GitHubReleaseCheck(tagName = tag, releasePageUrl = htmlUrl, apkDownloadUrl = apkUrl, notes = notes) to null
-        }.getOrElse { ex ->
-            null to ("تعذر جلب الإصدار: ${ex.message ?: "تحقق من الإنترنت"}")
+            GitHubReleaseCheck(tagName = tag, releasePageUrl = htmlUrl, apkDownloadUrl = apkUrl) to null
+        }.getOrElse {
+            null to "تحقق من اتصال الإنترنت ثم حاول مجدداً"
         }
     }
 }

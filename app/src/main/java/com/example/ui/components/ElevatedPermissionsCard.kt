@@ -18,9 +18,14 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -55,7 +60,9 @@ fun ElevatedPermissionsCard(
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onOpenRestrictedAppInfo: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     modifier: Modifier = Modifier
@@ -110,12 +117,12 @@ fun ElevatedPermissionsCard(
                     }
                     Column {
                         Text(
-                            text = appText("مركز الصلاحيات المتقدمة (بدون روت / روت)", "Elevated System Access Hub"),
+                            text = appText("جسر الصلاحيات المدمج (Shizuku / Root)", "Built-in Shizuku & Root Bridge"),
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
                             text = appText(
-                                "المستوى النشط: ${status.activeTier.titleAr}",
+                                "الوضع النشط: ${status.activeTier.titleAr}",
                                 "Active Tier: ${status.activeTier.titleEn}"
                             ),
                             style = MaterialTheme.typography.bodySmall,
@@ -137,27 +144,27 @@ fun ElevatedPermissionsCard(
                 }
             }
 
-            // 1. Shizuku / ADB Shell Bridge (Root-level commands WITHOUT root)
+            // 1. Built-in Shizuku Auto-Bridge
             PrivilegeRowItem(
                 icon = Icons.Rounded.Terminal,
-                title = appText("جسر Shizuku (صلاحيات النظام بدون روت)", "Shizuku Shell Bridge (No Root)"),
+                title = appText("جسر Shizuku مدمج تلقائياً", "Auto-Bundled Shizuku Bridge"),
                 subtitle = when {
                     status.isShizukuBinderAlive && status.isShizukuPermissionGranted ->
-                        appText("متصل • ينفذ مسح الكاش الشامل، إيقاف الخلفية، وضبط الألعاب", "Connected • Deep cache trim, force-stop & game tuning")
+                        appText("متصل تلقائياً • يفرّغ الرام ويفك قفل الإعداد المحظور", "Auto-connected • Unlocks Restricted Settings & trims RAM")
                     status.isShizukuBinderAlive ->
-                        appText("Shizuku يعمل! اضغط لمنح الإذن الآن", "Shizuku running! Tap to authorize")
+                        appText("تم رصد خدمة Shizuku/Sui! اضغط لتفعيل الربط التلقائي", "Shizuku service detected! Tap to connect automatically")
                     status.isShizukuInstalled ->
-                        appText("Shizuku مثبت — شغّل الخدمة عبر تصحيح الأخطاء اللاسلكي", "Shizuku installed — start via Wireless Debugging")
+                        appText("Shizuku مثبت — شغّله من تصحيح الأخطاء اللاسلكي وسيعمل تلقائياً", "Shizuku installed — start via Wireless Debugging")
                     else ->
-                        appText("يمكّن إغلاق التطبيقات ومسح الكاش وFreeform بدون روت", "Enables force-stop, global cache trim & Freeform without root")
+                        appText("مكوّن الربط مدمج داخل A Manager — نزّل خدمة Shizuku بضغطة واحدة", "Bridge client built in — download Shizuku daemon APK in 1 tap")
                 },
                 isActive = status.isShizukuBinderAlive && status.isShizukuPermissionGranted,
                 accent = tc.cpuAccent,
                 actionLabel = when {
-                    status.isShizukuBinderAlive && status.isShizukuPermissionGranted -> appText("مفعل", "Active")
-                    status.isShizukuBinderAlive -> appText("منح الإذن", "Grant")
-                    status.isShizukuInstalled -> appText("فتح Shizuku", "Open")
-                    else -> appText("تثبيت", "Install")
+                    status.isShizukuBinderAlive && status.isShizukuPermissionGranted -> appText("متصل", "Active")
+                    status.isShizukuBinderAlive -> appText("ربط الآن", "Connect")
+                    status.isShizukuInstalled -> appText("تشغيل", "Open")
+                    else -> appText("تنزيل APK", "Get APK")
                 },
                 testTag = "privilege_shizuku_button",
                 onAction = {
@@ -169,20 +176,59 @@ fun ElevatedPermissionsCard(
                 }
             )
 
+            if (!status.isShizukuBinderAlive && !status.isRootGranted) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenDeveloperSettings,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("open_dev_wireless_adb_button")
+                    ) {
+                        Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("خيارات المطور (ADB)", "Developer Options"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (status.isRestrictedSettingsLikely) {
+                        FilledTonalButton(
+                            onClick = onOpenRestrictedAppInfo,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = tc.batteryAccent.copy(alpha = 0.18f),
+                                contentColor = tc.batteryAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("unlock_restricted_settings_button")
+                        ) {
+                            Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(appText("فك الإعداد المحظور", "Unlock Setting"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = tc.cardBorder)
 
-            // 2. Usage Stats Smart Watcher (Play-Protect safe & works on Android Go)
+            // 2. Usage Stats Smart Watcher + Android 13+ Restricted Settings Fix
             PrivilegeRowItem(
                 icon = Icons.Rounded.DataUsage,
-                title = appText("كاشف الألعاب وإحصاءات الكاش (آمن 100%)", "Smart Game Watcher & Cache Scanner"),
-                subtitle = if (status.isUsageWatcherEnabled) {
-                    appText("نشط • يرصد تشغيل الألعاب ويقرأ حجم الكاش لكل تطبيق", "Active • Detects games & scans app cache sizes")
-                } else {
-                    appText("يعمل على كل نسخ أندرويد وأندرويد جو بدون تحذيرات حماية", "Works on all Android & Android Go builds safely")
+                title = appText("إحصاءات الاستخدام (اختياري)", "Usage Stats (Optional)"),
+                subtitle = when {
+                    status.isUsageWatcherEnabled ->
+                        appText("نشط • يرصد الألعاب وحجم الكاش تلقائياً", "Active • Auto-detects games & app caches")
+                    status.isRestrictedSettingsLikely ->
+                        appText("إذا ظهر «يتحكّم فيه إعداد محظور»، افتح معلومات التطبيق -> ⋮ -> السماح بالإعدادات المحظورة", "If blocked by Restricted Settings: App Info -> ⋮ -> Allow restricted settings")
+                    else ->
+                        appText("اختياري — كل أدوات تنظيف الرام والنافذة المصغرة تعمل بدونه", "Optional — RAM cleaner & Device Status popup work without it")
                 },
                 isActive = status.isUsageWatcherEnabled,
                 accent = tc.batteryAccent,
-                actionLabel = if (status.isUsageWatcherEnabled) appText("مفعل", "Active") else appText("تفعيل", "Enable"),
+                actionLabel = if (status.isUsageWatcherEnabled) appText("مفعل", "Active") else appText("فك وتفعيل", "Unlock"),
                 testTag = "privilege_usage_watcher_button",
                 onAction = onOpenUsageSettings
             )
@@ -194,9 +240,9 @@ fun ElevatedPermissionsCard(
                 icon = Icons.Rounded.AdminPanelSettings,
                 title = appText("صلاحية الروت (Root / su)", "Root Superuser (su)"),
                 subtitle = when {
-                    status.isRootGranted -> appText("ممنوح • تحكم كامل بالتردد والذاكرة والحرارة", "Granted • Full kernel governor & memory control")
-                    status.isRootAvailable -> appText("تم رصد su على الجهاز — اضغط لطلب الإذن", "su binary found — tap to request permission")
-                    else -> appText("الجهاز غير مروت — استخدم Shizuku أعلاه بدون روت", "No root binary — use Shizuku above without root")
+                    status.isRootGranted -> appText("ممنوح • تنظيف نواة + فك الحظر التلقائي", "Granted • Kernel drop_caches & auto unlock")
+                    status.isRootAvailable -> appText("تم رصد su — اضغط لطلب الصلاحية وتفعيلها أوتوماتيكياً", "su binary found — tap to grant automatically")
+                    else -> appText("الجهاز غير مروت — استخدم الجسر أو التنظيف المدمج", "No root — use built-in engine or Shizuku")
                 },
                 isActive = status.isRootGranted,
                 accent = tc.ramAccent,
@@ -211,7 +257,7 @@ fun ElevatedPermissionsCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 4. ADB Wireless Command + Freeform Enabler Strip
+            // 4. ADB Command + Freeform Enabler Strip
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -223,7 +269,7 @@ fun ElevatedPermissionsCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = appText("أمر ADB لتفعيل وضع النوافذ الحرة والصلاحيات المتقدمة:", "ADB command for Freeform & overlay permission:"),
+                        text = appText("أمر ADB لفك الإعداد المحظور والنوافذ الحرة دفعة واحدة:", "One-line ADB command to unlock Restricted Settings & Freeform:"),
                         style = MaterialTheme.typography.labelMedium,
                         color = tc.mutedText
                     )
@@ -262,13 +308,137 @@ fun ElevatedPermissionsCard(
                         ) {
                             Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(appText("تفعيل Freeform", "Enable Freeform"), maxLines = 1)
+                            Text(appText("تفعيل Freeform", "Freeform"), maxLines = 1)
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun RestrictedSettingsGuideDialog(
+    isOpen: Boolean,
+    isShizukuOrRootReady: Boolean,
+    onOpenAppInfo: () -> Unit,
+    onOpenUsageAccessDirect: () -> Unit,
+    onAutoUnlockWithBridge: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!isOpen) return
+    val tc = LocalTelemetryColors.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tc.batteryAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = null,
+                        tint = tc.batteryAccent
+                    )
+                }
+                Text(
+                    text = appText("حل مشكلة «يتحكّم فيه إعداد محظور»", "Fix \"Restricted Setting\" Lock"),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = appText(
+                        "أندرويد 13 وما فوق يقفل خيار «الوصول للاستخدام» تلقائياً لأي تطبيق مثبّت بصيغة APK من خارج المتجر. لفك القفل خلال 5 ثوانٍ:",
+                        "Android 13+ locks Usage Access for sideloaded APKs by default. Unlock it in 5 seconds:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.mutedText
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tc.cpuAccent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = appText("1) اضغط «فتح معلومات التطبيق» بالأسفل", "1) Tap Open App Info below"),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = appText(
+                                "2) اضغط النقاط الثلاث (⋮) أعلى الشاشة أو مرّر للأسفل واختر «السماح بالإعدادات المحظورة»",
+                                "2) Tap the 3-dots menu (⋮) or scroll down and tap \"Allow restricted settings\""
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = appText("3) ارجع وافتح «الوصول للاستخدام» وسيُفعل الزر فوراً!", "3) Return to Usage Access and the toggle will work!"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tc.ramAccent
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onOpenAppInfo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("restricted_open_app_info_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
+                ) {
+                    Icon(Icons.Rounded.SettingsApplications, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(appText("1. فتح معلومات التطبيق (فك الحظر)", "1. Open App Info (Unlock)"))
+                }
+
+                FilledTonalButton(
+                    onClick = onOpenUsageAccessDirect,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("restricted_open_usage_direct_button")
+                ) {
+                    Icon(Icons.Rounded.DataUsage, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(appText("2. الانتقال إلى الوصول للاستخدام", "2. Go to Usage Access"))
+                }
+
+                if (isShizukuOrRootReady) {
+                    OutlinedButton(
+                        onClick = onAutoUnlockWithBridge,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(appText("فك الحظر تلقائياً عبر Shizuku / Root", "Auto-Unlock via Shizuku / Root"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(appText("تم", "Done"))
+            }
+        }
+    )
 }
 
 @Composable

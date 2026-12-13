@@ -84,7 +84,9 @@ fun DashboardScreen(
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
+    onOpenDeveloperSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onOpenRestrictedAppInfo: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     onToggleGameMode: () -> Unit,
@@ -108,56 +110,97 @@ fun DashboardScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Row
+        // Pro Designer Brand Header Row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = appText("تيربو بلس", "TurboPulse"),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Brand Emblem matching the white + Android-green 'A' launcher icon
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.5.dp, Color(0xFF3DDC84).copy(alpha = 0.85f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(44.dp)
                     ) {
-                        Text(
-                            text = telemetry.deviceBrandModel.ifBlank { appText("جهاز أندرويد", "Android Device") },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tc.mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        DeviceTierBadge(tier = telemetry.deviceTier)
-                        if (telemetry.isLowRamDevice) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "A",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF3DDC84)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = appText("A Manager", "A Manager"),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = tc.batteryAccent.copy(alpha = 0.18f)
+                                shape = RoundedCornerShape(6.dp),
+                                color = tc.ramAccent.copy(alpha = 0.16f)
                             ) {
                                 Text(
-                                    text = "Go",
+                                    text = "PRO",
                                     style = MonoMetricSmall,
-                                    color = tc.batteryAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tc.ramAccent,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
                         }
-                        if (uiState.privilegeStatus.activeTier != com.example.data.PrivilegeTier.STANDARD) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = tc.ramAccent.copy(alpha = 0.18f)
-                            ) {
-                                Text(
-                                    text = uiState.privilegeStatus.activeTier.badge,
-                                    style = MonoMetricSmall,
-                                    color = tc.ramAccent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = telemetry.deviceBrandModel.ifBlank { appText("جهاز أندرويد", "Android Device") },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            DeviceTierBadge(tier = telemetry.deviceTier)
+                            if (telemetry.isLowRamDevice) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = tc.batteryAccent.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = "Go",
+                                        style = MonoMetricSmall,
+                                        color = tc.batteryAccent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            if (uiState.privilegeStatus.activeTier != com.example.data.PrivilegeTier.STANDARD) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = tc.ramAccent.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = uiState.privilegeStatus.activeTier.badge,
+                                        style = MonoMetricSmall,
+                                        color = tc.ramAccent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -170,7 +213,7 @@ fun DashboardScreen(
                     Surface(
                         onClick = onToggleLanguage,
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, tc.cardBorder),
                         modifier = Modifier
                             .height(38.dp)
@@ -228,13 +271,14 @@ fun DashboardScreen(
             }
         }
 
-        // Simplified Hero Cockpit Card
+        // Pro Flagship Hero Cockpit Card
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, tc.cardBorder)
+                border = BorderStroke(1.2.dp, healthColor.copy(alpha = 0.38f)),
+                shadowElevation = 8.dp
             ) {
                 Box(
                     modifier = Modifier
@@ -242,7 +286,8 @@ fun DashboardScreen(
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    healthColor.copy(alpha = 0.16f),
+                                    healthColor.copy(alpha = 0.20f),
+                                    tc.cpuAccent.copy(alpha = 0.05f),
                                     Color.Transparent
                                 )
                             )
@@ -259,7 +304,7 @@ fun DashboardScreen(
                                 score = telemetry.healthScore,
                                 accentColor = healthColor,
                                 isBusy = uiState.isBoosting,
-                                size = 124.dp
+                                size = 128.dp
                             )
 
                             Column(
@@ -432,7 +477,9 @@ fun DashboardScreen(
                 onRequestRoot = onRequestRoot,
                 onRequestShizuku = onRequestShizuku,
                 onOpenShizukuApp = onOpenShizukuApp,
+                onOpenDeveloperSettings = onOpenDeveloperSettings,
                 onOpenUsageSettings = onOpenUsageSettings,
+                onOpenRestrictedAppInfo = onOpenRestrictedAppInfo,
                 onCopyAdbCommand = onCopyAdbCommand,
                 onEnableFreeform = onEnableFreeform
             )

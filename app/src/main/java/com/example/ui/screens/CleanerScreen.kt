@@ -220,12 +220,43 @@ fun CleanerScreen(
                     HorizontalDivider(color = tc.cardBorder)
                     CleanableItemRow(
                         icon = Icons.Rounded.Memory,
-                        title = if (hasDeepShell) "إيقاف إجباري حقيقي وتحرير الرام" else "تحرير الرام وتقليص الخلفية",
-                        sizeText = "~${formatBytes(scan.reclaimableRamBytes)}",
+                        title = if (hasDeepShell) "إيقاف إجباري حقيقي وخفض الرام" else "تحرير وخفض الذاكرة العشوائية (RAM)",
+                        sizeText = formatPercent(t.ramPercent),
                         checked = checkRam,
                         accent = tc.ramAccent,
                         onCheckedChange = { checkRam = it }
                     )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { (t.ramPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = if (t.ramPercent >= 82f) tc.dangerAccent else tc.ramAccent,
+                            trackColor = tc.gridLine
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "المستخدم الآن: ${formatBytes(t.ramUsedBytes)} / ${formatBytes(t.ramTotalBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tc.mutedText
+                            )
+                            Text(
+                                text = "المتاح: ${formatBytes(t.ramAvailableBytes)}",
+                                style = MonoMetricSmall,
+                                color = tc.ramAccent
+                            )
+                        }
+                    }
 
                     if (scan.safJunkFiles.isNotEmpty()) {
                         HorizontalDivider(color = tc.cardBorder)

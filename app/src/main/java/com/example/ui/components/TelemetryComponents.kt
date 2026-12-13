@@ -402,6 +402,7 @@ fun TelemetryBentoCard(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, border),
+        shadowElevation = 4.dp,
         onClick = onClick ?: {},
         enabled = onClick != null
     ) {
@@ -410,7 +411,11 @@ fun TelemetryBentoCard(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent)
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.12f),
+                            accentColor.copy(alpha = 0.03f),
+                            Color.Transparent
+                        )
                     )
                 )
         ) {
@@ -425,13 +430,14 @@ fun TelemetryBentoCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(accentColor.copy(alpha = 0.16f)),
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(accentColor.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -444,26 +450,35 @@ fun TelemetryBentoCard(
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accentColor.copy(alpha = 0.14f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(accentColor)
-                        )
-                        Text(
-                            text = primaryMetric,
-                            style = MonoMetricMedium,
-                            color = accentColor
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                            Text(
+                                text = primaryMetric,
+                                style = MonoMetricSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 

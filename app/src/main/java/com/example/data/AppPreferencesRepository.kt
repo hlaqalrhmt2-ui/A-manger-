@@ -60,6 +60,7 @@ class AppPreferencesRepository(private val context: Context) {
         val CHARGE_BOOSTER_ENABLED = booleanPreferencesKey("charge_booster_enabled")
         val CPU_BOOST_PROFILE = stringPreferencesKey("cpu_boost_profile")
         val APP_LANGUAGE = stringPreferencesKey("app_language") // ARABIC, ENGLISH
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -332,12 +333,14 @@ class AppPreferencesRepository(private val context: Context) {
                 UpscaleTechMode.FSR_QUALITY -> 85
                 UpscaleTechMode.DLSS_PERFORMANCE -> 75
                 UpscaleTechMode.ULTRA_FSR_PLUS -> 65
+                UpscaleTechMode.SUPER_RES_150 -> 150
+                UpscaleTechMode.SUPER_RES_2X -> 200
             }
         }
     }
 
     suspend fun setRenderScalePercent(scale: Int) {
-        context.dataStore.edit { it[Keys.RENDER_SCALE_PERCENT] = scale.coerceIn(65, 100) }
+        context.dataStore.edit { it[Keys.RENDER_SCALE_PERCENT] = scale.coerceIn(60, 200) }
     }
 
     suspend fun setSharpnessPercent(sharpness: Int) {
@@ -358,7 +361,7 @@ class AppPreferencesRepository(private val context: Context) {
             if (current.contains(packageName)) {
                 current.remove(packageName)
             } else {
-                if (current.size >= 8) {
+                if (current.size >= 12) {
                     current.remove(current.first())
                 }
                 current.add(packageName)
@@ -385,5 +388,13 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setAppLanguage(language: String) {
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language }
+    }
+
+    val githubRepoSlug: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.GITHUB_REPO_SLUG] ?: ""
+    }
+
+    suspend fun setGithubRepoSlug(repoSlug: String) {
+        context.dataStore.edit { it[Keys.GITHUB_REPO_SLUG] = repoSlug.trim() }
     }
 }

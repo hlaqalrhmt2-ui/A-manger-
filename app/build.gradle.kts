@@ -16,8 +16,13 @@ android {
     applicationId = "com.aistudio.systempulse.k9x4m2"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 21
+    versionName = "2.1"
+
+    val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
+      .replace("\"", "")
+      .trim()
+    buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

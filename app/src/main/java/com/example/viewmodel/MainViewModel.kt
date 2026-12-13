@@ -99,7 +99,8 @@ data class SystemPulseUiState(
     val cpuBoostState: CpuSpeedBoostState = CpuSpeedBoostState(),
     val privilegeStatus: com.example.data.PrivilegeStatusSnapshot = com.example.data.PrivilegeStatusSnapshot(),
     val isOverlayBlockedByGo: Boolean = false,
-    val showInAppMiniBrowser: Boolean = false
+    val showInAppMiniBrowser: Boolean = false,
+    val showRestrictedSettingsGuide: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -166,6 +167,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissUpdateDialog() {
         _showUpdateDialog.value = false
+    }
+
+    val githubRepoSlug: StateFlow<String> = prefs.githubRepoSlug.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ""
+    )
+
+    fun saveGithubRepoSlug(slug: String) {
+        viewModelScope.launch {
+            prefs.setGithubRepoSlug(slug)
+        }
     }
 
     fun toggleAppLanguage() {
@@ -252,7 +265,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         antiLagCfg.persistentBackground
                 ThermalMonitorService.syncServiceState(getApplication(), shouldRunGuard)
                 val shouldRunHud = gfxCfg.fpsOverlayEnabled ||
-                    (gfxCfg.autoDetectAppsAndGames && (gfxCfg.showEntryAnimations || gfxCfg.showSideMiniToolsBar))
+                    gfxCfg.showSideMiniToolsBar ||
+                    (gfxCfg.autoDetectAppsAndGames && gfxCfg.showEntryAnimations)
                 FloatingGameHudService.syncOverlayState(getApplication(), shouldRunHud)
             }
         }
@@ -722,7 +736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         guidedForceStopIndex++
         engine.openAppSystemInfo(app.packageName)
         _uiState.update {
-            it.copy(statusBannerMessage = "اضغط «إيقاف إجباري» لـ ${app.appName} ثم عد إلى تيربو بلس")
+            it.copy(statusBannerMessage = "اضغط «إيقاف إجباري» لـ ${app.appName} ثم عد إلى A Manager")
         }
     }
 
@@ -1191,12 +1205,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!requested) {
             engine.privilegeBridge.openShizukuAppOrStore()
             _uiState.update {
-                it.copy(statusBannerMessage = "شغّل تطبيق Shizuku أولاً ثم عد واضغط منح الإذن")
+                it.copy(statusBannerMessage = "جاري فتح أو تنزيل Shizuku لربط الجسر تلقائياً")
             }
         }
     }
 
     fun openShizukuApp() = engine.privilegeBridge.openShizukuAppOrStore()
+
+    fun openDeveloperOptions() = engine.privilegeBridge.openDeveloperOptionsOrWirelessAdb()
 
     fun getAdbGrantCommand(): String = engine.privilegeBridge.getAdbGrantCommand()
 
@@ -1252,6 +1268,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resetDisplayResolutionToNative() {
+        viewModelScope.launch {
+            prefs.setUpscaleTech(UpscaleTechMode.OFF)
+            prefs.setRenderScalePercent(100)
+            val ok = withContext(Dispatchers.IO) { engine.resetDisplayResolution() }
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (ok) {
+                        "تم إرجاع دقة الشاشة والتردد للوضع الأصلي (100%)"
+                    } else {
+                        "تم تعيين الدقة إلى 100% داخل التطبيق"
+                    }
+                )
+            }
+        }
+    }
+
     fun refreshOverlayPermissionState() {
         val granted = FloatingGameHudService.canDrawOverlays(getApplication())
         val blockedByGo = FloatingGameHudService.isOverlayBlockedByAndroidGo(getApplication())
@@ -1261,6 +1294,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isOverlayBlockedByGo = blockedByGo
             )
         }
+        val gfxCfg = gameGraphicsConfig.value
+        val shouldRunHud = granted && (
+            gfxCfg.fpsOverlayEnabled ||
+                gfxCfg.showSideMiniToolsBar ||
+                (gfxCfg.autoDetectAppsAndGames && gfxCfg.showEntryAnimations)
+            )
+        FloatingGameHudService.syncOverlayState(getApplication(), shouldRunHud)
     }
 
     fun openOverlayPermissionSettings() {
@@ -1622,7 +1662,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 
-    fun openUsageAccessSettings() = engine.openUsageAccessSettings()
+    fun openUsageAccessSettings() {
+        if (engine.privilegeBridge.isShellPrivileged()) {
+            autoUnlockRestrictedViaBridge()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !engine.hasUsageStatsPermission()) {
+            _uiState.update { it.copy(showRestrictedSettingsGuide = true) }
+            return
+        }
+        engine.openUsageAccessSettings()
+    }
+
+    fun openUsageAccessDirect() {
+        _uiState.update { it.copy(showRestrictedSettingsGuide = false) }
+        engine.openUsageAccessSettings()
+    }
+
+    fun openOwnAppInfoSettings() {
+        _uiState.update { it.copy(showRestrictedSettingsGuide = false) }
+        engine.openAppSystemInfo(getApplication<Application>().packageName)
+    }
+
+    fun dismissRestrictedSettingsGuide() {
+        _uiState.update { it.copy(showRestrictedSettingsGuide = false) }
+    }
+
+    fun autoUnlockRestrictedViaBridge() {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                engine.privilegeBridge.unlockRestrictedSettingsPrivileged()
+            }
+            val usageNow = engine.hasUsageStatsPermission()
+            _uiState.update {
+                it.copy(
+                    showRestrictedSettingsGuide = false,
+                    hasUsageAccess = usageNow,
+                    privilegeStatus = engine.privilegeBridge.refreshStatus(),
+                    statusBannerMessage = if (ok || usageNow) {
+                        "تم فك الإعداد المحظور وتفعيل الصلاحيات تلقائياً!"
+                    } else {
+                        "فعّل Shizuku أو افتح معلومات التطبيق -> ⋮ -> السماح بالإعدادات المحظورة"
+                    }
+                )
+            }
+        }
+    }
+
     fun openDndSettings() = engine.openDndSettings()
     fun openAppSystemInfo(pkg: String) = engine.openAppSystemInfo(pkg)
     fun openSystemStorageSettings() = engine.openSystemStorageSettings()
@@ -1633,7 +1719,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRequestingRoot = true) }
             val granted = withContext(Dispatchers.IO) {
-                engine.requestRootAccess()
+                val res = engine.requestRootAccess()
+                if (res) {
+                    engine.privilegeBridge.unlockRestrictedSettingsPrivileged()
+                }
+                res
             }
             val procs = if (granted) {
                 withContext(Dispatchers.IO) { engine.readRootProcesses() }

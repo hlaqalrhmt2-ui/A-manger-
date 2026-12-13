@@ -1,6 +1,6 @@
 {
-  "name": "تيربو بلس",
-  "description": "مسرع أداء وألعاب ومدير موارد متكامل يدعم جميع نسخ أندرويد وأندرويد جو مع نافذة مصغرة ومراقب فريمات",
+  "name": "A Manager",
+  "description": "مدير نظام وألعاب متكامل مع مراقب حالة الجهاز والرام بالنافذة المصغرة ودعم كامل لكل نسخ أندرويد وأندرويد جو",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

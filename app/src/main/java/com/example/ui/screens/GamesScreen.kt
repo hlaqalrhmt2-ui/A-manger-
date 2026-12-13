@@ -128,6 +128,8 @@ fun GamesScreen(
     onApplyAntiLagNow: () -> Unit,
     onRequestRoot: () -> Unit,
     onSetInAppMiniBrowserOpen: (Boolean) -> Unit,
+    onCleanRam: () -> Unit,
+    onResetResolution: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -316,7 +318,8 @@ fun GamesScreen(
                 onSetAntiFrameDrop = onSetAntiFrameDrop,
                 onSetTouchBoost = onSetTouchBoost,
                 onSetMotionTraceBoost = onSetMotionTraceBoost,
-                onApplyNow = onApplyProGraphicsNow
+                onApplyNow = onApplyProGraphicsNow,
+                onResetResolution = onResetResolution
             )
         }
 
@@ -577,45 +580,60 @@ fun GamesScreen(
         )
     }
 
-    // Pin Quick-Launch Apps for Floating In-Game Dock Dialog
+    // Pin Quick-Launch Apps for Persistent Edge Swipe Bar (up to 12)
     if (showPinAppsDialog) {
-        val userApps = remember(uiState.apps) { uiState.apps.filter { !it.isSystemApp } }
+        var pinSearch by remember { mutableStateOf("") }
+        val selectableApps = remember(uiState.apps, pinSearch) {
+            val q = pinSearch.trim().lowercase()
+            uiState.apps.filter { app ->
+                !app.isSystemApp && (q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
+            }
+        }
         AlertDialog(
             onDismissRequest = { showPinAppsDialog = false },
-            title = { Text("تطبيقات النافذة العائمة (حتى 8)") },
+            title = { Text("تخصيص تطبيقات الشريط (${graphicsConfig.pinnedOverlayApps.size}/12)") },
             text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(userApps, key = { it.packageName }) { app ->
-                        val pinned = graphicsConfig.pinnedOverlayApps.contains(app.packageName)
-                        Surface(
-                            onClick = { onTogglePinnedOverlayApp(app.packageName) },
-                            shape = MaterialTheme.shapes.small,
-                            color = if (pinned) tc.ramAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.dp, if (pinned) tc.ramAccent else tc.cardBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pinSearch,
+                        onValueChange = { pinSearch = it },
+                        placeholder = { Text("ابحث عن تطبيق...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 310.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(selectableApps, key = { it.packageName }) { app ->
+                            val pinned = graphicsConfig.pinnedOverlayApps.contains(app.packageName)
+                            Surface(
+                                onClick = { onTogglePinnedOverlayApp(app.packageName) },
+                                shape = MaterialTheme.shapes.small,
+                                color = if (pinned) tc.ramAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                border = BorderStroke(1.dp, if (pinned) tc.ramAccent else tc.cardBorder)
                             ) {
-                                AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 34.dp)
-                                Text(
-                                    text = app.appName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = if (pinned) "محدد" else "غير محدد",
-                                    tint = if (pinned) tc.ramAccent else tc.mutedText
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 34.dp)
+                                    Text(
+                                        text = app.appName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = if (pinned) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = if (pinned) "محدد" else "غير محدد",
+                                        tint = if (pinned) tc.ramAccent else tc.mutedText
+                                    )
+                                }
                             }
                         }
                     }
@@ -627,10 +645,8 @@ fun GamesScreen(
         )
     }
 
-    // Built-in In-App Mini Pop-Up Window (also works on Android Go when OS disables SYSTEM_ALERT_WINDOW)
+    // Built-in In-App Device Status Mini Pop-Up Window (also works on Android Go when OS disables SYSTEM_ALERT_WINDOW)
     if (uiState.showInAppMiniBrowser) {
-        var miniTitle by remember { mutableStateOf("Instagram") }
-        var miniUrl by remember { mutableStateOf("https://www.instagram.com/") }
         var miniW by remember { mutableStateOf(330f) }
         var miniH by remember { mutableStateOf(440f) }
 
@@ -643,25 +659,24 @@ fun GamesScreen(
                 contentAlignment = Alignment.Center
             ) {
                 com.example.overlay.FloatingMiniPopupWindowContent(
-                    title = miniTitle,
-                    targetUrl = miniUrl,
-                    targetPackage = null,
+                    telemetry = uiState.telemetry,
+                    fpsStats = fpsStats,
+                    gameModeConfig = gameModeConfig,
+                    graphicsConfig = graphicsConfig,
+                    antiLagConfig = antiLagConfig,
+                    privilegeStatus = uiState.privilegeStatus,
                     isMinimized = false,
-                    isFocusableForKeyboard = true,
                     widthDp = miniW,
                     heightDp = miniH,
                     onDragPosition = { _, _ -> },
                     onResizeDelta = { dx, dy ->
-                        miniW = (miniW + dx * 0.35f).coerceIn(270f, 390f)
-                        miniH = (miniH + dy * 0.35f).coerceIn(310f, 540f)
+                        miniW = (miniW + dx * 0.35f).coerceIn(270f, 400f)
+                        miniH = (miniH + dy * 0.35f).coerceIn(330f, 520f)
                     },
-                    onSelectUrl = { t, u ->
-                        miniTitle = t
-                        miniUrl = u
-                    },
-                    onToggleKeyboardFocus = {},
+                    onCleanRam = onCleanRam,
+                    onQuickCool = onRunThermalCooler,
+                    onSelectGameProfile = onSelectProfile,
                     onToggleMinimize = { onSetInAppMiniBrowserOpen(false) },
-                    onTryOpenNativeFreeform = {},
                     onClosePopup = { onSetInAppMiniBrowserOpen(false) }
                 )
             }

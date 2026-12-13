@@ -1,12 +1,5 @@
 package com.example.overlay
 
-import android.annotation.SuppressLint
-import android.net.Uri
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,44 +7,55 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Minimize
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -62,7 +66,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,16 +79,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.AntiLagConfig
 import com.example.data.FpsLiveStats
 import com.example.data.GameGraphicsConfig
+import com.example.data.GameModeConfig
+import com.example.data.GameModeProfile
 import com.example.data.ManagedAppInfo
+import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.TelemetrySnapshot
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.TaskManagerSparkline
 import com.example.ui.formatBytes
+import com.example.ui.formatClockMhz
 import com.example.ui.formatPercent
+import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
@@ -106,39 +113,22 @@ data class EntryAnimationBannerState(
     val token: Long
 )
 
-data class MiniPopupPreset(
-    val label: String,
-    val url: String
-)
-
-val DEFAULT_MINI_PRESETS = listOf(
-    MiniPopupPreset("Instagram", "https://www.instagram.com/"),
-    MiniPopupPreset("YouTube", "https://m.youtube.com/"),
-    MiniPopupPreset("WhatsApp", "https://web.whatsapp.com/"),
-    MiniPopupPreset("Telegram", "https://web.telegram.org/"),
-    MiniPopupPreset("X", "https://x.com/"),
-    MiniPopupPreset("Google", "https://www.google.com/")
-)
-
-fun resolveSafeMiniAppUrl(packageName: String, appName: String): String {
-    return when {
-        packageName.contains("instagram") -> "https://www.instagram.com/"
-        packageName.contains("youtube") -> "https://m.youtube.com/"
-        packageName.contains("whatsapp") -> "https://web.whatsapp.com/"
-        packageName.contains("telegram") -> "https://web.telegram.org/"
-        packageName.contains("twitter") || packageName == "com.x.android" -> "https://x.com/"
-        packageName.contains("facebook") -> "https://m.facebook.com/"
-        packageName.contains("tiktok") || packageName.contains("musically") -> "https://www.tiktok.com/"
-        packageName.contains("reddit") -> "https://www.reddit.com/"
-        packageName.contains("discord") -> "https://discord.com/app"
-        else -> "https://www.google.com/search?q=${Uri.encode(appName)}"
+fun resolveActiveModeHeadline(
+    gameModeConfig: GameModeConfig,
+    graphicsConfig: GameGraphicsConfig,
+    antiLagConfig: AntiLagConfig
+): String {
+    val profileLabel = when (gameModeConfig.profile) {
+        GameModeProfile.ECO_GAMING -> "اقتصادي"
+        GameModeProfile.BALANCED -> "متوازن"
+        GameModeProfile.PERFORMANCE -> "أداء فائق"
     }
-}
-
-fun isSafeWebUrl(rawUrl: String): Boolean {
-    val uri = runCatching { Uri.parse(rawUrl.trim()) }.getOrNull() ?: return false
-    val scheme = uri.scheme?.lowercase() ?: return false
-    return scheme == "https" || scheme == "http"
+    return buildString {
+        append(profileLabel)
+        if (gameModeConfig.isActive) append(" • وضع اللعب")
+        if (antiLagConfig.persistentBackground) append(" • ${antiLagConfig.mode.label}")
+        append(" • ${graphicsConfig.upscaleTech.badge}")
+    }
 }
 
 @Composable
@@ -157,7 +147,7 @@ fun FloatingHudOverlayContent(
     onCycleFrameGen: () -> Unit,
     onCycleUpscaler: () -> Unit,
     onLaunchMiniApp: (ManagedAppInfo) -> Unit,
-    onOpenWebMiniPopup: (String, String) -> Unit,
+    onOpenDeviceStatusPopup: () -> Unit,
     onTogglePin: () -> Unit,
     onCloseOverlay: () -> Unit
 ) {
@@ -204,19 +194,19 @@ fun FloatingHudOverlayContent(
                     color = fpsColor
                 )
                 Text(
-                    text = "CPU ${telemetry.cpuUsagePercent.roundToInt()}% • ${telemetry.cpuTempCelsius.roundToInt()}°",
+                    text = "RAM ${telemetry.ramPercent.roundToInt()}% • ${telemetry.cpuTempCelsius.roundToInt()}°",
                     style = MonoMetricSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = tc.cpuAccent.copy(alpha = 0.16f)
+                IconButton(
+                    onClick = onOpenDeviceStatusPopup,
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Text(
-                        text = "${graphicsConfig.frameGenLevel.badge} • ${graphicsConfig.upscaleTech.badge}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tc.cpuAccent,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.MonitorHeart,
+                        contentDescription = "حالة الجهاز والرام",
+                        tint = tc.cpuAccent,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(
@@ -305,12 +295,20 @@ fun FloatingHudOverlayContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "تحليل اللعب و FPS",
+                            text = "A Manager • FPS",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(onClick = onOpenDeviceStatusPopup, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.MonitorHeart,
+                                contentDescription = "حالة الجهاز",
+                                tint = tc.cpuAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                         IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
@@ -409,7 +407,7 @@ fun FloatingHudOverlayContent(
                     HudMiniStat("حرارة", "${telemetry.cpuTempCelsius.roundToInt()}°C", tc.batteryAccent, Modifier.weight(1f))
                 }
 
-                // Realistic Quick Controls: Pacing Mode, Render Scale, Anti-Lag
+                // Realistic Quick Controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -422,7 +420,7 @@ fun FloatingHudOverlayContent(
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("ثبات الإطار", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
+                            Text("إطار ${fpsStats.maxSupportedHz}Hz", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(graphicsConfig.frameGenLevel.badge, style = MonoMetricSmall, color = tc.ramAccent)
                         }
                     }
@@ -435,21 +433,22 @@ fun FloatingHudOverlayContent(
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("دقة الرندر", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
+                            Text("الدقة ${graphicsConfig.renderScalePercent}%", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(graphicsConfig.upscaleTech.badge, style = MonoMetricSmall, color = tc.cpuAccent)
                         }
                     }
 
                     Surface(
+                        onClick = onOpenDeviceStatusPopup,
                         shape = RoundedCornerShape(10.dp),
                         color = tc.batteryAccent.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.4f)),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("منع التعليق", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
+                            Text("حالة الجهاز", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(
-                                text = if (antiLagConfig.persistentBackground) "مستمر" else "نشط",
+                                text = if (antiLagConfig.persistentBackground) "مستمر" else "فتح",
                                 style = MonoMetricSmall,
                                 color = tc.batteryAccent
                             )
@@ -541,63 +540,32 @@ fun FloatingHudOverlayContent(
                     }
                 }
 
-                // Floating Mini-Window Shortcuts (never exits game!)
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        text = "فتح تطبيق بنافذة مصغّرة فوق اللعبة:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tc.mutedText
-                    )
+                if (quickApps.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DEFAULT_MINI_PRESETS.take(4).forEach { preset ->
+                        quickApps.forEach { app ->
                             Surface(
-                                onClick = { onOpenWebMiniPopup(preset.label, preset.url) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = tc.cpuAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.4f))
+                                onClick = { onLaunchMiniApp(app) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.width(56.dp)
                             ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tc.cpuAccent,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (quickApps.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickApps.forEach { app ->
-                                Surface(
-                                    onClick = { onLaunchMiniApp(app) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.width(56.dp)
+                                Column(
+                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 28.dp)
-                                        Text(
-                                            text = app.appName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 28.dp)
+                                    Text(
+                                        text = app.appName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -698,83 +666,84 @@ fun SideMiniToolsDockOverlay(
     isPinned: Boolean,
     fpsOverlayEnabled: Boolean,
     renderBadge: String,
+    ramPercentText: String,
     quickApps: List<ManagedAppInfo>,
+    allUserApps: List<ManagedAppInfo>,
+    pinnedPackages: Set<String>,
     onDragY: (Float) -> Unit,
     onToggleFpsHud: () -> Unit,
     onBoostRam: () -> Unit,
     onCoolThermal: () -> Unit,
     onCycleRenderScale: () -> Unit,
     onTogglePin: () -> Unit,
-    onOpenMiniPopup: (String, String) -> Unit,
-    onLaunchMiniApp: (ManagedAppInfo) -> Unit
+    onLaunchApp: (ManagedAppInfo) -> Unit,
+    onTogglePinApp: (String) -> Unit,
+    onOpenDeviceStatusPopup: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
     var expanded by remember { mutableStateOf(false) }
-    val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else tc.cpuAccent
+    var customizingApps by remember { mutableStateOf(false) }
+    var swipeAccum by remember { mutableFloatStateOf(0f) }
+    val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else Color(0xFF3DDC84)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // Slim Side Handle Pill
-        Surface(
-            onClick = { expanded = !expanded },
-            shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 6.dp, bottomEnd = 6.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.7f)),
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .pointerInput(isPinned) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        if (!isPinned) {
-                            onDragY(dragAmount.y)
-                        }
-                    }
-                }
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
-                    contentDescription = "شريط الأدوات الجانبي",
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Icon(
-                    imageVector = if (foregroundKind == ForegroundKind.GAME) Icons.Rounded.SportsEsports else Icons.Rounded.Apps,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-
         AnimatedVisibility(visible = expanded) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                border = BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)),
-                shadowElevation = 12.dp,
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                border = BorderStroke(1.3.dp, accent.copy(alpha = 0.72f)),
+                shadowElevation = 16.dp,
                 modifier = Modifier
-                    .padding(start = 6.dp)
-                    .width(210.dp)
+                    .padding(end = 6.dp)
+                    .width(256.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
+                    // Drawer Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (foregroundKind == ForegroundKind.GAME) "أدوات الألعاب" else "أدوات مصغّرة",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = accent
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "A",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF3DDC84)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (customizingApps) "تخصيص التطبيقات" else "شريط التطبيقات السريع",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconButton(
+                                onClick = { customizingApps = !customizingApps },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (customizingApps) Icons.Rounded.CheckCircle else Icons.Rounded.Edit,
+                                    contentDescription = "تخصيص التطبيقات",
+                                    tint = if (customizingApps) tc.ramAccent else tc.cpuAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                             IconButton(onClick = onTogglePin, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Rounded.Lock else Icons.Rounded.PushPin,
@@ -783,106 +752,247 @@ fun SideMiniToolsDockOverlay(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
-                            IconButton(onClick = { expanded = false }, modifier = Modifier.size(28.dp)) {
+                            IconButton(
+                                onClick = {
+                                    customizingApps = false
+                                    expanded = false
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "طي", modifier = Modifier.size(15.dp))
                             }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DockActionTile(
-                            icon = Icons.Rounded.CleaningServices,
-                            label = "تسريع",
-                            accent = tc.ramAccent,
-                            onClick = onBoostRam,
-                            modifier = Modifier.weight(1f)
+                    if (customizingApps) {
+                        // Inline Live App Customizer directly inside the floating bar
+                        Text(
+                            text = "اختر التطبيقات التي تريد تشغيلها من الشريط (حتى 12):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tc.mutedText
                         )
-                        DockActionTile(
-                            icon = Icons.Rounded.AcUnit,
-                            label = "تبريد",
-                            accent = tc.cpuAccent,
-                            onClick = onCoolThermal,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DockActionTile(
-                            icon = Icons.Rounded.Speed,
-                            label = if (fpsOverlayEnabled) "FPS نشط" else "شريط FPS",
-                            accent = if (fpsOverlayEnabled) tc.ramAccent else tc.mutedText,
-                            onClick = onToggleFpsHud,
-                            modifier = Modifier.weight(1f)
-                        )
-                        DockActionTile(
-                            icon = Icons.Rounded.Bolt,
-                            label = "رندر $renderBadge",
-                            accent = tc.batteryAccent,
-                            onClick = onCycleRenderScale,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Text(
-                        text = "نافذة عائمة سريعة:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tc.mutedText
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        DEFAULT_MINI_PRESETS.forEach { p ->
-                            Surface(
-                                onClick = {
-                                    onOpenMiniPopup(p.label, p.url)
-                                    expanded = false
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = accent.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = p.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (quickApps.isNotEmpty()) {
-                        Row(
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .heightIn(max = 220.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(allUserApps, key = { it.packageName }) { app ->
+                                val picked = pinnedPackages.contains(app.packageName)
+                                Surface(
+                                    onClick = { onTogglePinApp(app.packageName) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (picked) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    border = BorderStroke(1.dp, if (picked) accent else tc.cardBorder)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 26.dp)
+                                        Text(
+                                            text = app.appName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (picked) accent else tc.mutedText,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Real Installed App Launcher Grid (ZERO websites)
+                        if (quickApps.isEmpty()) {
+                            Surface(
+                                onClick = { customizingApps = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = accent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("اضغط لإضافة تطبيقاتك المفضلة", style = MaterialTheme.typography.labelMedium, color = accent)
+                                }
+                            }
+                        } else {
+                            val appRows = quickApps.chunked(3)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                appRows.forEach { rowApps ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        rowApps.forEach { app ->
+                                            Surface(
+                                                onClick = {
+                                                    expanded = false
+                                                    onLaunchApp(app)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                border = BorderStroke(1.dp, tc.cardBorder),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 30.dp)
+                                                    Text(
+                                                        text = app.appName,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        repeat(3 - rowApps.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Hardware Quick Tools Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            DockActionTile(
+                                icon = Icons.Rounded.CleaningServices,
+                                label = "رام $ramPercentText",
+                                accent = tc.ramAccent,
+                                onClick = onBoostRam,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DockActionTile(
+                                icon = Icons.Rounded.AcUnit,
+                                label = "تبريد",
+                                accent = tc.cpuAccent,
+                                onClick = onCoolThermal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DockActionTile(
+                                icon = Icons.Rounded.Speed,
+                                label = if (fpsOverlayEnabled) "FPS" else "تشغيل FPS",
+                                accent = if (fpsOverlayEnabled) tc.ramAccent else tc.mutedText,
+                                onClick = onToggleFpsHud,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            quickApps.take(5).forEach { app ->
-                                Surface(
-                                    onClick = {
-                                        onLaunchMiniApp(app)
-                                        expanded = false
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            Surface(
+                                onClick = {
+                                    onOpenDeviceStatusPopup()
+                                    expanded = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = tc.cpuAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1.2f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Box(modifier = Modifier.padding(4.dp)) {
-                                        AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 26.dp)
-                                    }
+                                    Icon(Icons.Rounded.MonitorHeart, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("حالة الجهاز", style = MaterialTheme.typography.labelSmall, color = tc.cpuAccent, maxLines = 1)
+                                }
+                            }
+
+                            Surface(
+                                onClick = onCycleRenderScale,
+                                shape = RoundedCornerShape(10.dp),
+                                color = tc.batteryAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(0.8f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.batteryAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(renderBadge, style = MonoMetricSmall, color = tc.batteryAccent, maxLines = 1)
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Ultra-Slim Glowing Edge Handle Line ("خط صغير على الحافة - اسحبه للداخل")
+        Box(
+            modifier = Modifier
+                .width(if (expanded) 20.dp else 16.dp)
+                .height(84.dp)
+                .pointerInput(isPinned) {
+                    detectVerticalDragGestures { change, dragAmount ->
+                        change.consume()
+                        if (!isPinned) {
+                            onDragY(dragAmount)
+                        }
+                    }
+                }
+                .pointerInput(expanded) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeAccum = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            swipeAccum += dragAmount
+                            if (!expanded && kotlin.math.abs(swipeAccum) > 14f) {
+                                expanded = true
+                            } else if (expanded && kotlin.math.abs(swipeAccum) > 22f) {
+                                customizingApps = false
+                                expanded = false
+                            }
+                        }
+                    )
+                }
+                .clickable {
+                    if (expanded) customizingApps = false
+                    expanded = !expanded
+                }
+                .testTag("edge_swipe_handle"),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            // Subtle outer glow + crisp thin vertical bar flush to screen edge
+            Surface(
+                shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 2.dp, bottomEnd = 2.dp),
+                color = accent.copy(alpha = if (expanded) 0.95f else 0.78f),
+                shadowElevation = 6.dp,
+                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .width(if (expanded) 8.dp else 5.5.dp)
+                    .height(if (expanded) 52.dp else 68.dp)
+            ) {}
         }
     }
 }
@@ -913,38 +1023,48 @@ private fun DockActionTile(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+/**
+ * Pure Device Status & Active Mode Mini Pop-Up Window (ZERO WebView/Websites):
+ * Shows live RAM usage, active performance/game mode chips, CPU/Thermal/FPS/Battery telemetry,
+ * and 1-tap Clean RAM + Cool + Mode switchers.
+ */
 @Composable
 fun FloatingMiniPopupWindowContent(
-    title: String,
-    targetUrl: String,
-    targetPackage: String?,
+    telemetry: TelemetrySnapshot,
+    fpsStats: FpsLiveStats,
+    gameModeConfig: GameModeConfig,
+    graphicsConfig: GameGraphicsConfig,
+    antiLagConfig: AntiLagConfig,
+    privilegeStatus: PrivilegeStatusSnapshot,
     isMinimized: Boolean,
-    isFocusableForKeyboard: Boolean,
     widthDp: Float,
     heightDp: Float,
     onDragPosition: (Float, Float) -> Unit,
     onResizeDelta: (Float, Float) -> Unit,
-    onSelectUrl: (String, String) -> Unit,
-    onToggleKeyboardFocus: () -> Unit,
+    onCleanRam: () -> Unit,
+    onQuickCool: () -> Unit,
+    onSelectGameProfile: (GameModeProfile) -> Unit,
     onToggleMinimize: () -> Unit,
-    onTryOpenNativeFreeform: (String) -> Unit,
     onClosePopup: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var progress by remember { mutableIntStateOf(100) }
-    var loadedUrl by remember(targetUrl) { mutableStateOf(if (isSafeWebUrl(targetUrl)) targetUrl else "https://www.google.com/") }
+    val ramPercent = telemetry.ramPercent.coerceIn(0f, 100f)
+    val ramColor = when {
+        ramPercent >= 85f -> tc.dangerAccent
+        ramPercent >= 68f -> tc.batteryAccent
+        else -> tc.ramAccent
+    }
+    val modeHeadline = resolveActiveModeHeadline(gameModeConfig, graphicsConfig, antiLagConfig)
 
     if (isMinimized) {
         Surface(
             onClick = onToggleMinimize,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            border = BorderStroke(1.8.dp, tc.cpuAccent),
+            border = BorderStroke(1.8.dp, ramColor),
             shadowElevation = 10.dp,
             modifier = Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
@@ -952,31 +1072,41 @@ fun FloatingMiniPopupWindowContent(
                     }
                 }
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.OpenInFull,
-                    contentDescription = "استعادة النافذة المصغّرة",
-                    tint = tc.cpuAccent,
-                    modifier = Modifier.size(24.dp)
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = "استعادة نافذة حالة الجهاز",
+                    tint = ramColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "${ramPercent.roundToInt()}%",
+                    style = MonoMetricSmall,
+                    color = ramColor,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
         return
     }
 
-    val safeWidth = widthDp.coerceIn(260f, 410f).dp
-    val safeHeight = heightDp.coerceIn(300f, 540f).dp
+    val safeWidth = widthDp.coerceIn(270f, 400f).dp
+    val safeHeight = heightDp.coerceIn(330f, 520f).dp
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.5.dp, tc.cpuAccent),
         shadowElevation = 16.dp,
         modifier = Modifier
             .width(safeWidth)
             .height(safeHeight)
+            .testTag("device_status_mini_popup")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             // Draggable Title Bar
             Row(
                 modifier = Modifier
@@ -988,155 +1118,275 @@ fun FloatingMiniPopupWindowContent(
                             onDragPosition(dragAmount.x, dragAmount.y)
                         }
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(
-                        onClick = { webViewRef?.takeIf { it.canGoBack() }?.goBack() },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع", modifier = Modifier.size(16.dp))
-                    }
-                    IconButton(
-                        onClick = { webViewRef?.reload() },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "تحديث", modifier = Modifier.size(16.dp))
-                    }
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Rounded.MonitorHeart,
+                        contentDescription = null,
+                        tint = tc.cpuAccent,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Column {
+                        Text(
+                            text = appText("حالة الجهاز والرام", "Device & RAM Status"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = telemetry.deviceBrandModel.ifBlank { "A Manager" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tc.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(
-                        onClick = onToggleKeyboardFocus,
-                        modifier = Modifier.size(30.dp)
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = tc.ramAccent.copy(alpha = 0.18f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Keyboard,
-                            contentDescription = "تفعيل الكتابة والكيبورد",
-                            tint = if (isFocusableForKeyboard) tc.ramAccent else tc.mutedText,
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = privilegeStatus.activeTier.badge,
+                            style = MonoMetricSmall,
+                            color = tc.ramAccent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                    }
-                    if (!targetPackage.isNullOrBlank()) {
-                        IconButton(
-                            onClick = { onTryOpenNativeFreeform(targetPackage) },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "محاولة الفتح بنافذة النظام",
-                                tint = tc.cpuAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
                     }
                     IconButton(onClick = onToggleMinimize, modifier = Modifier.size(30.dp)) {
                         Icon(Icons.Rounded.Minimize, contentDescription = "تصغير لفقاعة", modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = onClosePopup, modifier = Modifier.size(30.dp)) {
+                    IconButton(
+                        onClick = onClosePopup,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("close_mini_status_popup_button")
+                    ) {
                         Icon(Icons.Rounded.Close, contentDescription = "إغلاق النافذة", tint = tc.dangerAccent, modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            // Quick Social / App Switcher Strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                DEFAULT_MINI_PRESETS.forEach { preset ->
-                    val selected = loadedUrl.contains(Uri.parse(preset.url).host.orEmpty(), ignoreCase = true)
-                    Surface(
-                        onClick = {
-                            loadedUrl = preset.url
-                            onSelectUrl(preset.label, preset.url)
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) tc.cpuAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (selected) tc.cpuAccent else tc.cardBorder)
-                    ) {
-                        Text(
-                            text = preset.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) tc.cpuAccent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-
-            if (progress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = tc.cpuAccent
-                )
-            }
-
-            // Embedded WebView that stays INSIDE the floating window (never exits game!)
-            Box(
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.databaseEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            settings.setSupportZoom(true)
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    progress = newProgress
-                                }
+                // 1. Live RAM Block + Clean Button
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                    border = BorderStroke(1.dp, ramColor.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Memory, contentDescription = null, tint = ramColor, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = appText("الذاكرة العشوائية (RAM)", "Live RAM"),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
                             }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val url = request?.url?.toString().orEmpty()
-                                    return !isSafeWebUrl(url)
-                                }
-                            }
-                            loadUrl(loadedUrl)
-                            webViewRef = this
+                            Text(
+                                text = formatPercent(ramPercent),
+                                style = MonoMetricMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ramColor
+                            )
                         }
-                    },
-                    update = { wv ->
-                        webViewRef = wv
-                        if (isSafeWebUrl(loadedUrl) && wv.url != loadedUrl && wv.originalUrl != loadedUrl) {
-                            wv.loadUrl(loadedUrl)
+                        LinearProgressIndicator(
+                            progress = { (ramPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = ramColor,
+                            trackColor = tc.gridLine
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "مستخدم ${formatBytes(telemetry.ramUsedBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tc.mutedText
+                            )
+                            Text(
+                                text = "حر: ${formatBytes(telemetry.ramAvailableBytes)}",
+                                style = MonoMetricSmall,
+                                color = ramColor
+                            )
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                }
+
+                // 2. Active Mode Section + Mode Switch Chips
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tc.cpuAccent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = appText("الوضع المفعّل بالجهاز", "Active Device Mode"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tc.mutedText
+                            )
+                        }
+                        Text(
+                            text = modeHeadline,
+                            style = MonoMetricSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tc.cpuAccent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ModeMiniChip(
+                                label = "اقتصادي",
+                                selected = gameModeConfig.profile == GameModeProfile.ECO_GAMING,
+                                accent = tc.ramAccent,
+                                onClick = { onSelectGameProfile(GameModeProfile.ECO_GAMING) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ModeMiniChip(
+                                label = "متوازن",
+                                selected = gameModeConfig.profile == GameModeProfile.BALANCED,
+                                accent = tc.cpuAccent,
+                                onClick = { onSelectGameProfile(GameModeProfile.BALANCED) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ModeMiniChip(
+                                label = "أداء فائق",
+                                selected = gameModeConfig.profile == GameModeProfile.PERFORMANCE,
+                                accent = tc.batteryAccent,
+                                onClick = { onSelectGameProfile(GameModeProfile.PERFORMANCE) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // 3. Hardware Telemetry Stats Grid
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HudMiniStat(
+                        label = "CPU (${telemetry.cpuUsagePercent.roundToInt()}%)",
+                        value = formatClockMhz(telemetry.cpuAvgClockMhz),
+                        color = tc.cpuAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudMiniStat(
+                        label = "الشاشة / FPS",
+                        value = "${fpsStats.currentFps}/${fpsStats.targetHz}Hz",
+                        color = tc.ramAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HudMiniStat(
+                        label = "حرارة المعالج/بطارية",
+                        value = "${telemetry.cpuTempCelsius.roundToInt()}° / ${telemetry.batteryTempCelsius.roundToInt()}°C",
+                        color = if (telemetry.batteryTempCelsius >= 40f) tc.dangerAccent else tc.batteryAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudMiniStat(
+                        label = if (telemetry.isCharging) "شحن" else "البطارية",
+                        value = "${telemetry.batteryLevel}%",
+                        color = if (telemetry.isCharging) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 4. Direct RAM Drop & Quick Cool Actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onCleanRam,
+                        shape = RoundedCornerShape(12.dp),
+                        color = tc.ramAccent,
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(42.dp)
+                            .testTag("popup_clean_ram_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "تنظيف وخفض الرام",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onQuickCool,
+                        shape = RoundedCornerShape(12.dp),
+                        color = tc.cpuAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(0.8f)
+                            .height(42.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.AcUnit, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تبريد", style = MaterialTheme.typography.labelLarge, color = tc.cpuAccent)
+                        }
+                    }
+                }
             }
 
             // Bottom Resize Drag Strip
@@ -1150,13 +1400,12 @@ fun FloatingMiniPopupWindowContent(
                             onResizeDelta(dragAmount.x, dragAmount.y)
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (isFocusableForKeyboard) "الكيبورد مفعّل • اسحب هنا لتغيير الحجم"
-                    else "اضغط أيقونة الكيبورد للكتابة • اسحب لتغيير الحجم",
+                    text = appText("اسحب الشريط العلوي للتحريك • أو هنا لتغيير الحجم", "Drag header to move • Drag here to resize"),
                     style = MaterialTheme.typography.labelSmall,
                     color = tc.mutedText,
                     maxLines = 1,
@@ -1171,6 +1420,33 @@ fun FloatingMiniPopupWindowContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ModeMiniChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) accent else LocalTelemetryColors.current.cardBorder),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -1190,7 +1466,7 @@ private fun HudMiniStat(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalTelemetryColors.current.mutedText, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalTelemetryColors.current.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 text = value,
                 style = MonoMetricSmall,

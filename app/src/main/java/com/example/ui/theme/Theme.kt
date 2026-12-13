@@ -81,10 +81,10 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val AppShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
@@ -108,7 +108,7 @@ fun SystemPulseTheme(
             dangerAccent = CoralError,
             cardBorder = CockpitBorderDark,
             mutedText = TextSecondaryDark,
-            gridLine = Color(0xFF1E293B)
+            gridLine = Color(0xFF1A2638)
         )
     } else {
         TelemetryColors(

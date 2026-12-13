@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
             val antiLagConfig by viewModel.antiLagConfig.collectAsStateWithLifecycle()
             val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+            val savedGithubRepo by viewModel.githubRepoSlug.collectAsStateWithLifecycle()
 
             // Refresh permissions & apps whenever returning from Android System Settings
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -144,6 +145,11 @@ class MainActivity : ComponentActivity() {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && bestRefreshModeId != null) {
                     lp.preferredDisplayModeId = if (gameGraphicsConfig.motionTraceBoostEnabled) bestRefreshModeId else 0
                 }
+                if (gameGraphicsConfig.motionTraceBoostEnabled && fpsStats.maxSupportedHz > 60) {
+                    lp.preferredRefreshRate = fpsStats.maxSupportedHz.toFloat()
+                } else {
+                    lp.preferredRefreshRate = 0f
+                }
                 window.attributes = lp
             }
 
@@ -170,8 +176,19 @@ class MainActivity : ComponentActivity() {
                     )
                     AppUpdateDialog(
                         isOpen = showUpdateDialog,
+                        savedRepoSlug = savedGithubRepo,
+                        onSaveRepoSlug = { viewModel.saveGithubRepoSlug(it) },
                         onDismiss = { viewModel.dismissUpdateDialog() },
                         tc = tc
+                    )
+                    com.example.ui.components.RestrictedSettingsGuideDialog(
+                        isOpen = uiState.showRestrictedSettingsGuide,
+                        isShizukuOrRootReady = uiState.privilegeStatus.isRootGranted ||
+                            (uiState.privilegeStatus.isShizukuBinderAlive && uiState.privilegeStatus.isShizukuPermissionGranted),
+                        onOpenAppInfo = { viewModel.openOwnAppInfoSettings() },
+                        onOpenUsageAccessDirect = { viewModel.openUsageAccessDirect() },
+                        onAutoUnlockWithBridge = { viewModel.autoUnlockRestrictedViaBridge() },
+                        onDismiss = { viewModel.dismissRestrictedSettingsGuide() }
                     )
                 }
             }
@@ -229,20 +246,20 @@ private fun SystemPulseAppShell(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(26.dp),
+                            shape = RoundedCornerShape(28.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                            border = BorderStroke(1.dp, tc.cardBorder),
-                            shadowElevation = 10.dp,
+                            border = BorderStroke(1.2.dp, tc.cardBorder),
+                            shadowElevation = 14.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -250,15 +267,18 @@ private fun SystemPulseAppShell(
                                     val selected = uiState.currentTab == tab
                                     Surface(
                                         onClick = { viewModel.selectTab(tab) },
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(20.dp),
                                         color = if (selected) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                         } else {
                                             Color.Transparent
                                         },
+                                        border = if (selected) {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                        } else null,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(52.dp)
+                                            .height(54.dp)
                                             .testTag("nav_${tab.name.lowercase()}")
                                     ) {
                                         Column(
@@ -348,7 +368,9 @@ private fun SystemPulseAppShell(
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onOpenShizukuApp = { viewModel.openShizukuApp() },
+                            onOpenDeveloperSettings = { viewModel.openDeveloperOptions() },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
+                            onOpenRestrictedAppInfo = { viewModel.openOwnAppInfoSettings() },
                             onCopyAdbCommand = { viewModel.copyAdbCommand() },
                             onEnableFreeform = { viewModel.enableFreeformSupport() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
@@ -466,7 +488,9 @@ private fun SystemPulseAppShell(
                             onSetAntiLagRootTurbo = { viewModel.setAntiLagRootTurbo(it) },
                             onApplyAntiLagNow = { viewModel.applyAntiLagNow() },
                             onRequestRoot = { viewModel.requestRootAccess() },
-                            onSetInAppMiniBrowserOpen = { viewModel.setInAppMiniBrowserOpen(it) }
+                            onSetInAppMiniBrowserOpen = { viewModel.setInAppMiniBrowserOpen(it) },
+                            onCleanRam = { viewModel.runSmartBoost(clearCache = true) },
+                            onResetResolution = { viewModel.resetDisplayResolutionToNative() }
                         )
 
                         MainTab.TOOLS -> ToolsScreen(

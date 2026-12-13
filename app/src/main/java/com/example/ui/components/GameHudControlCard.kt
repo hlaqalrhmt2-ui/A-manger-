@@ -293,8 +293,8 @@ fun FloatingFpsHudCard(
             )
 
             HudSwitchRow(
-                title = "شريط الأدوات الجانبي المصغّر",
-                subtitle = "سحب جانبي سريع لفتح إنستغرام ويوتيوب والأدوات فوق اللعبة",
+                title = "شريط الحافة السريع الدائم (سحب من الجانب)",
+                subtitle = "خط صغير ثابت على الحافة — اسحبه لفتح تطبيقاتك المخصصة فوق أي شاشة",
                 checked = graphicsConfig.showSideMiniToolsBar,
                 onCheckedChange = onSetShowSideMiniToolsBar,
                 tag = "show_side_mini_tools_switch"
@@ -315,7 +315,7 @@ fun FloatingFpsHudCard(
                     Spacer(Modifier.width(6.dp))
                     val pinCount = graphicsConfig.pinnedOverlayApps.size
                     Text(
-                        text = if (pinCount > 0) "تطبيقات ($pinCount)" else "التطبيقات المثبتة",
+                        text = if (pinCount > 0) "تخصيص ($pinCount)" else "تخصيص التطبيقات",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -329,7 +329,7 @@ fun FloatingFpsHudCard(
                 ) {
                     Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(17.dp), tint = tc.cpuAccent)
                     Spacer(Modifier.width(6.dp))
-                    Text("نافذة مصغرة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("حالة الجهاز المصغرة", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -402,6 +402,7 @@ fun ProGraphicsAndFrameGenCard(
     onSetTouchBoost: (Boolean) -> Unit,
     onSetMotionTraceBoost: (Boolean) -> Unit,
     onApplyNow: () -> Unit,
+    onResetResolution: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -490,8 +491,8 @@ fun ProGraphicsAndFrameGenCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 2. Real Android Downscale Factor (game_overlay)
-            Text("ضبط دقة الرندر الفعلية للحد من التقطيع والحرارة", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+            // 2. Real Render Scaling & 2x Super-Resolution Multiplier
+            Text("ضبط ومُدبّل الدقة (65% للأداء — حتى 200% دقة مضاعفة)", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
             val upscaleRows = UpscaleTechMode.entries.chunked(2)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 upscaleRows.forEach { rowModes ->
@@ -506,6 +507,8 @@ fun ProGraphicsAndFrameGenCard(
                                 UpscaleTechMode.FSR_QUALITY -> tc.cpuAccent
                                 UpscaleTechMode.DLSS_PERFORMANCE -> tc.ramAccent
                                 UpscaleTechMode.ULTRA_FSR_PLUS -> tc.batteryAccent
+                                UpscaleTechMode.SUPER_RES_150 -> tc.storageAccent
+                                UpscaleTechMode.SUPER_RES_2X -> Color(0xFF3DDC84)
                             }
                             Surface(
                                 onClick = {
@@ -515,6 +518,8 @@ fun ProGraphicsAndFrameGenCard(
                                         UpscaleTechMode.FSR_QUALITY -> 85
                                         UpscaleTechMode.DLSS_PERFORMANCE -> 75
                                         UpscaleTechMode.ULTRA_FSR_PLUS -> 65
+                                        UpscaleTechMode.SUPER_RES_150 -> 150
+                                        UpscaleTechMode.SUPER_RES_2X -> 200
                                     }
                                     onChangeRenderScale(presetScale)
                                 },
@@ -547,19 +552,24 @@ fun ProGraphicsAndFrameGenCard(
                 }
             }
 
-            // Custom Render Scale & Contrast Clarity Sliders
+            // Custom Render Scale (60%..200%) & Contrast Clarity Sliders
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("نسبة دقة الرندر (Downscale Factor)", style = MaterialTheme.typography.bodySmall)
+                    val scaleModeHint = when {
+                        graphicsConfig.renderScalePercent > 100 -> "مضاعفة الدقة (Super Res)"
+                        graphicsConfig.renderScalePercent < 100 -> "تخفيف الرندر للألعاب"
+                        else -> "الدقة الأصلية"
+                    }
+                    Text(scaleModeHint, style = MaterialTheme.typography.bodySmall)
                     Text("${graphicsConfig.renderScalePercent}%", style = MonoMetricSmall, color = tc.cpuAccent)
                 }
                 Slider(
-                    value = graphicsConfig.renderScalePercent.toFloat(),
+                    value = graphicsConfig.renderScalePercent.toFloat().coerceIn(60f, 200f),
                     onValueChange = { onChangeRenderScale(it.roundToInt()) },
-                    valueRange = 60f..100f,
+                    valueRange = 60f..200f,
                     colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
                     modifier = Modifier.testTag("upscale_render_scale_slider")
                 )
@@ -664,20 +674,35 @@ fun ProGraphicsAndFrameGenCard(
                 )
             }
 
-            Button(
-                onClick = onApplyNow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("apply_pro_graphics_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = tc.storageAccent,
-                    contentColor = Color.White
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("تطبيق إعدادات الألعاب الحقيقية الآن")
+                Button(
+                    onClick = onApplyNow,
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(50.dp)
+                        .testTag("apply_pro_graphics_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tc.storageAccent,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("تطبيق الفريمات والدقة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = onResetResolution,
+                    modifier = Modifier
+                        .weight(0.6f)
+                        .height(50.dp)
+                        .testTag("reset_resolution_button")
+                ) {
+                    Text("أصلية", maxLines = 1)
+                }
             }
         }
     }

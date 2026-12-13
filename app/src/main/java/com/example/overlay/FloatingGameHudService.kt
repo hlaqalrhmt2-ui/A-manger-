@@ -19,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -32,7 +31,9 @@ import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
+import com.example.data.GameModeProfile
 import com.example.data.ManagedAppInfo
+import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
@@ -84,6 +85,7 @@ class FloatingGameHudService : Service() {
     private val graphicsConfigFlow = MutableStateFlow(GameGraphicsConfig())
     private val gameModeConfigFlow = MutableStateFlow(GameModeConfig())
     private val antiLagConfigFlow = MutableStateFlow(AntiLagConfig())
+    private val privilegeStatusFlow = MutableStateFlow(PrivilegeStatusSnapshot())
     private val quickAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val allAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val themeModeFlow = MutableStateFlow("DARK")
@@ -96,13 +98,9 @@ class FloatingGameHudService : Service() {
 
     private data class MiniPopupState(
         val isOpen: Boolean = false,
-        val title: String = "نافذة مصغّرة",
-        val url: String = "https://www.instagram.com/",
-        val targetPackage: String? = null,
         val isMinimized: Boolean = false,
-        val isFocusable: Boolean = false,
         val widthDp: Float = 320f,
-        val heightDp: Float = 420f
+        val heightDp: Float = 430f
     )
 
     private val miniPopupStateFlow = MutableStateFlow(MiniPopupState())
@@ -116,6 +114,7 @@ class FloatingGameHudService : Service() {
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         prefs = AppPreferencesRepository(this)
         engine = SystemTelemetryEngine(this)
+        engine.privilegeBridge.initialize()
         fpsTracker = FpsMeterTracker(this)
         cachedLauncherPackages = resolveLauncherPackages()
     }
@@ -155,8 +154,8 @@ class FloatingGameHudService : Service() {
         )
         val notification = NotificationCompat.Builder(this, ThermalNotificationHelper.CHANNEL_GUARD)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("أدوات اللعب والنوافذ المصغّرة نشطة")
-            .setContentText("مراقبة FPS في الألعاب وشريط الأدوات الجانبي + النوافذ العائمة")
+            .setContentTitle("أدوات A Manager وحالة الجهاز نشطة")
+            .setContentText("مراقبة FPS + شريط الأدوات الجانبي + نافذة حالة الرام والوضع")
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -192,14 +191,16 @@ class FloatingGameHudService : Service() {
         serviceScope.launch { prefs.antiLagConfig.collect { antiLagConfigFlow.value = it } }
         serviceScope.launch { prefs.themeMode.collect { themeModeFlow.value = it } }
         serviceScope.launch { prefs.appLanguage.collect { appLanguageFlow.value = it } }
+        serviceScope.launch { engine.privilegeBridge.status.collect { privilegeStatusFlow.value = it } }
 
-        // Synchronize HUD + Side Mini-Tools Dock visibility cleanly
+        // Works even if Android 13 Restricted Settings blocked Usage Access!
         serviceScope.launch {
             combine(graphicsConfigFlow, foregroundKindFlow) { cfg, fgKind ->
                 cfg to fgKind
             }.collect { (cfg, fgKind) ->
+                val usageGranted = engine.hasUsageStatsPermission()
                 val showHud = cfg.fpsOverlayEnabled &&
-                    (!cfg.fpsHudInGamesOnly || fgKind == ForegroundKind.GAME)
+                    (!cfg.fpsHudInGamesOnly || !usageGranted || fgKind == ForegroundKind.GAME)
 
                 if (showHud) {
                     ensureFpsHudAttached()
@@ -209,10 +210,8 @@ class FloatingGameHudService : Service() {
                     fpsTracker.stop()
                 }
 
-                val showSideDock = cfg.autoDetectAppsAndGames &&
-                    cfg.showSideMiniToolsBar &&
-                    (fgKind == ForegroundKind.GAME || fgKind == ForegroundKind.APP)
-                if (showSideDock) {
+                // Keep the thin swipe edge handle ALWAYS available whenever enabled
+                if (cfg.showSideMiniToolsBar) {
                     ensureSideDockAttached()
                 } else {
                     detachSideDock()
@@ -220,12 +219,11 @@ class FloatingGameHudService : Service() {
             }
         }
 
-        // Synchronize Built-in Floating Mini-Window Overlay
+        // Synchronize Device Status Floating Mini-Window Overlay
         serviceScope.launch {
             miniPopupStateFlow.collect { popup ->
                 if (popup.isOpen) {
                     ensureMiniPopupAttached()
-                    updateMiniPopupWindowParams(popup)
                 } else {
                     detachMiniPopup()
                 }
@@ -251,11 +249,11 @@ class FloatingGameHudService : Service() {
                             handleForegroundPackageChanged(detectedPkg)
                         }
                     }
-                    if (hudOverlayView != null) {
+                    if (hudOverlayView != null || miniPopupView != null || sideDockView != null) {
                         telemetryFlow.value = engine.readTelemetrySnapshot()
                     }
                 }
-                delay(if (isLowRam) 2400L else 1400L)
+                delay(if (isLowRam) 2400L else 1250L)
             }
         }
     }
@@ -290,7 +288,6 @@ class FloatingGameHudService : Service() {
             )
         }
 
-        // Real intervention automatically when entering a game
         if (isGame && (gameModeConfigFlow.value.isActive || antiLagConfigFlow.value.persistentBackground)) {
             serviceScope.launch(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
@@ -307,7 +304,7 @@ class FloatingGameHudService : Service() {
     private fun showEntryAnimationBanner(appName: String, isGame: Boolean, badge: String) {
         val banner = EntryAnimationBannerState(
             title = if (isGame) "وضع الألعاب نشط" else "وضع التطبيق نشط",
-            subtitle = if (isGame) "تحسين $appName ومنع التقطيع" else "أدوات سريعة مفعّلة مع $appName",
+            subtitle = if (isGame) "تحسين $appName ومنع التقطيع" else "أدوات A Manager مع $appName",
             isGame = isGame,
             renderBadge = badge,
             token = System.currentTimeMillis()
@@ -354,7 +351,7 @@ class FloatingGameHudService : Service() {
         val selected = if (pinned.isNotEmpty()) {
             all.filter { pinned.contains(it.packageName) }
         } else {
-            all.filter { !it.isGame && !it.isSystemApp }.take(8)
+            all.filter { !it.isGame && !it.isSystemApp }.take(6)
         }
         quickAppsFlow.value = selected
     }
@@ -384,6 +381,10 @@ class FloatingGameHudService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = 24
             y = 140
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && graphicsConfigFlow.value.motionTraceBoostEnabled) {
+                fpsTracker.readBestDisplayModeId()?.let { preferredDisplayModeId = it }
+                preferredRefreshRate = fpsTracker.stats.value.maxSupportedHz.toFloat()
+            }
         }
         hudLayoutParams = params
 
@@ -432,8 +433,8 @@ class FloatingGameHudService : Service() {
                             onQuickCool = { runMiniThermalCool() },
                             onCycleFrameGen = { cycleFrameGen() },
                             onCycleUpscaler = { cycleUpscaler() },
-                            onLaunchMiniApp = { app -> launchAppOrMiniPopup(app) },
-                            onOpenWebMiniPopup = { label, url -> openFloatingMiniWebPopup(label, url, null) },
+                            onLaunchMiniApp = { app -> launchAppFreeformOrPopup(app) },
+                            onOpenDeviceStatusPopup = { openDeviceStatusMiniPopup() },
                             onTogglePin = {
                                 val pinned = !graphicsCfg.fpsOverlayPinned
                                 serviceScope.launch { prefs.setFpsOverlayPinned(pinned) }
@@ -541,7 +542,9 @@ class FloatingGameHudService : Service() {
             setContent {
                 val fgKind by foregroundKindFlow.collectAsStateWithLifecycle()
                 val cfg by graphicsConfigFlow.collectAsStateWithLifecycle()
+                val telemetry by telemetryFlow.collectAsStateWithLifecycle()
                 val quickApps by quickAppsFlow.collectAsStateWithLifecycle()
+                val allApps by allAppsFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
 
@@ -550,12 +553,18 @@ class FloatingGameHudService : Service() {
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
                     SystemPulseTheme(themeMode = themeMode) {
+                        val selectableApps = androidx.compose.runtime.remember(allApps) {
+                            allApps.filter { it.packageName != packageName && !it.isSystemApp }
+                        }
                         SideMiniToolsDockOverlay(
                             foregroundKind = fgKind,
                             isPinned = cfg.fpsOverlayPinned,
                             fpsOverlayEnabled = cfg.fpsOverlayEnabled,
                             renderBadge = cfg.upscaleTech.badge,
+                            ramPercentText = "${telemetry.ramPercent.roundToInt()}%",
                             quickApps = quickApps,
+                            allUserApps = selectableApps,
+                            pinnedPackages = cfg.pinnedOverlayApps,
                             onDragY = { dy ->
                                 sideDockLayoutParams?.let { lp ->
                                     lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(60)
@@ -573,8 +582,11 @@ class FloatingGameHudService : Service() {
                             onTogglePin = {
                                 serviceScope.launch { prefs.setFpsOverlayPinned(!cfg.fpsOverlayPinned) }
                             },
-                            onOpenMiniPopup = { title, url -> openFloatingMiniWebPopup(title, url, null) },
-                            onLaunchMiniApp = { app -> launchAppOrMiniPopup(app) }
+                            onLaunchApp = { app -> launchAppFreeformOrPopup(app) },
+                            onTogglePinApp = { pkg ->
+                                serviceScope.launch { prefs.togglePinnedOverlayApp(pkg) }
+                            },
+                            onOpenDeviceStatusPopup = { openDeviceStatusMiniPopup() }
                         )
                     }
                 }
@@ -594,25 +606,31 @@ class FloatingGameHudService : Service() {
     }
     // endregion
 
-    // region 4. Built-In Floating Mini-Window Popup (keeps game alive!)
-    private fun launchAppOrMiniPopup(app: ManagedAppInfo) {
+    // region 4. Real App Launch & Device Status Floating Mini-Window
+    private fun launchAppFreeformOrPopup(app: ManagedAppInfo) {
         val outcome = engine.launchMiniAppFromOverlay(app.packageName)
         if (outcome == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
-            showTransientNote("تم فتح ${app.appName} بنافذة النظام الحرة")
+            showTransientNote("تم فتح ${app.appName} بنافذة حرة")
+            return
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(app.packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { startActivity(launchIntent) }
+            showTransientNote("تشغيل ${app.appName}")
         } else {
-            val safeUrl = resolveSafeMiniAppUrl(app.packageName, app.appName)
-            openFloatingMiniWebPopup(app.appName, safeUrl, app.packageName)
-            showTransientNote("فتح ${app.appName} بالنافذة العائمة فوق اللعبة")
+            openDeviceStatusMiniPopup()
+            showTransientNote("تعذر فتح ${app.appName}")
         }
     }
 
-    private fun openFloatingMiniWebPopup(title: String, url: String, pkg: String?) {
-        val safeUrl = if (isSafeWebUrl(url)) url else "https://www.google.com/"
+    private fun openDeviceStatusMiniPopup() {
+        serviceScope.launch(Dispatchers.IO) {
+            telemetryFlow.value = engine.readTelemetrySnapshot()
+            engine.privilegeBridge.refreshStatus()
+        }
         miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
             isOpen = true,
-            title = title,
-            url = safeUrl,
-            targetPackage = pkg,
             isMinimized = false
         )
     }
@@ -630,8 +648,8 @@ class FloatingGameHudService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 180
+            x = 36
+            y = 170
         }
         miniPopupLayoutParams = params
 
@@ -642,6 +660,12 @@ class FloatingGameHudService : Service() {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 val popup by miniPopupStateFlow.collectAsStateWithLifecycle()
+                val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+                val fpsStats by fpsTracker.stats.collectAsStateWithLifecycle()
+                val gameModeCfg by gameModeConfigFlow.collectAsStateWithLifecycle()
+                val graphicsCfg by graphicsConfigFlow.collectAsStateWithLifecycle()
+                val antiLagCfg by antiLagConfigFlow.collectAsStateWithLifecycle()
+                val privStatus by privilegeStatusFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
 
@@ -651,11 +675,13 @@ class FloatingGameHudService : Service() {
                 ) {
                     SystemPulseTheme(themeMode = themeMode) {
                         FloatingMiniPopupWindowContent(
-                            title = popup.title,
-                            targetUrl = popup.url,
-                            targetPackage = popup.targetPackage,
+                            telemetry = telemetry,
+                            fpsStats = fpsStats,
+                            gameModeConfig = gameModeCfg,
+                            graphicsConfig = graphicsCfg,
+                            antiLagConfig = antiLagCfg,
+                            privilegeStatus = privStatus,
                             isMinimized = popup.isMinimized,
-                            isFocusableForKeyboard = popup.isFocusable,
                             widthDp = popup.widthDp,
                             heightDp = popup.heightDp,
                             onDragPosition = { dx, dy ->
@@ -669,41 +695,19 @@ class FloatingGameHudService : Service() {
                                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
                                 val cur = miniPopupStateFlow.value
                                 miniPopupStateFlow.value = cur.copy(
-                                    widthDp = (cur.widthDp + (dx / density)).coerceIn(260f, 410f),
-                                    heightDp = (cur.heightDp + (dy / density)).coerceIn(300f, 540f)
+                                    widthDp = (cur.widthDp + (dx / density)).coerceIn(270f, 400f),
+                                    heightDp = (cur.heightDp + (dy / density)).coerceIn(330f, 520f)
                                 )
                             },
-                            onSelectUrl = { newTitle, newUrl ->
-                                miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
-                                    title = newTitle,
-                                    url = newUrl
-                                )
-                            },
-                            onToggleKeyboardFocus = {
-                                val cur = miniPopupStateFlow.value
-                                miniPopupStateFlow.value = cur.copy(isFocusable = !cur.isFocusable)
-                            },
+                            onCleanRam = { runMiniRamClean() },
+                            onQuickCool = { runMiniThermalCool() },
+                            onSelectGameProfile = { profile -> switchModeFromPopup(profile) },
                             onToggleMinimize = {
                                 val cur = miniPopupStateFlow.value
-                                val nextMin = !cur.isMinimized
-                                miniPopupStateFlow.value = cur.copy(
-                                    isMinimized = nextMin,
-                                    isFocusable = if (nextMin) false else cur.isFocusable
-                                )
-                            },
-                            onTryOpenNativeFreeform = { pkg ->
-                                val outcome = engine.launchMiniAppFromOverlay(pkg)
-                                if (outcome == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
-                                    miniPopupStateFlow.value = miniPopupStateFlow.value.copy(isOpen = false)
-                                } else {
-                                    showTransientNote("النظام يمنع Freeform؛ فعّل Shizuku لتشغيل التطبيق نفسه مصغراً")
-                                }
+                                miniPopupStateFlow.value = cur.copy(isMinimized = !cur.isMinimized)
                             },
                             onClosePopup = {
-                                miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
-                                    isOpen = false,
-                                    isFocusable = false
-                                )
+                                miniPopupStateFlow.value = miniPopupStateFlow.value.copy(isOpen = false)
                             }
                         )
                     }
@@ -715,18 +719,6 @@ class FloatingGameHudService : Service() {
         runCatching { windowManager.addView(view, params) }
     }
 
-    private fun updateMiniPopupWindowParams(popup: MiniPopupState) {
-        val lp = miniPopupLayoutParams ?: return
-        val v = miniPopupView ?: return
-        val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        lp.flags = if (popup.isFocusable && !popup.isMinimized) {
-            baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        } else {
-            baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        }
-        runCatching { windowManager.updateViewLayout(v, lp) }
-    }
-
     private fun detachMiniPopup() {
         miniPopupView?.let { v -> runCatching { windowManager.removeView(v) } }
         miniPopupView = null
@@ -735,6 +727,25 @@ class FloatingGameHudService : Service() {
         miniPopupLayoutParams = null
     }
     // endregion
+
+    private fun switchModeFromPopup(profile: GameModeProfile) {
+        serviceScope.launch {
+            prefs.setGameProfile(profile)
+            prefs.setGameModeActive(true)
+            withContext(Dispatchers.IO) {
+                if (profile == GameModeProfile.PERFORMANCE) {
+                    engine.runSmartBoost(allAppsFlow.value, emptySet(), emptySet(), clearOwnCache = true)
+                }
+                telemetryFlow.value = engine.readTelemetrySnapshot()
+            }
+            val name = when (profile) {
+                GameModeProfile.ECO_GAMING -> "اقتصادي / موفر"
+                GameModeProfile.BALANCED -> "متوازن"
+                GameModeProfile.PERFORMANCE -> "أداء فائق"
+            }
+            showTransientNote("تم التبديل لوضع: $name")
+        }
+    }
 
     private fun runMiniRamClean() {
         serviceScope.launch {
@@ -748,7 +759,7 @@ class FloatingGameHudService : Service() {
             }
             telemetryFlow.value = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
             val freed = formatBytes(outcome.freedRamBytes + outcome.clearedCacheBytes)
-            showTransientNote("تم تفريغ $freed (${outcome.trimmedProcessCount} عملية)")
+            showTransientNote("تم خفض الرام بمقدار $freed (${outcome.trimmedProcessCount} عملية)")
         }
     }
 
@@ -795,6 +806,8 @@ class FloatingGameHudService : Service() {
                 UpscaleTechMode.FSR_QUALITY -> 85
                 UpscaleTechMode.DLSS_PERFORMANCE -> 75
                 UpscaleTechMode.ULTRA_FSR_PLUS -> 65
+                UpscaleTechMode.SUPER_RES_150 -> 150
+                UpscaleTechMode.SUPER_RES_2X -> 200
             }
             prefs.setRenderScalePercent(newScale)
             withContext(Dispatchers.IO) {
@@ -822,6 +835,7 @@ class FloatingGameHudService : Service() {
 
     override fun onDestroy() {
         entryBannerJob?.cancel()
+        engine.privilegeBridge.destroy()
         fpsTracker.stop()
         detachFpsHud()
         detachSideDock()

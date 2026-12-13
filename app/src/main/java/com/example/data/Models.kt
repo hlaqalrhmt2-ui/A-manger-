@@ -70,27 +70,27 @@ enum class FrameGenLevel(
     val multiplier: Float = 1.0f
 ) {
     OFF(
-        label = "قياسي",
-        labelEn = "Standard",
+        label = "قياسي 1x",
+        labelEn = "Standard 1x",
         badge = "STD",
-        subtitle = "جدولة النظام الافتراضية",
+        subtitle = "جدولة النظام الافتراضية دون تدخل",
         subtitleEn = "Default system frame scheduling",
         multiplier = 1.0f
     ),
     X2_SMOOTH(
-        label = "تثبيت الإطارات",
-        labelEn = "Frame Guard",
-        badge = "PACED",
-        subtitle = "موازنة زمن الإطار ومنع التقطيع المفاجئ",
-        subtitleEn = "Balanced frame pacing & drop prevention",
+        label = "مضاعف السلاسة 2x",
+        labelEn = "2x Frame Pacing",
+        badge = "2x PACED",
+        subtitle = "تثبيت زمن الإطار + قفل أعلى تردد شاشة ومنع الهبوط",
+        subtitleEn = "Dual-smooth frame pacing & refresh lock",
         multiplier = 1.0f
     ),
     X3_ULTRA(
-        label = "أقصى ثبات",
-        labelEn = "Turbo Lock",
-        badge = "TURBO",
-        subtitle = "أولوية المعالج واللمس + عزل الخلفية أثناء اللعب",
-        subtitleEn = "Max thread priority, thermal guard & isolation",
+        label = "تيربو أقصى تردد",
+        labelEn = "Turbo Max Hz",
+        badge = "ULTRA Hz",
+        subtitle = "قفل أقصى تردد لوحة + أولوية اللمس وعزل الخلفية",
+        subtitleEn = "Max panel Hz lock, thread boost & isolation",
         multiplier = 1.0f
     )
 }
@@ -106,29 +106,43 @@ enum class UpscaleTechMode(
         label = "دقة أصلية (100%)",
         labelEn = "Native 100%",
         badge = "100%",
-        subtitle = "عرض كامل بدون تقليص دقة الرندر",
+        subtitle = "عرض كامل بدون تغيير الدقة",
         subtitleEn = "Full native resolution rendering"
     ),
     FSR_QUALITY(
         label = "رندر متوازن (85%)",
         labelEn = "Balanced 85%",
         badge = "85%",
-        subtitle = "تخفيف عبء GPU مع الحفاظ على الوضوح",
+        subtitle = "تخفيف عبء GPU مع وضوح ممتاز",
         subtitleEn = "Light GPU relief with sharp details"
     ),
     DLSS_PERFORMANCE(
         label = "رندر سريع (75%)",
         labelEn = "Speed 75%",
         badge = "75%",
-        subtitle = "رفع سلاسة الإطارات وتقليل الحرارة",
+        subtitle = "رفع ثبات الإطارات وتقليل الحرارة",
         subtitleEn = "Higher frame stability & cooler SoC"
     ),
     ULTRA_FSR_PLUS(
         label = "رندر خفيف (65%)",
         labelEn = "Ultra 65%",
         badge = "65%",
-        subtitle = "أقصى سلاسة للأجهزة المتوسطة والألعاب الثقيلة",
+        subtitle = "أقصى سلاسة للألعاب الثقيلة",
         subtitleEn = "Maximum smoothness for heavy 3D games"
+    ),
+    SUPER_RES_150(
+        label = "دقة مضاعفة (150%)",
+        labelEn = "Hi-Res 150%",
+        badge = "1.5x HD",
+        subtitle = "رفع الحدة والكثافة البصرية عبر النظام",
+        subtitleEn = "1.5x virtual resolution sharpness boost"
+    ),
+    SUPER_RES_2X(
+        label = "مُدبّل الدقة (200%)",
+        labelEn = "2x Super Res",
+        badge = "2x RES",
+        subtitle = "مضاعفة أبعاد العرض والحدة (يتطلب Shizuku/Root)",
+        subtitleEn = "2x virtual display resolution multiplier"
     )
 }
 

@@ -150,12 +150,13 @@ class SystemTelemetryEngine(private val context: Context) {
             ?: apps.firstOrNull { it.isGame && it.isActiveRecently }?.packageName
             ?: apps.firstOrNull { it.isGame }?.packageName
 
-        if (privilegeBridge.isShellPrivileged() && !gamePkg.isNullOrBlank()) {
+        if (privilegeBridge.isShellPrivileged()) {
             privilegeBridge.applyRealGameIntervention(
                 packageName = gamePkg,
                 renderScalePercent = graphicsConfig.renderScalePercent,
                 targetFps = targetFps,
-                performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF
+                performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF,
+                lockMaxRefresh = graphicsConfig.motionTraceBoostEnabled || graphicsConfig.frameGenLevel == FrameGenLevel.X3_ULTRA
             )
         }
 
@@ -171,6 +172,10 @@ class SystemTelemetryEngine(private val context: Context) {
             cachedRootHardware = rootManager.readDeepHardwareSnapshot()
         }
         return outcome to savedGov
+    }
+
+    fun resetDisplayResolution(): Boolean {
+        return privilegeBridge.resetDisplayResolutionAndRefresh()
     }
 
     fun applyCpuSpeedBoost(
@@ -767,38 +772,82 @@ class SystemTelemetryEngine(private val context: Context) {
 
         var clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
 
-        // Prioritize restricted & active background apps, exclude self and protected packages
-        val candidates = apps
-            .filter { !protectedSet.contains(it.packageName) && it.packageName != context.packageName }
+        val safeSkip = setOf(
+            context.packageName,
+            "com.android.systemui",
+            "com.android.phone",
+            "com.google.android.gms"
+        )
+
+        // Gather running processes + managed apps + installed third-party apps when apps list is empty
+        val runningPkgs = runCatching {
+            activityManager.runningAppProcesses
+                ?.flatMap { proc -> proc.pkgList?.toList().orEmpty() + proc.processName.substringBefore(':') }
+                ?.toSet()
+                .orEmpty()
+        }.getOrDefault(emptySet())
+
+        val candidatePackages = LinkedHashSet<String>()
+        apps.filter { !protectedSet.contains(it.packageName) && !safeSkip.contains(it.packageName) }
             .sortedByDescending { restrictedSet.contains(it.packageName) || it.isActiveRecently }
+            .forEach { candidatePackages.add(it.packageName) }
 
-        val targetPackages = candidates
-            .filter { it.isActiveRecently || restrictedSet.contains(it.packageName) }
-            .map { it.packageName }
-            .ifEmpty { candidates.take(15).map { it.packageName } }
+        runningPkgs.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
+            .forEach { candidatePackages.add(it) }
 
+        if (candidatePackages.isEmpty()) {
+            val installed = runCatching {
+                val pm = context.packageManager
+                val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(launch, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(launch, 0)
+                }.mapNotNull { it.activityInfo?.packageName }
+            }.getOrDefault(emptyList())
+            installed.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
+                .forEach { candidatePackages.add(it) }
+        }
+
+        val targetList = candidatePackages.toList()
         var trimmedCount = 0
-        if (privilegeBridge.isShellPrivileged() && targetPackages.isNotEmpty()) {
-            trimmedCount = privilegeBridge.forceStopAndRestrictPackages(targetPackages)
+
+        if (privilegeBridge.isShellPrivileged()) {
+            trimmedCount = privilegeBridge.forceStopAndRestrictPackages(targetList)
             if (clearOwnCache) {
                 privilegeBridge.trimAllAppCachesPrivileged()
             }
         }
 
-        for (app in candidates) {
+        // Pass 1: Kill all killable background processes via ActivityManager
+        for (pkg in targetList) {
             runCatching {
-                activityManager.killBackgroundProcesses(app.packageName)
-                if (trimmedCount == 0 && (app.isActiveRecently || restrictedSet.contains(app.packageName))) {
+                activityManager.killBackgroundProcesses(pkg)
+                if (runningPkgs.contains(pkg) || restrictedSet.contains(pkg)) {
                     trimmedCount++
                 }
             }
         }
 
-        if (rootManager.rootGranted && clearOwnCache) {
+        if (rootManager.rootGranted) {
             rootManager.dropKernelCachesRoot()
         }
 
-        Runtime.getRuntime().gc()
+        runCatching {
+            System.runFinalization()
+            Runtime.getRuntime().gc()
+        }
+
+        // Wait briefly for Android ActivityManager / Linux kernel to reclaim freed pages before Pass 2
+        runCatching { Thread.sleep(280L) }
+        for (pkg in targetList.take(40)) {
+            runCatching { activityManager.killBackgroundProcesses(pkg) }
+        }
+        runCatching {
+            Runtime.getRuntime().gc()
+            Thread.sleep(220L)
+        }
 
         val afterMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(afterMem)
@@ -808,7 +857,7 @@ class SystemTelemetryEngine(private val context: Context) {
         val freedRam = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
 
         return BoostOutcome(
-            trimmedProcessCount = trimmedCount.coerceAtLeast(candidates.count { it.isRestricted || it.isActiveRecently }),
+            trimmedProcessCount = trimmedCount.coerceAtLeast(targetList.count { runningPkgs.contains(it) || restrictedSet.contains(it) }),
             freedRamBytes = freedRam,
             clearedCacheBytes = clearedCache
         )
@@ -818,9 +867,8 @@ class SystemTelemetryEngine(private val context: Context) {
         runCatching {
             if (privilegeBridge.isShellPrivileged()) {
                 privilegeBridge.forceStopAndRestrictPackages(listOf(packageName))
-            } else {
-                activityManager.killBackgroundProcesses(packageName)
             }
+            activityManager.killBackgroundProcesses(packageName)
         }
     }
 

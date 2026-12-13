@@ -44,7 +44,7 @@ object AppStrings {
     val navTools = "الأدوات" to "Tools"
 
     // App Header & Top Bar
-    val appTitle = "تيربو بلس" to "TurboPulse"
+    val appTitle = "A Manager" to "A Manager"
     val appSubtitle = "تحكم فائق • أداء متطور" to "Pro Telemetry • High Performance"
     val switchLanguage = "تغيير اللغة" to "Switch Language"
     val updateApp = "تحديث التطبيق" to "Update App"
