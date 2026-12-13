@@ -183,7 +183,8 @@ class ThermalMonitorService : Service() {
                     }
                 }
 
-                delay(3000L)
+                val delayMs = if (snap.isLowRamDevice) 6000L else 3000L
+                delay(delayMs)
             }
         }
     }

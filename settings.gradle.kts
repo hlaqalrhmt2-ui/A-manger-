@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SystemPulse"
+rootProject.name = "TurboPulse"
 
 include(":app")

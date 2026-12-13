@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -55,7 +55,7 @@ fun ElevatedPermissionsCard(
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onOpenUsageSettings: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     modifier: Modifier = Modifier
@@ -64,7 +64,7 @@ fun ElevatedPermissionsCard(
     val tierColor = when (status.activeTier) {
         PrivilegeTier.ROOT_SU -> tc.ramAccent
         PrivilegeTier.SHIZUKU_ADB -> tc.cpuAccent
-        PrivilegeTier.ACCESSIBILITY_AUTOMATION -> tc.batteryAccent
+        PrivilegeTier.USAGE_WATCHER -> tc.batteryAccent
         PrivilegeTier.STANDARD -> tc.mutedText
     }
 
@@ -171,20 +171,20 @@ fun ElevatedPermissionsCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 2. Accessibility Auto-Cleaner & Foreground Watcher
+            // 2. Usage Stats Smart Watcher (Play-Protect safe & works on Android Go)
             PrivilegeRowItem(
-                icon = Icons.Rounded.AccessibilityNew,
-                title = appText("الكاشف الذكي والأتمتة (إمكانية الوصول)", "Smart Watcher & Auto-Cleaner"),
-                subtitle = if (status.isAccessibilityEnabled) {
-                    appText("نشط • يكتشف الألعاب والتطبيقات تلقائياً ويمسح الكاش آلياً", "Active • Auto-detects apps/games & cleans cache")
+                icon = Icons.Rounded.DataUsage,
+                title = appText("كاشف الألعاب وإحصاءات الكاش (آمن 100%)", "Smart Game Watcher & Cache Scanner"),
+                subtitle = if (status.isUsageWatcherEnabled) {
+                    appText("نشط • يرصد تشغيل الألعاب ويقرأ حجم الكاش لكل تطبيق", "Active • Detects games & scans app cache sizes")
                 } else {
-                    appText("لإظهار شريط الأدوات تلقائياً ومسح كاش التطبيقات بضغطة واحدة", "Auto app/game bar + 1-tap automated cache cleaner")
+                    appText("يعمل على كل نسخ أندرويد وأندرويد جو بدون تحذيرات حماية", "Works on all Android & Android Go builds safely")
                 },
-                isActive = status.isAccessibilityEnabled,
+                isActive = status.isUsageWatcherEnabled,
                 accent = tc.batteryAccent,
-                actionLabel = if (status.isAccessibilityEnabled) appText("مفعل", "Active") else appText("تفعيل", "Enable"),
-                testTag = "privilege_accessibility_button",
-                onAction = onOpenAccessibilitySettings
+                actionLabel = if (status.isUsageWatcherEnabled) appText("مفعل", "Active") else appText("تفعيل", "Enable"),
+                testTag = "privilege_usage_watcher_button",
+                onAction = onOpenUsageSettings
             )
 
             HorizontalDivider(color = tc.cardBorder)
@@ -196,7 +196,7 @@ fun ElevatedPermissionsCard(
                 subtitle = when {
                     status.isRootGranted -> appText("ممنوح • تحكم كامل بالتردد والذاكرة والحرارة", "Granted • Full kernel governor & memory control")
                     status.isRootAvailable -> appText("تم رصد su على الجهاز — اضغط لطلب الإذن", "su binary found — tap to request permission")
-                    else -> appText("الجهاز غير مروت — استخدم Shizuku أو الأتمتة أعلاه", "No root binary — use Shizuku or Accessibility above")
+                    else -> appText("الجهاز غير مروت — استخدم Shizuku أعلاه بدون روت", "No root binary — use Shizuku above without root")
                 },
                 isActive = status.isRootGranted,
                 accent = tc.ramAccent,
@@ -223,7 +223,7 @@ fun ElevatedPermissionsCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = appText("أمر ADB لتفعيل وضع النوافذ الحرة والصلاحيات المتقدمة:", "ADB command for Freeform & elevated system access:"),
+                        text = appText("أمر ADB لتفعيل وضع النوافذ الحرة والصلاحيات المتقدمة:", "ADB command for Freeform & overlay permission:"),
                         style = MaterialTheme.typography.labelMedium,
                         color = tc.mutedText
                     )

@@ -28,7 +28,7 @@ class ExampleRobolectricTest {
     fun `read string from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("نبض النظام", appName)
+        assertEquals("تيربو بلس", appName)
     }
 
     @Test
@@ -57,14 +57,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `elevated privilege bridge initializes safely and builds valid ADB command`() {
+    fun `elevated privilege bridge initializes safely without Play Protect triggers`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
         bridge.initialize()
         val snap = bridge.refreshStatus()
-        assertEquals(PrivilegeTier.STANDARD, snap.activeTier)
+        assertTrue(
+            snap.activeTier == PrivilegeTier.STANDARD ||
+                snap.activeTier == PrivilegeTier.USAGE_WATCHER
+        )
+        assertFalse(snap.isRootGranted)
         val adbCmd = bridge.getAdbGrantCommand()
-        assertTrue(adbCmd.contains("WRITE_SECURE_SETTINGS"))
+        assertFalse(adbCmd.contains("WRITE_SECURE_SETTINGS"))
+        assertTrue(adbCmd.contains("SYSTEM_ALERT_WINDOW"))
         assertTrue(adbCmd.contains("enable_freeform_support"))
         bridge.destroy()
     }
@@ -82,10 +87,13 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `telemetry engine mini launch returns popup fallback without freeform`() {
+    fun `telemetry engine mini launch returns popup fallback and reads snapshot cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = SystemTelemetryEngine(context)
         val outcome = engine.launchMiniAppFromOverlay("com.instagram.android")
         assertEquals(SystemTelemetryEngine.MiniLaunchOutcome.REQUIRES_IN_APP_POPUP, outcome)
+        val snap = engine.readTelemetrySnapshot()
+        assertTrue(snap.cpuCores >= 1)
+        assertTrue(snap.ramTotalBytes > 0L)
     }
 }

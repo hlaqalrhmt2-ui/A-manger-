@@ -89,9 +89,7 @@ fun CleanerScreen(
     uiState: SystemPulseUiState,
     onRunScan: () -> Unit,
     onExecuteClean: (cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean) -> Unit,
-    onRunAutomatedCacheClean: () -> Unit,
-    onCancelAutomation: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onRunGuidedCacheClean: () -> Unit,
     onRequestShizuku: () -> Unit,
     onScanUserFolder: (Uri) -> Unit,
     onOpenUsageSettings: () -> Unit,
@@ -120,7 +118,7 @@ fun CleanerScreen(
     val safJunkTotal = remember(scan.safJunkFiles) { scan.safJunkFiles.sumOf { it.sizeBytes } }
     val immediateCleanableBytes = scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes +
         safJunkTotal + if (hasDeepShell) scan.externalAppCacheBytes else 0L
-    val isBusy = scan.isScanning || scan.isCleaning || uiState.automationProgress.isRunning
+    val isBusy = scan.isScanning || scan.isCleaning
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -174,41 +172,6 @@ fun CleanerScreen(
             )
         }
 
-        // Live Automated Cache Clean Progress Banner
-        if (uiState.automationProgress.isRunning) {
-            item {
-                val auto = uiState.automationProgress
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = tc.cpuAccent.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, tc.cpuAccent),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = tc.cpuAccent)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${auto.modeLabel} (${auto.currentIndex}/${auto.totalCount})",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = tc.cpuAccent
-                            )
-                            Text(
-                                text = "جاري تنظيف كاش: ${auto.currentAppName}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        TextButton(onClick = onCancelAutomation) {
-                            Text("إيقاف")
-                        }
-                    }
-                }
-            }
-        }
-
         // Cleanable Categories Card
         item {
             Surface(
@@ -233,8 +196,8 @@ fun CleanerScreen(
                         ) {
                             Text(
                                 text = if (hasDeepShell) "تنظيف عميق (${priv.activeTier.badge})"
-                                else if (priv.isAccessibilityEnabled) "أتمتة آلية نشطة"
-                                else "الوضع القياسي",
+                                else if (t.isLowRamDevice) "وضع أندرويد جو الخفيف"
+                                else "الوضع الآمن للنظام",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasDeepShell) tc.ramAccent else tc.batteryAccent,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -307,24 +270,20 @@ fun CleanerScreen(
                         }
                     }
 
-                    // One-Tap Automated Cache Cleaner for Non-Root devices (via Accessibility) OR Shizuku prompt
+                    // Guided Cache Stepper for Non-Root devices without Accessibility triggers
                     if (!hasDeepShell && scan.heavyCacheApps.isNotEmpty()) {
                         OutlinedButton(
-                            onClick = if (priv.isAccessibilityEnabled) onRunAutomatedCacheClean else onOpenAccessibilitySettings,
+                            onClick = onRunGuidedCacheClean,
                             enabled = !isBusy,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("automated_cache_clean_button")
+                                .testTag("guided_cache_clean_button")
                         ) {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = tc.cpuAccent)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (priv.isAccessibilityEnabled) {
-                                    "مسح كاش ${scan.heavyCacheApps.size} تطبيق آلياً (${formatBytes(scan.externalAppCacheBytes)})"
-                                } else {
-                                    "تفعيل التنظيف الآلي لكاش كل التطبيقات (${formatBytes(scan.externalAppCacheBytes)})"
-                                },
+                                text = "تنظيف سريع لكاش ${scan.heavyCacheApps.size} تطبيق (${formatBytes(scan.externalAppCacheBytes)})",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

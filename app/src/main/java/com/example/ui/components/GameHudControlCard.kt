@@ -61,6 +61,7 @@ fun FloatingFpsHudCard(
     fpsStats: FpsLiveStats,
     graphicsConfig: GameGraphicsConfig,
     hasOverlayPermission: Boolean,
+    isOverlayBlockedByGo: Boolean,
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetOverlayCompact: (Boolean) -> Unit,
     onSetFpsHudInGamesOnly: (Boolean) -> Unit,
@@ -69,6 +70,7 @@ fun FloatingFpsHudCard(
     onSetShowSideMiniToolsBar: (Boolean) -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onOpenPinAppsDialog: () -> Unit,
+    onOpenInAppMiniWindow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -141,7 +143,33 @@ fun FloatingFpsHudCard(
                 )
             }
 
-            if (!hasOverlayPermission) {
+            if (isOverlayBlockedByGo) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = tc.cpuAccent.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Layers, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "نسخة Android Go تمنع النوافذ فوق التطبيقات بالنظام — استخدم النافذة المدمجة هنا!",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onOpenInAppMiniWindow,
+                            modifier = Modifier.testTag("open_in_app_mini_window_button")
+                        ) {
+                            Text("فتح")
+                        }
+                    }
+                }
+            } else if (!hasOverlayPermission) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = tc.batteryAccent.copy(alpha = 0.13f),
@@ -272,20 +300,37 @@ fun FloatingFpsHudCard(
                 tag = "show_side_mini_tools_switch"
             )
 
-            OutlinedButton(
-                onClick = onOpenPinAppsDialog,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("pin_overlay_apps_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                val pinCount = graphicsConfig.pinnedOverlayApps.size
-                Text(
-                    if (pinCount > 0) "تطبيقات النافذة العائمة ($pinCount محددة)"
-                    else "تخصيص تطبيقات الفتح السريع داخل الألعاب"
-                )
+                OutlinedButton(
+                    onClick = onOpenPinAppsDialog,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("pin_overlay_apps_button")
+                ) {
+                    Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    val pinCount = graphicsConfig.pinnedOverlayApps.size
+                    Text(
+                        text = if (pinCount > 0) "تطبيقات ($pinCount)" else "التطبيقات المثبتة",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenInAppMiniWindow,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("launch_built_in_mini_popup_button")
+                ) {
+                    Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(17.dp), tint = tc.cpuAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("نافذة مصغرة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

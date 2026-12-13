@@ -73,7 +73,7 @@ fun AppUpdateDialog(
     isOpen: Boolean,
     onDismiss: () -> Unit,
     tc: TelemetryColors = LocalTelemetryColors.current,
-    currentVersion: String = "v1.5.0 (Build 15)"
+    currentVersion: String = "v2.0.0 (Build 20)"
 ) {
     if (!isOpen) return
 
@@ -85,19 +85,19 @@ fun AppUpdateDialog(
     var checkError by remember { mutableStateOf<String?>(null) }
 
     val changelogItemsAr = listOf(
-        "• مركز الصلاحيات المتقدمة (Shizuku + إمكانية الوصول + Root + أوامر ADB).",
-        "• نافذة منبثقة عائمة مدمجة (Instagram/YouTube/Web) تفتح فوق اللعبة بدون الخروج منها.",
-        "• ضبط حقيقي لدقة الرندر، تثبيت أقصى تردد مدعوم (Hz)، ومنع التقطيع الخلفي.",
-        "• تنظيف الكاش الفعلي عبر Shizuku أو الأتمتة الآلية بنقرة واحدة + فحص SAF.",
-        "• كاشف تلقائي للألعاب والتطبيقات مع أنيميشن دخول وشريط أدوات جانبي."
+        "• اسم وشعار جديد كلياً: تيربو بلس (TurboPulse) بتصميم درع التوربين.",
+        "• إزالة مسببات حظر Google Play للحماية وتثبيت توقيع التحديثات في GitHub.",
+        "• دعم كامل لجميع نسخ أندرويد (7 إلى 16) وأندرويد جو (Android Go) منخفض الرام.",
+        "• نافذة منبثقة عائمة مدمجة تعمل فوق الألعاب أو داخل التطبيق على أندرويد جو.",
+        "• مركز Shizuku + الروت لضبط دقة الرندر game_overlay وتنظيف الكاش بفاعلية."
     )
 
     val changelogItemsEn = listOf(
-        "• Elevated System Access Hub (Shizuku + Accessibility + Root + ADB).",
-        "• Built-in floating mini-window (Instagram/YouTube/Web) directly over games.",
-        "• Genuine Android render-scale tuning, max display Hz lock & anti-lag intervention.",
-        "• Real storage cache trimming via Shizuku or 1-tap automated cleaner + SAF.",
-        "• Automatic game/app detector with entry animations and side mini-tools dock."
+        "• Brand new identity & adaptive logo: TurboPulse (تيربو بلس).",
+        "• Removed Play Protect triggers & cached CI signing key for seamless updates.",
+        "• Full compatibility across Android 7-16 and Android Go (isLowRamDevice).",
+        "• Floating mini-window + built-in Android Go fallback without leaving apps.",
+        "• Shizuku & Root engine for real game_overlay render scaling and cache trim."
     )
 
     AlertDialog(
@@ -131,7 +131,7 @@ fun AppUpdateDialog(
                 }
                 Column {
                     Text(
-                        text = appText("تحديث التطبيق من GitHub", "GitHub App Updates"),
+                        text = appText("تحديث تيربو بلس من GitHub", "TurboPulse GitHub Updates"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -158,7 +158,7 @@ fun AppUpdateDialog(
                         checkError = null
                     },
                     label = { Text(appText("مستودع GitHub (owner/repo)", "GitHub Repository (owner/repo)")) },
-                    placeholder = { Text("username/SystemPulse") },
+                    placeholder = { Text("username/TurboPulse") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier

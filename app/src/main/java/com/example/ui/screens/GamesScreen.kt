@@ -127,6 +127,7 @@ fun GamesScreen(
     onSetAntiLagRootTurbo: (Boolean) -> Unit,
     onApplyAntiLagNow: () -> Unit,
     onRequestRoot: () -> Unit,
+    onSetInAppMiniBrowserOpen: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -288,6 +289,7 @@ fun GamesScreen(
                 fpsStats = fpsStats,
                 graphicsConfig = graphicsConfig,
                 hasOverlayPermission = uiState.hasOverlayPermission,
+                isOverlayBlockedByGo = uiState.isOverlayBlockedByGo,
                 onSetOverlayEnabled = onSetFpsOverlayEnabled,
                 onSetOverlayCompact = onSetFpsOverlayCompact,
                 onSetFpsHudInGamesOnly = onSetFpsHudInGamesOnly,
@@ -295,7 +297,8 @@ fun GamesScreen(
                 onSetShowEntryAnimations = onSetShowEntryAnimations,
                 onSetShowSideMiniToolsBar = onSetShowSideMiniToolsBar,
                 onOpenOverlayPermission = onOpenOverlayPermission,
-                onOpenPinAppsDialog = { showPinAppsDialog = true }
+                onOpenPinAppsDialog = { showPinAppsDialog = true },
+                onOpenInAppMiniWindow = { onSetInAppMiniBrowserOpen(true) }
             )
         }
 
@@ -622,6 +625,47 @@ fun GamesScreen(
                 TextButton(onClick = { showPinAppsDialog = false }) { Text("تم") }
             }
         )
+    }
+
+    // Built-in In-App Mini Pop-Up Window (also works on Android Go when OS disables SYSTEM_ALERT_WINDOW)
+    if (uiState.showInAppMiniBrowser) {
+        var miniTitle by remember { mutableStateOf("Instagram") }
+        var miniUrl by remember { mutableStateOf("https://www.instagram.com/") }
+        var miniW by remember { mutableStateOf(330f) }
+        var miniH by remember { mutableStateOf(440f) }
+
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { onSetInAppMiniBrowserOpen(false) },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier.padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                com.example.overlay.FloatingMiniPopupWindowContent(
+                    title = miniTitle,
+                    targetUrl = miniUrl,
+                    targetPackage = null,
+                    isMinimized = false,
+                    isFocusableForKeyboard = true,
+                    widthDp = miniW,
+                    heightDp = miniH,
+                    onDragPosition = { _, _ -> },
+                    onResizeDelta = { dx, dy ->
+                        miniW = (miniW + dx * 0.35f).coerceIn(270f, 390f)
+                        miniH = (miniH + dy * 0.35f).coerceIn(310f, 540f)
+                    },
+                    onSelectUrl = { t, u ->
+                        miniTitle = t
+                        miniUrl = u
+                    },
+                    onToggleKeyboardFocus = {},
+                    onToggleMinimize = { onSetInAppMiniBrowserOpen(false) },
+                    onTryOpenNativeFreeform = {},
+                    onClosePopup = { onSetInAppMiniBrowserOpen(false) }
+                )
+            }
+        }
     }
 }
 

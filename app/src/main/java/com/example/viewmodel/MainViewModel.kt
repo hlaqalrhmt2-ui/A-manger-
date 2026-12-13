@@ -98,7 +98,8 @@ data class SystemPulseUiState(
     val batteryChargerState: BatteryChargerState = BatteryChargerState(),
     val cpuBoostState: CpuSpeedBoostState = CpuSpeedBoostState(),
     val privilegeStatus: com.example.data.PrivilegeStatusSnapshot = com.example.data.PrivilegeStatusSnapshot(),
-    val automationProgress: com.example.service.AccessibilityAutomationProgress = com.example.service.AccessibilityAutomationProgress()
+    val isOverlayBlockedByGo: Boolean = false,
+    val showInAppMiniBrowser: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -233,12 +234,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            com.example.service.PulseAccessibilityService.automationProgress.collect { prog ->
-                _uiState.update { it.copy(automationProgress = prog) }
-            }
-        }
-
-        viewModelScope.launch {
             combine(
                 prefs.thermalAlertConfig,
                 prefs.gameModeConfig,
@@ -349,7 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         batteryChargerState = chargerSnap
                     )
                 }
-                delay(1000L)
+                delay(if (snapshot.isLowRamDevice) 2000L else 1000L)
             }
         }
     }
@@ -681,12 +676,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun runAutomatedAccessibilityCacheClean() {
-        val service = com.example.service.PulseAccessibilityService.instance
-        if (service == null) {
-            openAccessibilitySettings()
+    private var guidedCacheIndex = 0
+    private var guidedForceStopIndex = 0
+
+    fun runGuidedCacheClean() {
+        if (engine.privilegeBridge.isShellPrivileged()) {
+            executeClean(cleanOwnCache = true, trimRam = true, cleanSafJunk = true)
+            return
+        }
+        if (!engine.hasUsageStatsPermission()) {
+            openUsageAccessSettings()
             _uiState.update {
-                it.copy(statusBannerMessage = "يرجى تفعيل خدمة الأتمتة (إمكانية الوصول) لمسح كاش التطبيقات تلقائياً")
+                it.copy(statusBannerMessage = "فعّل «الوصول لبيانات الاستخدام» لفحص كاش كل تطبيق")
             }
             return
         }
@@ -695,56 +696,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBannerMessage = "لا توجد تطبيقات بكاش كبير حالياً") }
             return
         }
-        val beforeFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
-        service.runAutomatedCacheClean(targets) { cleanedApps ->
-            viewModelScope.launch {
-                val afterFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
-                val freedStorage = (afterFree - beforeFree).coerceAtLeast(0L)
-                refreshPermissionsAndApps()
-                _uiState.update {
-                    it.copy(
-                        statusBannerMessage = "اكتمل مسح كاش $cleanedApps تطبيق آلياً!"
-                    )
-                }
-                appendOptimizationLog(
-                    title = "تنظيف الكاش التلقائي",
-                    detail = "مسح كاش $cleanedApps تطبيق عبر الأتمتة",
-                    freedBytes = freedStorage
-                )
-            }
+        val app = targets[guidedCacheIndex % targets.size]
+        guidedCacheIndex++
+        engine.openAppSystemInfo(app.packageName)
+        _uiState.update {
+            it.copy(statusBannerMessage = "افتح «التخزين» ثم اضغط مسح ذاكرة التخزين المؤقت لـ ${app.appName}")
         }
     }
 
-    fun runAutomatedAccessibilityForceStop() {
-        val service = com.example.service.PulseAccessibilityService.instance
-        if (service == null) {
-            openAccessibilitySettings()
-            _uiState.update {
-                it.copy(statusBannerMessage = "فعّل خدمة الأتمتة للإغلاق الإجباري للتطبيقات بدون روت")
-            }
+    fun runGuidedForceStop() {
+        if (engine.privilegeBridge.isShellPrivileged()) {
+            runSmartBoost(clearCache = true)
             return
         }
         val targets = _uiState.value.apps.filter {
             !latestProtected.contains(it.packageName) &&
                 it.packageName != getApplication<Application>().packageName &&
                 (it.isRestricted || it.isActiveRecently)
-        }.take(10)
+        }
         if (targets.isEmpty()) {
             _uiState.update { it.copy(statusBannerMessage = "لا توجد تطبيقات نشطة بحاجة لإغلاق") }
             return
         }
-        service.runAutomatedForceStop(targets) { stoppedCount ->
-            viewModelScope.launch {
-                refreshPermissionsAndApps()
-                _uiState.update {
-                    it.copy(statusBannerMessage = "تم إيقاف $stoppedCount تطبيق إجبارياً في الخلفية")
-                }
-            }
+        val app = targets[guidedForceStopIndex % targets.size]
+        guidedForceStopIndex++
+        engine.openAppSystemInfo(app.packageName)
+        _uiState.update {
+            it.copy(statusBannerMessage = "اضغط «إيقاف إجباري» لـ ${app.appName} ثم عد إلى تيربو بلس")
         }
     }
 
-    fun cancelAccessibilityAutomation() {
-        com.example.service.PulseAccessibilityService.instance?.cancelAutomation()
+    fun setInAppMiniBrowserOpen(open: Boolean) {
+        _uiState.update { it.copy(showInAppMiniBrowser = open) }
     }
 
     fun scanUserFolder(treeUri: Uri) {
@@ -1114,8 +1097,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFpsOverlayEnabled(enabled: Boolean) {
         viewModelScope.launch {
+            val blockedByGo = FloatingGameHudService.isOverlayBlockedByAndroidGo(getApplication())
             val canDraw = FloatingGameHudService.canDrawOverlays(getApplication())
-            _uiState.update { it.copy(hasOverlayPermission = canDraw) }
+            _uiState.update {
+                it.copy(
+                    hasOverlayPermission = canDraw,
+                    isOverlayBlockedByGo = blockedByGo
+                )
+            }
+            if (enabled && blockedByGo) {
+                _uiState.update {
+                    it.copy(
+                        showInAppMiniBrowser = true,
+                        statusBannerMessage = "جهاز Android Go يقيد النوافذ العائمة بالنظام — تم فتح النافذة المدمجة داخل التطبيق!"
+                    )
+                }
+                return@launch
+            }
             if (enabled && !canDraw) {
                 openOverlayPermissionSettings()
                 _uiState.update {
@@ -1200,10 +1198,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openShizukuApp() = engine.privilegeBridge.openShizukuAppOrStore()
 
-    fun openAccessibilitySettings() {
-        com.example.service.PulseAccessibilityService.openAccessibilitySettings(getApplication())
-    }
-
     fun getAdbGrantCommand(): String = engine.privilegeBridge.getAdbGrantCommand()
 
     fun copyAdbCommand() {
@@ -1260,7 +1254,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshOverlayPermissionState() {
         val granted = FloatingGameHudService.canDrawOverlays(getApplication())
-        _uiState.update { it.copy(hasOverlayPermission = granted) }
+        val blockedByGo = FloatingGameHudService.isOverlayBlockedByAndroidGo(getApplication())
+        _uiState.update {
+            it.copy(
+                hasOverlayPermission = granted,
+                isOverlayBlockedByGo = blockedByGo
+            )
+        }
     }
 
     fun openOverlayPermissionSettings() {

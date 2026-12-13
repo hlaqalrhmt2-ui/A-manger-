@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 SystemPulseTheme(themeMode = themeMode) {
                     val tc = LocalTelemetryColors.current
+                    val effectiveLiteAnimations = liteAnimations || uiState.telemetry.isLowRamDevice
                     SystemPulseAppShell(
                         viewModel = viewModel,
                         uiState = uiState,
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
                         thermalConfig = thermalAlertConfig,
                         antiLagConfig = antiLagConfig,
                         themeMode = themeMode,
-                        liteAnimations = liteAnimations
+                        liteAnimations = effectiveLiteAnimations
                     )
                     AppUpdateDialog(
                         isOpen = showUpdateDialog,
@@ -347,7 +348,7 @@ private fun SystemPulseAppShell(
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onOpenShizukuApp = { viewModel.openShizukuApp() },
-                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+                            onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
                             onCopyAdbCommand = { viewModel.copyAdbCommand() },
                             onEnableFreeform = { viewModel.enableFreeformSupport() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
@@ -417,9 +418,7 @@ private fun SystemPulseAppShell(
                             onOpenSystemAppInfo = { viewModel.openAppSystemInfo(it) },
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onKillRootPid = { pid, name -> viewModel.killRootProcess(pid, name) },
-                            onRunAutomatedForceStop = { viewModel.runAutomatedAccessibilityForceStop() },
-                            onCancelAutomation = { viewModel.cancelAccessibilityAutomation() },
-                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() }
+                            onRunGuidedForceStop = { viewModel.runGuidedForceStop() }
                         )
 
                         MainTab.GAMES -> GamesScreen(
@@ -466,7 +465,8 @@ private fun SystemPulseAppShell(
                             onSetAntiLagPeriodicTrim = { viewModel.setAntiLagPeriodicTrim(it) },
                             onSetAntiLagRootTurbo = { viewModel.setAntiLagRootTurbo(it) },
                             onApplyAntiLagNow = { viewModel.applyAntiLagNow() },
-                            onRequestRoot = { viewModel.requestRootAccess() }
+                            onRequestRoot = { viewModel.requestRootAccess() },
+                            onSetInAppMiniBrowserOpen = { viewModel.setInAppMiniBrowserOpen(it) }
                         )
 
                         MainTab.TOOLS -> ToolsScreen(
@@ -495,9 +495,7 @@ private fun SystemPulseAppShell(
                             uiState = uiState,
                             onRunScan = { viewModel.runCleanerScan() },
                             onExecuteClean = { cache, ram, saf -> viewModel.executeClean(cache, ram, saf) },
-                            onRunAutomatedCacheClean = { viewModel.runAutomatedAccessibilityCacheClean() },
-                            onCancelAutomation = { viewModel.cancelAccessibilityAutomation() },
-                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+                            onRunGuidedCacheClean = { viewModel.runGuidedCacheClean() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onScanUserFolder = { uri -> viewModel.scanUserFolder(uri) },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },

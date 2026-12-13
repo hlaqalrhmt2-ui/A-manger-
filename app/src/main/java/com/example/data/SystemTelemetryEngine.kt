@@ -569,14 +569,10 @@ class SystemTelemetryEngine(private val context: Context) {
     }
 
     /**
-     * Detects the active foreground package instantly via AccessibilityService if enabled,
-     * falling back to UsageStatsManager events when Usage Access is granted.
+     * Detects the active foreground package cleanly via UsageStatsManager events
+     * across Android 7-16 and Android Go without requiring AccessibilityService.
      */
     fun detectForegroundPackage(): String? {
-        val accPkg = com.example.service.PulseAccessibilityService.foregroundPackage.value
-        if (!accPkg.isNullOrBlank() && accPkg != context.packageName) {
-            return accPkg
-        }
         if (!hasUsageStatsPermission()) return null
         return runCatching {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager

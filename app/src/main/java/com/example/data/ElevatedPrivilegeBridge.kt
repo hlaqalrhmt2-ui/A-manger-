@@ -1,6 +1,7 @@
 package com.example.data
 
-import android.Manifest
+import android.app.ActivityManager
+import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -12,9 +13,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
+import android.os.Process
 import android.provider.Settings
-import androidx.core.content.ContextCompat
-import com.example.service.PulseAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +28,7 @@ enum class PrivilegeTier(
 ) {
     ROOT_SU("صلاحية Root كاملة", "Full Root (su)", "ROOT"),
     SHIZUKU_ADB("صلاحية Shizuku / ADB", "Shizuku Shell", "SHIZUKU"),
-    ACCESSIBILITY_AUTOMATION("أتمتة إمكانية الوصول", "Accessibility", "AUTO"),
+    USAGE_WATCHER("مراقب الاستخدام والنوافذ", "Usage & Overlay", "WATCH"),
     STANDARD("الوضع القياسي للنظام", "Standard Mode", "STD")
 }
 
@@ -39,8 +39,9 @@ data class PrivilegeStatusSnapshot(
     val isShizukuBinderAlive: Boolean = false,
     val isShizukuPermissionGranted: Boolean = false,
     val isShizukuUserServiceBound: Boolean = false,
-    val isAccessibilityEnabled: Boolean = false,
-    val hasWriteSecureSettings: Boolean = false,
+    val isUsageWatcherEnabled: Boolean = false,
+    val isOverlaySupported: Boolean = true,
+    val isLowRamDevice: Boolean = false,
     val activeTier: PrivilegeTier = PrivilegeTier.STANDARD
 )
 
@@ -51,11 +52,10 @@ data class ShellExecResult(
 )
 
 /**
- * Unified privilege execution bridge:
+ * Clean, Play-Protect-safe privilege bridge:
  * 1) Root (`su`) when granted.
  * 2) Shizuku (`UID 2000` ADB shell) via UserService Binder without needing root.
- * 3) WRITE_SECURE_SETTINGS for direct Settings.Global adjustments (Freeform, Private DNS).
- * 4) PulseAccessibilityService for automated cache clearing, force-stopping, and app/game detection.
+ * 3) Usage Stats + Overlay Watcher (`PACKAGE_USAGE_STATS`) compatible across Android 7-16 & Android Go.
  */
 class ElevatedPrivilegeBridge(
     private val context: Context,
@@ -152,16 +152,19 @@ class ElevatedPrivilegeBridge(
         val shizukuInstalled = isShizukuAppInstalled()
         val shizukuAlive = isShizukuAliveInternal()
         val shizukuGranted = if (shizukuAlive) isShizukuPermissionGrantedInternal() else false
-        val accessibilityEnabled = PulseAccessibilityService.isEnabledInSettings(context)
-        val secureSettings = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.WRITE_SECURE_SETTINGS
-        ) == PackageManager.PERMISSION_GRANTED
+        val usageEnabled = hasUsageAccessInternal()
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        } else true
+        // Android 10+ Go restricts SYSTEM_ALERT_WINDOW at the OS level unless explicitly permitted
+        val overlaySupported = !(isLowRam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !canDraw)
 
         val tier = when {
             rootGranted -> PrivilegeTier.ROOT_SU
             shizukuAlive && shizukuGranted -> PrivilegeTier.SHIZUKU_ADB
-            accessibilityEnabled -> PrivilegeTier.ACCESSIBILITY_AUTOMATION
+            usageEnabled -> PrivilegeTier.USAGE_WATCHER
             else -> PrivilegeTier.STANDARD
         }
 
@@ -172,8 +175,9 @@ class ElevatedPrivilegeBridge(
             isShizukuBinderAlive = shizukuAlive,
             isShizukuPermissionGranted = shizukuGranted,
             isShizukuUserServiceBound = shizukuServiceBound,
-            isAccessibilityEnabled = accessibilityEnabled,
-            hasWriteSecureSettings = secureSettings,
+            isUsageWatcherEnabled = usageEnabled,
+            isOverlaySupported = overlaySupported,
+            isLowRamDevice = isLowRam,
             activeTier = tier
         )
         _status.value = snap
@@ -325,23 +329,9 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Enables Android Freeform multi-window support so apps can open in real floating windows over games.
+     * Enables Android Freeform multi-window support via Shizuku/Root shell.
      */
     fun enableFreeformSupport(): Boolean {
-        if (ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.WRITE_SECURE_SETTINGS
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            val ok1 = runCatching {
-                Settings.Global.putInt(context.contentResolver, "enable_freeform_support", 1)
-            }.getOrDefault(false)
-            val ok2 = runCatching {
-                Settings.Global.putInt(context.contentResolver, "force_resizable_activities", 1)
-            }.getOrDefault(false)
-            if (ok1 || ok2) return true
-        }
-
         if (!isShellPrivileged()) return false
         val res = execPrivileged(
             """
@@ -370,12 +360,31 @@ class ElevatedPrivilegeBridge(
 
     fun getAdbGrantCommand(): String {
         val pkg = context.packageName
-        return "adb shell pm grant $pkg android.permission.WRITE_SECURE_SETTINGS && adb shell settings put global enable_freeform_support 1 && adb shell settings put global force_resizable_activities 1"
+        return "adb shell settings put global enable_freeform_support 1 && adb shell settings put global force_resizable_activities 1 && adb shell cmd appops set $pkg SYSTEM_ALERT_WINDOW allow"
     }
 
     fun copyAdbCommandToClipboard() {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("SystemPulse ADB Setup", getAdbGrantCommand()))
+        cm.setPrimaryClip(ClipData.newPlainText("TurboPulse ADB Setup", getAdbGrantCommand()))
+    }
+
+    private fun hasUsageAccessInternal(): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
     }
 
     private fun isShizukuAppInstalled(): Boolean {

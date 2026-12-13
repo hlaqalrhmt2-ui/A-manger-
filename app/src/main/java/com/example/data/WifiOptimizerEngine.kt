@@ -45,7 +45,7 @@ class WifiOptimizerEngine(
                         @Suppress("DEPRECATION")
                         WifiManager.WIFI_MODE_FULL_HIGH_PERF
                     }
-                    wifiLock = wifiManager.createWifiLock(mode, "SystemPulse:LowLatencyWifi").apply {
+                    wifiLock = wifiManager.createWifiLock(mode, "TurboPulse:LowLatencyWifi").apply {
                         setReferenceCounted(false)
                     }
                 }

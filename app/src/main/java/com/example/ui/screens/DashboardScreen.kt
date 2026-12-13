@@ -84,7 +84,7 @@ fun DashboardScreen(
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onOpenUsageSettings: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     onToggleGameMode: () -> Unit,
@@ -117,7 +117,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = appText("نبض النظام", "SystemPulse"),
+                        text = appText("تيربو بلس", "TurboPulse"),
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -130,9 +130,23 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         DeviceTierBadge(tier = telemetry.deviceTier)
+                        if (telemetry.isLowRamDevice) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = tc.batteryAccent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "Go",
+                                    style = MonoMetricSmall,
+                                    color = tc.batteryAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                         if (uiState.privilegeStatus.activeTier != com.example.data.PrivilegeTier.STANDARD) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -409,7 +423,7 @@ fun DashboardScreen(
             }
         }
 
-        // Elevated Permissions & No-Root Super Access Hub (Shizuku + Accessibility + Root + Freeform)
+        // Elevated Permissions & No-Root Super Access Hub (Shizuku + Usage Watcher + Root + Freeform)
         item {
             ElevatedPermissionsCard(
                 status = uiState.privilegeStatus,
@@ -418,7 +432,7 @@ fun DashboardScreen(
                 onRequestRoot = onRequestRoot,
                 onRequestShizuku = onRequestShizuku,
                 onOpenShizukuApp = onOpenShizukuApp,
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onOpenUsageSettings = onOpenUsageSettings,
                 onCopyAdbCommand = onCopyAdbCommand,
                 onEnableFreeform = onEnableFreeform
             )

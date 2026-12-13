@@ -1,4 +1,3 @@
 <resources>
-    <string name="app_name">نبض النظام</string>
-    <string name="accessibility_service_description">يُستخدم للكشف التلقائي عن تشغيل الألعاب والتطبيقات وإظهار شريط الأدوات العائم، وأتمتة مسح ذاكرة التخزين المؤقت وإيقاف التطبيقات في الخلفية عند طلبك.</string>
+    <string name="app_name">تيربو بلس</string>
 </resources>

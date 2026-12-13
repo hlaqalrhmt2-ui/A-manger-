@@ -1,5 +1,6 @@
 package com.example.overlay
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -35,7 +36,6 @@ import com.example.data.ManagedAppInfo
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
-import com.example.service.PulseAccessibilityService
 import com.example.thermal.ThermalNotificationHelper
 import com.example.ui.formatBytes
 import com.example.ui.localization.AppLanguage
@@ -239,17 +239,10 @@ class FloatingGameHudService : Service() {
             refreshQuickAppsList(loaded, graphicsConfigFlow.value.pinnedOverlayApps)
         }
 
-        // Observe accessibility foreground window events instantly
-        serviceScope.launch {
-            PulseAccessibilityService.foregroundPackage.collect { pkg ->
-                if (!pkg.isNullOrBlank()) {
-                    handleForegroundPackageChanged(pkg)
-                }
-            }
-        }
-
-        // Periodic lightweight telemetry & fallback foreground detector
+        // Periodic lightweight telemetry & UsageStats foreground detector (lighter on Android Go)
         serviceScope.launch(Dispatchers.IO) {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRam = am?.isLowRamDevice == true
             while (isActive) {
                 if (powerManager.isInteractive) {
                     val detectedPkg = engine.detectForegroundPackage()
@@ -262,7 +255,7 @@ class FloatingGameHudService : Service() {
                         telemetryFlow.value = engine.readTelemetrySnapshot()
                     }
                 }
-                delay(1400L)
+                delay(if (isLowRam) 2400L else 1400L)
             }
         }
     }
@@ -846,10 +839,16 @@ class FloatingGameHudService : Service() {
 
         fun canDrawOverlays(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Settings.canDrawOverlays(context)
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
             } else {
                 true
             }
+        }
+
+        fun isOverlayBlockedByAndroidGo(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            return am.isLowRamDevice && !canDrawOverlays(context)
         }
 
         fun syncOverlayState(context: Context, enabled: Boolean) {
