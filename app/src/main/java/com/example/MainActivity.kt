@@ -115,11 +115,16 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            // Apply Game Mode or Charge Booster window optimizations
+            val bestRefreshModeId = remember {
+                com.example.data.FpsMeterTracker(this@MainActivity).readBestDisplayModeId()
+            }
+
+            // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate optimizations
             LaunchedEffect(
                 gameModeConfig.isActive,
                 gameModeConfig.keepScreenOn,
                 gameModeConfig.boostBrightness,
+                gameGraphicsConfig.motionTraceBoostEnabled,
                 uiState.batteryChargerState.chargeBoosterActive,
                 uiState.batteryChargerState.isCharging
             ) {
@@ -135,6 +140,9 @@ class MainActivity : ComponentActivity() {
                         uiState.batteryChargerState.chargeBoosterActive &&
                         uiState.batteryChargerState.isCharging -> 0.25f
                     else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && bestRefreshModeId != null) {
+                    lp.preferredDisplayModeId = if (gameGraphicsConfig.motionTraceBoostEnabled) bestRefreshModeId else 0
                 }
                 window.attributes = lp
             }
@@ -329,6 +337,7 @@ private fun SystemPulseAppShell(
                             gameModeConfig = gameModeConfig,
                             themeMode = themeMode,
                             liteAnimations = liteAnimations,
+                            adbCommand = viewModel.getAdbGrantCommand(),
                             onToggleTheme = {
                                 viewModel.setThemeMode(if (themeMode == "DARK") "LIGHT" else "DARK")
                             },
@@ -336,6 +345,11 @@ private fun SystemPulseAppShell(
                             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRequestRoot = { viewModel.requestRootAccess() },
+                            onRequestShizuku = { viewModel.requestShizukuPermission() },
+                            onOpenShizukuApp = { viewModel.openShizukuApp() },
+                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+                            onCopyAdbCommand = { viewModel.copyAdbCommand() },
+                            onEnableFreeform = { viewModel.enableFreeformSupport() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
                             onToggleLiteAnimations = { viewModel.setLiteAnimations(it) },
                             onOpenPerformance = { component ->
@@ -402,7 +416,10 @@ private fun SystemPulseAppShell(
                             onToggleGame = { viewModel.toggleCustomGame(it) },
                             onOpenSystemAppInfo = { viewModel.openAppSystemInfo(it) },
                             onRequestRoot = { viewModel.requestRootAccess() },
-                            onKillRootPid = { pid, name -> viewModel.killRootProcess(pid, name) }
+                            onKillRootPid = { pid, name -> viewModel.killRootProcess(pid, name) },
+                            onRunAutomatedForceStop = { viewModel.runAutomatedAccessibilityForceStop() },
+                            onCancelAutomation = { viewModel.cancelAccessibilityAutomation() },
+                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() }
                         )
 
                         MainTab.GAMES -> GamesScreen(
@@ -423,6 +440,10 @@ private fun SystemPulseAppShell(
                             onToggleCustomGame = { viewModel.toggleCustomGame(it) },
                             onSetFpsOverlayEnabled = { viewModel.setFpsOverlayEnabled(it) },
                             onSetFpsOverlayCompact = { viewModel.setFpsOverlayCompact(it) },
+                            onSetFpsHudInGamesOnly = { viewModel.setFpsHudInGamesOnly(it) },
+                            onSetAutoDetectAppsAndGames = { viewModel.setAutoDetectAppsAndGames(it) },
+                            onSetShowEntryAnimations = { viewModel.setShowEntryAnimations(it) },
+                            onSetShowSideMiniToolsBar = { viewModel.setShowSideMiniToolsBar(it) },
                             onOpenOverlayPermission = { viewModel.openOverlayPermissionSettings() },
                             onSelectFrameGen = { viewModel.setFrameGenLevel(it) },
                             onSelectUpscaleTech = { viewModel.setUpscaleTech(it) },
@@ -474,6 +495,10 @@ private fun SystemPulseAppShell(
                             uiState = uiState,
                             onRunScan = { viewModel.runCleanerScan() },
                             onExecuteClean = { cache, ram, saf -> viewModel.executeClean(cache, ram, saf) },
+                            onRunAutomatedCacheClean = { viewModel.runAutomatedAccessibilityCacheClean() },
+                            onCancelAutomation = { viewModel.cancelAccessibilityAutomation() },
+                            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+                            onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onScanUserFolder = { uri -> viewModel.scanUserFolder(uri) },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
                             onOpenAppSystemInfo = { viewModel.openAppSystemInfo(it) },

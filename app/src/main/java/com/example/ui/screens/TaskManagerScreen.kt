@@ -91,6 +91,9 @@ fun TaskManagerScreen(
     onOpenSystemAppInfo: (String) -> Unit,
     onRequestRoot: () -> Unit,
     onKillRootPid: (Int, String) -> Unit,
+    onRunAutomatedForceStop: () -> Unit,
+    onCancelAutomation: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -148,7 +151,10 @@ fun TaskManagerScreen(
             onTrimSingleApp = onTrimSingleApp,
             onToggleProtected = onToggleProtected,
             onRequestRoot = onRequestRoot,
-            onKillRootPid = onKillRootPid
+            onKillRootPid = onKillRootPid,
+            onRunAutomatedForceStop = onRunAutomatedForceStop,
+            onCancelAutomation = onCancelAutomation,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings
         )
     }
 
@@ -186,7 +192,10 @@ private fun ProcessesTabContent(
     onTrimSingleApp: (ManagedAppInfo) -> Unit,
     onToggleProtected: (String) -> Unit,
     onRequestRoot: () -> Unit,
-    onKillRootPid: (Int, String) -> Unit
+    onKillRootPid: (Int, String) -> Unit,
+    onRunAutomatedForceStop: () -> Unit,
+    onCancelAutomation: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
     var showKernelProcesses by remember { mutableStateOf(false) }
@@ -301,9 +310,11 @@ private fun ProcessesTabContent(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val priv = uiState.privilegeStatus
+                val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
                 Button(
                     onClick = onEndUnprotectedTasks,
-                    enabled = !uiState.isBoosting,
+                    enabled = !uiState.isBoosting && !uiState.automationProgress.isRunning,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -325,7 +336,54 @@ private fun ProcessesTabContent(
                     } else {
                         Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("إنهاء العمليات وتفريغ الذاكرة فوراً")
+                        Text(
+                            if (hasDeepShell) "إيقاف إجباري حقيقي (${priv.activeTier.badge})"
+                            else "تقليص العمليات وتفريغ الذاكرة فوراً"
+                        )
+                    }
+                }
+
+                if (!hasDeepShell) {
+                    OutlinedButton(
+                        onClick = if (priv.isAccessibilityEnabled) onRunAutomatedForceStop else onOpenAccessibilitySettings,
+                        enabled = !uiState.automationProgress.isRunning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("automated_force_stop_button")
+                    ) {
+                        Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = tc.batteryAccent)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (priv.isAccessibilityEnabled) "إيقاف إجباري آلي للخلفية (بدون روت)"
+                            else "تفعيل الأتمتة للإيقاف الإجباري الحقيقي بدون روت"
+                        )
+                    }
+                }
+
+                if (uiState.automationProgress.isRunning) {
+                    val auto = uiState.automationProgress
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = tc.cpuAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, tc.cpuAccent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tc.cpuAccent)
+                            Text(
+                                text = "${auto.modeLabel} (${auto.currentIndex}/${auto.totalCount}): ${auto.currentAppName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(onClick = onCancelAutomation) { Text("إيقاف") }
+                        }
                     }
                 }
 

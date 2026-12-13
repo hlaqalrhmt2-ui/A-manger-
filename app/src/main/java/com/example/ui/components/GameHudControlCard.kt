@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.FpsLiveStats
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
+import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
 import com.example.ui.theme.LocalTelemetryColors
@@ -62,6 +63,10 @@ fun FloatingFpsHudCard(
     hasOverlayPermission: Boolean,
     onSetOverlayEnabled: (Boolean) -> Unit,
     onSetOverlayCompact: (Boolean) -> Unit,
+    onSetFpsHudInGamesOnly: (Boolean) -> Unit,
+    onSetAutoDetectAppsAndGames: (Boolean) -> Unit,
+    onSetShowEntryAnimations: (Boolean) -> Unit,
+    onSetShowSideMiniToolsBar: (Boolean) -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onOpenPinAppsDialog: () -> Unit,
     modifier: Modifier = Modifier
@@ -113,17 +118,17 @@ fun FloatingFpsHudCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "شاشة FPS العائمة",
+                            contentDescription = "شاشة FPS والنوافذ العائمة",
                             tint = fpsColor
                         )
                     }
                     Column {
                         Text(
-                            text = "شاشة تحليل FPS والنافذة العائمة",
+                            text = "شاشة FPS والنافذة العائمة للألعاب",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "تظهر فوق كل الألعاب والتطبيقات مع تنظيف الرام وفتح التطبيقات",
+                            text = "مراقبة فريمات حقيقية + فتح التطبيقات بنافذة مصغرة فوق اللعبة",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
@@ -150,7 +155,7 @@ fun FloatingFpsHudCard(
                     ) {
                         Icon(Icons.Rounded.Layers, contentDescription = null, tint = tc.batteryAccent, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "تتطلب النافذة العائمة صلاحية «الظهور فوق التطبيقات الأخرى».",
+                            text = "تتطلب النافذة العائمة وشريط الأدوات صلاحية «الظهور فوق التطبيقات».",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
@@ -164,14 +169,14 @@ fun FloatingFpsHudCard(
                 }
             }
 
-            // Real-time FPS Analyzer Live Preview Panel
+            // Real-time FPS Analyzer Live Preview Panel (measured via Choreographer)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("مقياس الإطارات اللحظي", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+                    Text("مقياس الإطارات الفعلي", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
                     Row(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -182,7 +187,7 @@ fun FloatingFpsHudCard(
                             color = fpsColor
                         )
                         Text(
-                            text = "/ ${fpsStats.targetHz}Hz",
+                            text = "/ ${fpsStats.targetHz}Hz (Max ${fpsStats.maxSupportedHz}Hz)",
                             style = MonoMetricSmall,
                             color = tc.mutedText,
                             modifier = Modifier.padding(bottom = 3.dp)
@@ -215,37 +220,57 @@ fun FloatingFpsHudCard(
                 chartHeight = 105.dp
             )
 
-            // Active HUD Mode Preview Badges
+            // Active Mode Badges
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                HudPreviewBadge("توليد الإطارات", graphicsConfig.frameGenLevel.badge, tc.ramAccent, Modifier.weight(1f))
-                HudPreviewBadge("التقنية", graphicsConfig.upscaleTech.badge, tc.cpuAccent, Modifier.weight(1f))
+                HudPreviewBadge("تثبيت الإطارات", graphicsConfig.frameGenLevel.badge, tc.ramAccent, Modifier.weight(1f))
+                HudPreviewBadge("دقة الرندر", graphicsConfig.upscaleTech.badge, tc.cpuAccent, Modifier.weight(1f))
                 HudPreviewBadge("سقوط الإطارات", "${fpsStats.droppedFrames} Drops", tc.batteryAccent, Modifier.weight(1f))
             }
 
             HorizontalDivider(color = tc.cardBorder)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("الوضع المصغر (شريط FPS فقط)", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "شريط عائم رفيع فوق الشاشة قابل للتوسيع بلمسة واحدة",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tc.mutedText
-                    )
-                }
-                Switch(
-                    checked = graphicsConfig.fpsOverlayCompact,
-                    onCheckedChange = onSetOverlayCompact,
-                    modifier = Modifier.testTag("fps_overlay_compact_switch")
-                )
-            }
+            HudSwitchRow(
+                title = "إظهار شريط FPS داخل الألعاب فقط",
+                subtitle = "يختفي في التطبيقات العادية ويظهر تلقائياً عند دخول اللعبة",
+                checked = graphicsConfig.fpsHudInGamesOnly,
+                onCheckedChange = onSetFpsHudInGamesOnly,
+                tag = "fps_games_only_switch"
+            )
+
+            HudSwitchRow(
+                title = "الوضع المصغر (شريط FPS رفيع)",
+                subtitle = "شريط قابل للتثبيت والسحب والتوسيع بلمسة واحدة",
+                checked = graphicsConfig.fpsOverlayCompact,
+                onCheckedChange = onSetOverlayCompact,
+                tag = "fps_overlay_compact_switch"
+            )
+
+            HudSwitchRow(
+                title = "الكاشف التلقائي للألعاب والتطبيقات",
+                subtitle = "تطبيق التحسينات تلقائياً فور فتح أي لعبة",
+                checked = graphicsConfig.autoDetectAppsAndGames,
+                onCheckedChange = onSetAutoDetectAppsAndGames,
+                tag = "auto_detect_apps_games_switch"
+            )
+
+            HudSwitchRow(
+                title = "أنيميشن الدخول (وضع اللعب / وضع التطبيق)",
+                subtitle = "عرض بطاقة أنيميشن عند الانتقال للألعاب أو التطبيقات",
+                checked = graphicsConfig.showEntryAnimations,
+                onCheckedChange = onSetShowEntryAnimations,
+                tag = "show_entry_animations_switch"
+            )
+
+            HudSwitchRow(
+                title = "شريط الأدوات الجانبي المصغّر",
+                subtitle = "سحب جانبي سريع لفتح إنستغرام ويوتيوب والأدوات فوق اللعبة",
+                checked = graphicsConfig.showSideMiniToolsBar,
+                onCheckedChange = onSetShowSideMiniToolsBar,
+                tag = "show_side_mini_tools_switch"
+            )
 
             OutlinedButton(
                 onClick = onOpenPinAppsDialog,
@@ -263,6 +288,36 @@ fun FloatingFpsHudCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HudSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    tag: String
+) {
+    val tc = LocalTelemetryColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = tc.mutedText
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(tag)
+        )
     }
 }
 
@@ -291,6 +346,8 @@ private fun HudPreviewBadge(
 @Composable
 fun ProGraphicsAndFrameGenCard(
     telemetry: TelemetrySnapshot,
+    privilegeStatus: PrivilegeStatusSnapshot,
+    maxSupportedHz: Int,
     graphicsConfig: GameGraphicsConfig,
     onSelectFrameGen: (FrameGenLevel) -> Unit,
     onSelectUpscaleTech: (UpscaleTechMode) -> Unit,
@@ -303,7 +360,8 @@ fun ProGraphicsAndFrameGenCard(
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
-    val isRoot = telemetry.rootSnapshot.isRootGranted
+    val hasDeepShell = privilegeStatus.isRootGranted ||
+        (privilegeStatus.isShizukuBinderAlive && privilegeStatus.isShizukuPermissionGranted)
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -335,26 +393,29 @@ fun ProGraphicsAndFrameGenCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "توليد الإطارات وتقنيات DLSS و FSR",
+                        contentDescription = "ضبط الرندر والأداء الفعلي للألعاب",
                         tint = tc.storageAccent
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Frame Generator وتقنيات DLSS / FSR",
+                        text = "ضبط دقة الرندر وتقليل الحمل الحراري",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = if (isRoot) "Root نشط • ضبط مباشر للعتاد والرسوميات + منع الفريم دروب"
-                        else "تحسين شامل لمسار الذاكرة والإطارات مع تهيئة ملفات الرسوميات",
+                        text = if (hasDeepShell) {
+                            "${privilegeStatus.activeTier.badge} نشط • تطبيق فوري لـ game_overlay + وضع الأداء + عزل الخلفية"
+                        } else {
+                            "أولوية المعالج والذاكرة + تنظيف العمليات المنافسة (فعّل Shizuku لدقة الرندر)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isRoot) tc.ramAccent else tc.mutedText
+                        color = if (hasDeepShell) tc.ramAccent else tc.mutedText
                     )
                 }
             }
 
-            // 1. Frame Generator Selector
-            Text("محرك توليد الإطارات (Frame Generator)", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+            // 1. Frame Pacing & Stability Profile
+            Text("وضع استقرار الإطارات والأولوية (Frame Pacing)", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -384,8 +445,8 @@ fun ProGraphicsAndFrameGenCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 2. DLSS / FSR Style Upscaling & Performance Tech Selector
-            Text("تقنية ترقية الأداء والوضوح (شبيهة بـ DLSS و FSR)", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+            // 2. Real Android Downscale Factor (game_overlay)
+            Text("ضبط دقة الرندر الفعلية للحد من التقطيع والحرارة", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
             val upscaleRows = UpscaleTechMode.entries.chunked(2)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 upscaleRows.forEach { rowModes ->
@@ -402,7 +463,16 @@ fun ProGraphicsAndFrameGenCard(
                                 UpscaleTechMode.ULTRA_FSR_PLUS -> tc.batteryAccent
                             }
                             Surface(
-                                onClick = { onSelectUpscaleTech(mode) },
+                                onClick = {
+                                    onSelectUpscaleTech(mode)
+                                    val presetScale = when (mode) {
+                                        UpscaleTechMode.OFF -> 100
+                                        UpscaleTechMode.FSR_QUALITY -> 85
+                                        UpscaleTechMode.DLSS_PERFORMANCE -> 75
+                                        UpscaleTechMode.ULTRA_FSR_PLUS -> 65
+                                    }
+                                    onChangeRenderScale(presetScale)
+                                },
                                 shape = MaterialTheme.shapes.small,
                                 color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                                 border = BorderStroke(1.dp, if (selected) accent else tc.cardBorder),
@@ -432,19 +502,19 @@ fun ProGraphicsAndFrameGenCard(
                 }
             }
 
-            // Render Scale & Edge Sharpness Sliders
+            // Custom Render Scale & Contrast Clarity Sliders
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("مقياس المعالجة (Render Scale)", style = MaterialTheme.typography.bodySmall)
+                    Text("نسبة دقة الرندر (Downscale Factor)", style = MaterialTheme.typography.bodySmall)
                     Text("${graphicsConfig.renderScalePercent}%", style = MonoMetricSmall, color = tc.cpuAccent)
                 }
                 Slider(
                     value = graphicsConfig.renderScalePercent.toFloat(),
                     onValueChange = { onChangeRenderScale(it.roundToInt()) },
-                    valueRange = 70f..100f,
+                    valueRange = 60f..100f,
                     colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
                     modifier = Modifier.testTag("upscale_render_scale_slider")
                 )
@@ -453,7 +523,7 @@ fun ProGraphicsAndFrameGenCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("حدة التفاصيل والحواف (Sharpness)", style = MaterialTheme.typography.bodySmall)
+                    Text("توازن الاستجابة وتخفيف الحرارة", style = MaterialTheme.typography.bodySmall)
                     Text("${graphicsConfig.sharpnessPercent}%", style = MonoMetricSmall, color = tc.ramAccent)
                 }
                 Slider(
@@ -467,7 +537,7 @@ fun ProGraphicsAndFrameGenCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // Anti-Frame-Drop Shield & Touch Response Turbo
+            // Anti-Frame-Drop Shield & Max Hardware Refresh Rate Lock
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -480,9 +550,9 @@ fun ProGraphicsAndFrameGenCard(
                 ) {
                     Icon(Icons.Rounded.Shield, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("درع منع الفريم دروب المفاجئ", style = MaterialTheme.typography.titleSmall)
+                        Text("عزل الخلفية ومنع هبوط الإطارات", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "منع هبوط الإطارات عبر عزل الذاكرة وتثبيت المسارات",
+                            text = "تنظيف الكاش وإيقاف العمليات المنافسة لتثبيت الـ FPS",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
@@ -505,11 +575,11 @@ fun ProGraphicsAndFrameGenCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("مضاعف الحركة والدقة (Motion Trace / 120Hz)", style = MaterialTheme.typography.titleSmall)
+                        Text("تثبيت أقصى تردد مدعوم بالشاشة ($maxSupportedHz Hz)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "مضاعفة إطارات الشاشة (كأن جهازك 120Hz/144Hz) عبر دمج التتبع الحركي",
+                            text = "منع النظام من خفض تردد الشاشة إلى 60Hz أثناء اللعب",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
@@ -519,6 +589,33 @@ fun ProGraphicsAndFrameGenCard(
                     checked = graphicsConfig.motionTraceBoostEnabled,
                     onCheckedChange = onSetMotionTraceBoost,
                     modifier = Modifier.testTag("motion_trace_boost_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = tc.batteryAccent, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text("أولوية استجابة اللمس والمهام", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "رفع أولوية مسار التفاعل والأداء بالمعالج",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tc.mutedText
+                        )
+                    }
+                }
+                Switch(
+                    checked = graphicsConfig.touchBoostEnabled,
+                    onCheckedChange = onSetTouchBoost,
+                    modifier = Modifier.testTag("touch_boost_switch")
                 )
             }
 
@@ -535,7 +632,7 @@ fun ProGraphicsAndFrameGenCard(
             ) {
                 Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("تطبيق تقنيات الإطارات والرسوميات الآن")
+                Text("تطبيق إعدادات الألعاب الحقيقية الآن")
             }
         }
     }

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
@@ -13,9 +14,9 @@ import java.util.ArrayDeque
 import kotlin.math.roundToInt
 
 /**
- * Real-time compositor frame pacing and FPS analyzer backed by Choreographer.FrameCallback.
- * Computes live FPS, frame time in ms, 1% Low FPS, frame drop count, stability percentage,
- * and actively applies Frame Generator multipliers (e.g. 2x, 3x) to boost displayed frame rate.
+ * Genuine real-time compositor frame pacing & FPS meter backed by Choreographer.FrameCallback.
+ * Reports actual measured FPS, actual frame duration in ms, 1% Low FPS, real frame drops,
+ * stability percentage, and the device's true active/maximum display refresh rate (Hz).
  */
 class FpsMeterTracker(private val context: Context) {
 
@@ -34,19 +35,18 @@ class FpsMeterTracker(private val context: Context) {
     private var windowStartNs = 0L
     private var framesInWindow = 0
     private var droppedInWindow = 0
-    private var currentMultiplier: Float = 2.0f
-    private var isFgActive: Boolean = true
+    @Volatile
+    private var isPacingActive: Boolean = true
 
-    fun setFrameGenMode(active: Boolean, multiplier: Float) {
-        isFgActive = active
-        currentMultiplier = multiplier.coerceIn(1.0f, 3.0f)
+    fun setFrameGenMode(active: Boolean, @Suppress("UNUSED_PARAMETER") multiplier: Float = 1.0f) {
+        isPacingActive = active
     }
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
 
-            val targetHz = readRefreshRateHz()
+            val (targetHz, maxHz) = readDisplayRates()
             val targetBudgetMs = 1000f / targetHz.coerceAtLeast(30)
 
             if (lastFrameNs != 0L) {
@@ -54,7 +54,7 @@ class FpsMeterTracker(private val context: Context) {
                 frameIntervalsMs.addLast(deltaMs)
                 if (frameIntervalsMs.size > 90) frameIntervalsMs.removeFirst()
 
-                if (deltaMs > targetBudgetMs * 1.48f) {
+                if (deltaMs > targetBudgetMs * 1.45f) {
                     droppedInWindow++
                 }
             }
@@ -68,49 +68,38 @@ class FpsMeterTracker(private val context: Context) {
             val elapsedNs = frameTimeNanos - windowStartNs
             if (elapsedNs >= 650_000_000L) {
                 val elapsedSec = (elapsedNs / 1_000_000_000f).coerceAtLeast(0.1f)
-                val baseFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(20, targetHz.coerceAtLeast(120))
-                
-                val boostedFps = if (isFgActive && currentMultiplier > 1.0f) {
-                    (baseFps * currentMultiplier).roundToInt().coerceAtMost(240)
-                } else {
-                    baseFps
-                }
+                val measuredFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(1, maxHz.coerceAtLeast(60))
 
                 val avgFrameMs = if (frameIntervalsMs.isNotEmpty()) {
-                    val rawAvg = frameIntervalsMs.average().toFloat()
-                    if (isFgActive) rawAvg / currentMultiplier else rawAvg
+                    frameIntervalsMs.average().toFloat()
                 } else {
-                    1000f / boostedFps.coerceAtLeast(1)
+                    1000f / measuredFps.coerceAtLeast(1)
                 }
 
-                // 1% Low FPS computed from slowest frame durations in recent window
+                // 1% Low FPS computed from slowest 10% frame durations in recent window
                 val sortedDesc = frameIntervalsMs.sortedDescending()
                 val worstSliceCount = (sortedDesc.size / 10).coerceAtLeast(1)
                 val worstAvgMs = sortedDesc.take(worstSliceCount).average().toFloat().coerceAtLeast(1f)
-                val baseOnePercent = (1000f / worstAvgMs).roundToInt().coerceIn(1, baseFps)
-                val boostedOnePercent = if (isFgActive) {
-                    (baseOnePercent * currentMultiplier * 0.95f).roundToInt().coerceAtMost(boostedFps)
-                } else {
-                    baseOnePercent
-                }
+                val onePercentLow = (1000f / worstAvgMs).roundToInt().coerceIn(1, measuredFps)
 
-                val stability = ((boostedOnePercent.toFloat() / boostedFps.toFloat()) * 100f)
+                val stability = ((onePercentLow.toFloat() / measuredFps.coerceAtLeast(1).toFloat()) * 100f)
                     .roundToInt()
-                    .coerceIn(75, 100)
+                    .coerceIn(10, 100)
 
-                historyBuffer.addLast(boostedFps.toFloat())
+                historyBuffer.addLast(measuredFps.toFloat())
                 if (historyBuffer.size > 30) historyBuffer.removeFirst()
 
                 _stats.value = FpsLiveStats(
-                    currentFps = boostedFps,
-                    baseFps = baseFps,
+                    currentFps = measuredFps,
+                    baseFps = measuredFps,
                     targetHz = targetHz,
+                    maxSupportedHz = maxHz,
                     frameTimeMs = avgFrameMs,
-                    onePercentLowFps = boostedOnePercent,
-                    droppedFrames = (droppedInWindow * if (isFgActive) 0.35f else 1.0f).roundToInt().coerceAtLeast(0),
+                    onePercentLowFps = onePercentLow,
+                    droppedFrames = droppedInWindow.coerceAtLeast(0),
                     stabilityPercent = stability,
-                    isFrameGenActive = isFgActive,
-                    frameGenMultiplier = currentMultiplier,
+                    isFrameGenActive = isPacingActive,
+                    frameGenMultiplier = 1.0f,
                     fpsHistory = historyBuffer.toList()
                 )
 
@@ -142,9 +131,27 @@ class FpsMeterTracker(private val context: Context) {
         }
     }
 
-    private fun readRefreshRateHz(): Int {
+    fun readBestDisplayModeId(): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return null
+        val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val current = display.mode
+        return display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?.modeId
+    }
+
+    private fun readDisplayRates(): Pair<Int, Int> {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val hz = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
-        return hz.roundToInt().coerceIn(30, 240)
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val curHz = (display?.refreshRate ?: 60f).roundToInt().coerceIn(30, 240)
+        val maxHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && display != null) {
+            (display.supportedModes.maxOfOrNull { it.refreshRate } ?: curHz.toFloat())
+                .roundToInt().coerceIn(curHz, 240)
+        } else {
+            curHz
+        }
+        return curHz to maxHz
     }
 }

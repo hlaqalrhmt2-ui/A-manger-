@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -31,6 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,38 +54,50 @@ import com.example.ui.localization.LocalAppLanguage
 import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.TelemetryColors
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+private data class GitHubReleaseCheck(
+    val tagName: String,
+    val releasePageUrl: String,
+    val apkDownloadUrl: String?,
+    val notes: String
+)
 
 @Composable
 fun AppUpdateDialog(
     isOpen: Boolean,
     onDismiss: () -> Unit,
     tc: TelemetryColors = LocalTelemetryColors.current,
-    currentVersion: String = "v1.4.0 (Build 14)",
-    latestVersion: String = "v1.4.0 (أحدث إصدار)"
+    currentVersion: String = "v1.5.0 (Build 15)"
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var repoSlug by remember { mutableStateOf("") }
     var isChecking by remember { mutableStateOf(false) }
-    var checkCompleted by remember { mutableStateOf(false) }
+    var releaseResult by remember { mutableStateOf<GitHubReleaseCheck?>(null) }
+    var checkError by remember { mutableStateOf<String?>(null) }
 
     val changelogItemsAr = listOf(
-        "⚡ إظهار تردد وسرعة المعالج بالغيغاهيرتز (GHz) اللحظية لجميع الأنوية دون قيود النظام.",
-        "🌐 دعم كامل ثنائي اللغة: التبديل الفوري بين العربية والإنجليزية (عربي / English) مع توجيه RTL/LTR.",
-        "🔋 شاحن ذكي ومفرغ شحنات لحماية اللوحة الأم (Motherboard) وقياس طاقة الشحن الحقيقية بالواط.",
-        "📶 محلل شبكة الواي فاي وفحص سرعة الرفع والتحميل (Ping / Speed Test) وإصلاح التقطيع في الألعاب.",
-        "🎮 معزز الألعاب الخارق وتقنية توليد الإطارات (Frame Generator) للعمل المستمر بالخلفية."
+        "• مركز الصلاحيات المتقدمة (Shizuku + إمكانية الوصول + Root + أوامر ADB).",
+        "• نافذة منبثقة عائمة مدمجة (Instagram/YouTube/Web) تفتح فوق اللعبة بدون الخروج منها.",
+        "• ضبط حقيقي لدقة الرندر، تثبيت أقصى تردد مدعوم (Hz)، ومنع التقطيع الخلفي.",
+        "• تنظيف الكاش الفعلي عبر Shizuku أو الأتمتة الآلية بنقرة واحدة + فحص SAF.",
+        "• كاشف تلقائي للألعاب والتطبيقات مع أنيميشن دخول وشريط أدوات جانبي."
     )
 
     val changelogItemsEn = listOf(
-        "⚡ Real-time CPU clock frequencies in GHz across all cores without system restriction barriers.",
-        "🌐 Full bilingual support: Instant switching between Arabic and English with seamless RTL/LTR layout flipping.",
-        "🔋 Smart charging wattage meter & static discharger to safeguard the motherboard from unofficial chargers.",
-        "📶 Wi-Fi Doctor & live Ping/Speed tester to repair channel congestion and prevent gaming latency.",
-        "🎮 Extreme Gaming Booster & Frame Generator persistent background service with overlay controls."
+        "• Elevated System Access Hub (Shizuku + Accessibility + Root + ADB).",
+        "• Built-in floating mini-window (Instagram/YouTube/Web) directly over games.",
+        "• Genuine Android render-scale tuning, max display Hz lock & anti-lag intervention.",
+        "• Real storage cache trimming via Shizuku or 1-tap automated cleaner + SAF.",
+        "• Automatic game/app detector with entry animations and side mini-tools dock."
     )
 
     AlertDialog(
@@ -117,7 +131,7 @@ fun AppUpdateDialog(
                 }
                 Column {
                     Text(
-                        text = appText("تحديث التطبيق", "App Updates"),
+                        text = appText("تحديث التطبيق من GitHub", "GitHub App Updates"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -135,13 +149,31 @@ fun AppUpdateDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Status Box
+                OutlinedTextField(
+                    value = repoSlug,
+                    onValueChange = {
+                        repoSlug = it
+                        checkError = null
+                    },
+                    label = { Text(appText("مستودع GitHub (owner/repo)", "GitHub Repository (owner/repo)")) },
+                    placeholder = { Text("username/SystemPulse") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("github_repo_input")
+                )
+
+                val result = releaseResult
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = tc.cpuAccent.copy(alpha = 0.08f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.22f))
+                    color = if (checkError != null) tc.dangerAccent.copy(alpha = 0.1f) else tc.cpuAccent.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (checkError != null) tc.dangerAccent.copy(alpha = 0.35f) else tc.cpuAccent.copy(alpha = 0.22f)
+                    )
                 ) {
                     Row(
                         modifier = Modifier
@@ -151,41 +183,60 @@ fun AppUpdateDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = if (checkCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.NewReleases,
+                            imageVector = when {
+                                checkError != null -> Icons.Rounded.ErrorOutline
+                                result != null -> Icons.Rounded.CheckCircle
+                                else -> Icons.Rounded.NewReleases
+                            },
                             contentDescription = null,
-                            tint = if (checkCompleted) tc.batteryAccent else tc.cpuAccent,
+                            tint = when {
+                                checkError != null -> tc.dangerAccent
+                                result != null -> tc.ramAccent
+                                else -> tc.cpuAccent
+                            },
                             modifier = Modifier.size(22.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (checkCompleted) {
-                                    appText("أنت تستخدم أحدث إصدار متوفر!", "You are using the latest version!")
-                                } else {
-                                    appText("نسخة مستقرة وجاهزة للتحديث", "Stable release • Up to date")
+                                text = when {
+                                    checkError != null -> checkError!!
+                                    result != null -> appText(
+                                        "تم العثور على الإصدار ${result.tagName}",
+                                        "Found release ${result.tagName}"
+                                    )
+                                    else -> appText(
+                                        "أدخل اسم المستودع لفحص ملفات APK في Releases",
+                                        "Enter your GitHub repo to fetch latest APK release"
+                                    )
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = appText("الإصدار الأحدث: $latestVersion", "Latest Version: $latestVersion"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tc.mutedText
-                            )
+                            if (result != null) {
+                                Text(
+                                    text = if (result.apkDownloadUrl != null) {
+                                        appText("ملف APK جاهز للتنزيل المباشر", "APK asset ready for direct download")
+                                    } else {
+                                        appText("افتح صفحة الإصدار أو Actions لتحميل APK", "Open release or Actions page for APK")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tc.ramAccent
+                                )
+                            }
                         }
                     }
                 }
 
-                // Changelog Card
                 Text(
-                    text = appText("أبرز الإضافات والتحسينات:", "Key Highlights & New Features:"),
+                    text = appText("أبرز ميزات هذا الإصدار:", "Highlights in this release:"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
@@ -210,18 +261,18 @@ fun AppUpdateDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                             color = tc.cpuAccent,
                             strokeWidth = 2.5.dp
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = appText("جاري فحص خوادم التحديث...", "Checking update servers..."),
+                            text = appText("جاري الاتصال بـ GitHub Releases...", "Fetching GitHub Releases..."),
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
@@ -234,50 +285,58 @@ fun AppUpdateDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Check updates action
                 FilledTonalButton(
                     onClick = {
+                        val cleaned = repoSlug.trim().removePrefix("https://github.com/").trim('/')
+                        if (!cleaned.contains('/') || cleaned.split('/').size != 2) {
+                            checkError = if (context.resources.configuration.locales[0]?.language == "en") {
+                                "Enter repository as owner/repo"
+                            } else {
+                                "أدخل اسم المستودع بصيغة: owner/repo"
+                            }
+                            return@FilledTonalButton
+                        }
                         if (!isChecking) {
                             scope.launch {
                                 isChecking = true
-                                delay(1200)
+                                checkError = null
+                                val (res, err) = fetchLatestGitHubRelease(cleaned)
                                 isChecking = false
-                                checkCompleted = true
+                                releaseResult = res
+                                checkError = err
                             }
                         }
                     },
                     modifier = Modifier.testTag("check_updates_button"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(appText("فحص الآن", "Check Now"))
                 }
 
-                // Download APK button
+                val targetUrl = releaseResult?.apkDownloadUrl
+                    ?: releaseResult?.releasePageUrl
+                    ?: repoSlug.trim()
+                        .removePrefix("https://github.com/")
+                        .trim('/')
+                        .takeIf { it.contains('/') }
+                        ?.let { "https://github.com/$it/releases/latest" }
+
                 Button(
                     onClick = {
-                        val browserIntent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/releases/latest")
-                        ).apply {
+                        val url = targetUrl ?: return@Button
+                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         runCatching { context.startActivity(browserIntent) }
                     },
+                    enabled = targetUrl != null,
                     modifier = Modifier.testTag("download_apk_button"),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CloudDownload,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(appText("تنزيل APK", "Download APK"))
                 }
@@ -293,4 +352,45 @@ fun AppUpdateDialog(
             }
         }
     )
+}
+
+private suspend fun fetchLatestGitHubRelease(repoSlug: String): Pair<GitHubReleaseCheck?, String?> {
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val apiUrl = URL("https://api.github.com/repos/$repoSlug/releases/latest")
+            val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/vnd.github+json")
+            }
+            val code = conn.responseCode
+            if (code == 404) {
+                return@runCatching null to "لم يتم العثور على إصدار منشور في $repoSlug/releases"
+            }
+            if (code !in 200..299) {
+                return@runCatching null to "فشل الاتصال بـ GitHub (HTTP $code)"
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val tag = json.optString("tag_name", "latest")
+            val htmlUrl = json.optString("html_url", "https://github.com/$repoSlug/releases")
+            val notes = json.optString("body", "")
+            val assets = json.optJSONArray("assets")
+            var apkUrl: String? = null
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                        break
+                    }
+                }
+            }
+            GitHubReleaseCheck(tagName = tag, releasePageUrl = htmlUrl, apkDownloadUrl = apkUrl, notes = notes) to null
+        }.getOrElse { ex ->
+            null to ("تعذر جلب الإصدار: ${ex.message ?: "تحقق من الإنترنت"}")
+        }
+    }
 }

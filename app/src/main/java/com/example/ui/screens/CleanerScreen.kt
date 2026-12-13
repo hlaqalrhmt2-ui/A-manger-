@@ -89,6 +89,10 @@ fun CleanerScreen(
     uiState: SystemPulseUiState,
     onRunScan: () -> Unit,
     onExecuteClean: (cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean) -> Unit,
+    onRunAutomatedCacheClean: () -> Unit,
+    onCancelAutomation: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onRequestShizuku: () -> Unit,
     onScanUserFolder: (Uri) -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenAppSystemInfo: (String) -> Unit,
@@ -98,6 +102,8 @@ fun CleanerScreen(
     val tc = LocalTelemetryColors.current
     val t = uiState.telemetry
     val scan = uiState.cleanScan
+    val priv = uiState.privilegeStatus
+    val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
 
     var checkCache by remember { mutableStateOf(true) }
     var checkRam by remember { mutableStateOf(true) }
@@ -112,8 +118,9 @@ fun CleanerScreen(
     }
 
     val safJunkTotal = remember(scan.safJunkFiles) { scan.safJunkFiles.sumOf { it.sizeBytes } }
-    val immediateCleanableBytes = scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes + safJunkTotal
-    val isBusy = scan.isScanning || scan.isCleaning
+    val immediateCleanableBytes = scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes +
+        safJunkTotal + if (hasDeepShell) scan.externalAppCacheBytes else 0L
+    val isBusy = scan.isScanning || scan.isCleaning || uiState.automationProgress.isRunning
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -167,6 +174,41 @@ fun CleanerScreen(
             )
         }
 
+        // Live Automated Cache Clean Progress Banner
+        if (uiState.automationProgress.isRunning) {
+            item {
+                val auto = uiState.automationProgress
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = tc.cpuAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, tc.cpuAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = tc.cpuAccent)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${auto.modeLabel} (${auto.currentIndex}/${auto.totalCount})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tc.cpuAccent
+                            )
+                            Text(
+                                text = "جاري تنظيف كاش: ${auto.currentAppName}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        TextButton(onClick = onCancelAutomation) {
+                            Text("إيقاف")
+                        }
+                    }
+                }
+            }
+        }
+
         // Cleanable Categories Card
         item {
             Surface(
@@ -179,12 +221,35 @@ fun CleanerScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("عناصر التنظيف المكتشفة", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("عناصر التنظيف المكتشفة", style = MaterialTheme.typography.titleMedium)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (hasDeepShell) tc.ramAccent.copy(alpha = 0.16f) else tc.batteryAccent.copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                text = if (hasDeepShell) "تنظيف عميق (${priv.activeTier.badge})"
+                                else if (priv.isAccessibilityEnabled) "أتمتة آلية نشطة"
+                                else "الوضع القياسي",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasDeepShell) tc.ramAccent else tc.batteryAccent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
 
                     CleanableItemRow(
                         icon = Icons.Rounded.DeleteSweep,
-                        title = "ذاكرة الكاش والملفات المؤقتة",
-                        sizeText = formatBytes(scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes),
+                        title = if (hasDeepShell) "كاش النظام وجميع التطبيقات (حذف شامل)"
+                        else "ذاكرة الكاش والملفات المؤقتة للنظام",
+                        sizeText = formatBytes(
+                            scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes +
+                                if (hasDeepShell) scan.externalAppCacheBytes else 0L
+                        ),
                         checked = checkCache,
                         accent = tc.storageAccent,
                         onCheckedChange = { checkCache = it }
@@ -192,7 +257,7 @@ fun CleanerScreen(
                     HorizontalDivider(color = tc.cardBorder)
                     CleanableItemRow(
                         icon = Icons.Rounded.Memory,
-                        title = "تحرير الرام وتقليص الخلفية",
+                        title = if (hasDeepShell) "إيقاف إجباري حقيقي وتحرير الرام" else "تحرير الرام وتقليص الخلفية",
                         sizeText = "~${formatBytes(scan.reclaimableRamBytes)}",
                         checked = checkRam,
                         accent = tc.ramAccent,
@@ -203,7 +268,7 @@ fun CleanerScreen(
                         HorizontalDivider(color = tc.cardBorder)
                         CleanableItemRow(
                             icon = Icons.Rounded.FolderOpen,
-                            title = "مخلفات المجلد (${scan.safFolderLabel ?: ""}) • ${scan.safJunkFiles.size} ملف",
+                            title = "مخلفات (${scan.safFolderLabel ?: ""}) • ${scan.safJunkFiles.size} ملف (.apk/.tmp/.log)",
                             sizeText = formatBytes(safJunkTotal),
                             checked = checkSaf,
                             accent = tc.batteryAccent,
@@ -236,7 +301,33 @@ fun CleanerScreen(
                         } else {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("تنظيف المهملات وتحرير المساحة الآن")
+                            Text(
+                                if (hasDeepShell) "تنظيف عميق حقيقي الآن" else "تنظيف المهملات وتحرير المساحة الآن"
+                            )
+                        }
+                    }
+
+                    // One-Tap Automated Cache Cleaner for Non-Root devices (via Accessibility) OR Shizuku prompt
+                    if (!hasDeepShell && scan.heavyCacheApps.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = if (priv.isAccessibilityEnabled) onRunAutomatedCacheClean else onOpenAccessibilitySettings,
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("automated_cache_clean_button")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = tc.cpuAccent)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (priv.isAccessibilityEnabled) {
+                                    "مسح كاش ${scan.heavyCacheApps.size} تطبيق آلياً (${formatBytes(scan.externalAppCacheBytes)})"
+                                } else {
+                                    "تفعيل التنظيف الآلي لكاش كل التطبيقات (${formatBytes(scan.externalAppCacheBytes)})"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -253,15 +344,27 @@ fun CleanerScreen(
                         ) {
                             Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("فحص مجلد محدد", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("فحص Downloads / مجلد", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(
-                            onClick = onOpenSystemStorage,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("تخزين النظام", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!hasDeepShell) {
+                            OutlinedButton(
+                                onClick = onRequestShizuku,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("ربط Shizuku", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onOpenSystemStorage,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("تخزين النظام", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

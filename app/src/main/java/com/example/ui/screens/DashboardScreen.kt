@@ -68,6 +68,7 @@ import kotlin.math.roundToInt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import com.example.ui.localization.appText
+import com.example.ui.components.ElevatedPermissionsCard
 
 @Composable
 fun DashboardScreen(
@@ -75,11 +76,17 @@ fun DashboardScreen(
     gameModeConfig: GameModeConfig,
     themeMode: String,
     liteAnimations: Boolean,
+    adbCommand: String,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onSmartBoost: () -> Unit,
     onRequestRoot: () -> Unit,
+    onRequestShizuku: () -> Unit,
+    onOpenShizukuApp: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onCopyAdbCommand: () -> Unit,
+    onEnableFreeform: () -> Unit,
     onToggleGameMode: () -> Unit,
     onToggleLiteAnimations: (Boolean) -> Unit,
     onOpenPerformance: (PerformanceComponent) -> Unit,
@@ -126,13 +133,13 @@ fun DashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         DeviceTierBadge(tier = telemetry.deviceTier)
-                        if (root.isRootGranted) {
+                        if (uiState.privilegeStatus.activeTier != com.example.data.PrivilegeTier.STANDARD) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = tc.ramAccent.copy(alpha = 0.18f)
                             ) {
                                 Text(
-                                    text = "ROOT",
+                                    text = uiState.privilegeStatus.activeTier.badge,
                                     style = MonoMetricSmall,
                                     color = tc.ramAccent,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -400,6 +407,21 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        // Elevated Permissions & No-Root Super Access Hub (Shizuku + Accessibility + Root + Freeform)
+        item {
+            ElevatedPermissionsCard(
+                status = uiState.privilegeStatus,
+                adbCommand = adbCommand,
+                isRequestingRoot = uiState.isRequestingRoot,
+                onRequestRoot = onRequestRoot,
+                onRequestShizuku = onRequestShizuku,
+                onOpenShizukuApp = onOpenShizukuApp,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onCopyAdbCommand = onCopyAdbCommand,
+                onEnableFreeform = onEnableFreeform
+            )
         }
 
         // Section Label

@@ -251,9 +251,9 @@ fun AntiLagBoosterCard(
                 ) {
                     Icon(Icons.Rounded.Memory, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("تقليص الذاكرة التلقائي كل 45ث", style = MaterialTheme.typography.titleSmall)
+                        Text("تقليص الذاكرة الذكي تلقائياً (كل 12ث أثناء اللعب)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "يمنع امتلاء الذاكرة وتراكم العمليات أثناء اللعب على كل الأجهزة",
+                            text = "تنظيف وتقليص العمليات المنافسة عبر Shizuku / Root / النظام بدون استهلاك بطارية",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )

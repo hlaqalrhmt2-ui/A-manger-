@@ -63,33 +63,90 @@ data class AntiLagConfig(
 
 enum class FrameGenLevel(
     val label: String,
+    val labelEn: String,
     val badge: String,
     val subtitle: String,
+    val subtitleEn: String,
     val multiplier: Float = 1.0f
 ) {
-    OFF("إيقاف", "OFF", "معدل الإطارات الافتراضي", 1.0f),
-    X2_SMOOTH("توليد 2x", "FG 2x", "تنعيم وتثبيت زمن الإطار (مضاعف)", 2.0f),
-    X3_ULTRA("توليد 3x", "FG 3x", "أقصى استقرار وسلاسة فائقة (3 أضعاف)", 3.0f)
+    OFF(
+        label = "قياسي",
+        labelEn = "Standard",
+        badge = "STD",
+        subtitle = "جدولة النظام الافتراضية",
+        subtitleEn = "Default system frame scheduling",
+        multiplier = 1.0f
+    ),
+    X2_SMOOTH(
+        label = "تثبيت الإطارات",
+        labelEn = "Frame Guard",
+        badge = "PACED",
+        subtitle = "موازنة زمن الإطار ومنع التقطيع المفاجئ",
+        subtitleEn = "Balanced frame pacing & drop prevention",
+        multiplier = 1.0f
+    ),
+    X3_ULTRA(
+        label = "أقصى ثبات",
+        labelEn = "Turbo Lock",
+        badge = "TURBO",
+        subtitle = "أولوية المعالج واللمس + عزل الخلفية أثناء اللعب",
+        subtitleEn = "Max thread priority, thermal guard & isolation",
+        multiplier = 1.0f
+    )
 }
 
-enum class UpscaleTechMode(val label: String, val badge: String, val subtitle: String) {
-    OFF("أصلي", "Native", "دقة العرض الكاملة"),
-    FSR_QUALITY("FSR جودة", "FSR-Q", "وضوح عالٍ للحواف وتخفيف العبء"),
-    DLSS_PERFORMANCE("DLSS أداء", "DLSS-P", "أولوية قصوى للرسوميات والإطارات"),
-    ULTRA_FSR_PLUS("Ultra FSR+", "FSR+", "أقصى سلاسة في الألعاب الثقيلة")
+enum class UpscaleTechMode(
+    val label: String,
+    val labelEn: String,
+    val badge: String,
+    val subtitle: String,
+    val subtitleEn: String
+) {
+    OFF(
+        label = "دقة أصلية (100%)",
+        labelEn = "Native 100%",
+        badge = "100%",
+        subtitle = "عرض كامل بدون تقليص دقة الرندر",
+        subtitleEn = "Full native resolution rendering"
+    ),
+    FSR_QUALITY(
+        label = "رندر متوازن (85%)",
+        labelEn = "Balanced 85%",
+        badge = "85%",
+        subtitle = "تخفيف عبء GPU مع الحفاظ على الوضوح",
+        subtitleEn = "Light GPU relief with sharp details"
+    ),
+    DLSS_PERFORMANCE(
+        label = "رندر سريع (75%)",
+        labelEn = "Speed 75%",
+        badge = "75%",
+        subtitle = "رفع سلاسة الإطارات وتقليل الحرارة",
+        subtitleEn = "Higher frame stability & cooler SoC"
+    ),
+    ULTRA_FSR_PLUS(
+        label = "رندر خفيف (65%)",
+        labelEn = "Ultra 65%",
+        badge = "65%",
+        subtitle = "أقصى سلاسة للأجهزة المتوسطة والألعاب الثقيلة",
+        subtitleEn = "Maximum smoothness for heavy 3D games"
+    )
 }
 
 data class GameGraphicsConfig(
     val fpsOverlayEnabled: Boolean = false,
     val fpsOverlayCompact: Boolean = false,
     val fpsOverlayPinned: Boolean = false,
+    val fpsHudInGamesOnly: Boolean = true,
+    val autoDetectAppsAndGames: Boolean = true,
+    val showEntryAnimations: Boolean = true,
+    val showSideMiniToolsBar: Boolean = true,
     val frameGenLevel: FrameGenLevel = FrameGenLevel.X2_SMOOTH,
     val upscaleTech: UpscaleTechMode = UpscaleTechMode.FSR_QUALITY,
     val renderScalePercent: Int = 85,
     val sharpnessPercent: Int = 75,
     val antiFrameDropShield: Boolean = true,
     val touchBoostEnabled: Boolean = true,
-    val motionTraceBoostEnabled: Boolean = true, // Double-Trace Frame 120Hz/144Hz interpolation booster
+    val motionTraceBoostEnabled: Boolean = true, // Max Display Refresh Lock (locks to highest panel Hz)
     val pinnedOverlayApps: Set<String> = emptySet(),
     val showMiniFloatingTools: Boolean = true
 )
@@ -98,6 +155,7 @@ data class FpsLiveStats(
     val currentFps: Int = 60,
     val baseFps: Int = 60,
     val targetHz: Int = 60,
+    val maxSupportedHz: Int = 60,
     val frameTimeMs: Float = 16.7f,
     val onePercentLowFps: Int = 56,
     val droppedFrames: Int = 0,

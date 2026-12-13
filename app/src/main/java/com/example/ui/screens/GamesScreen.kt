@@ -100,6 +100,10 @@ fun GamesScreen(
     onToggleCustomGame: (String) -> Unit,
     onSetFpsOverlayEnabled: (Boolean) -> Unit,
     onSetFpsOverlayCompact: (Boolean) -> Unit,
+    onSetFpsHudInGamesOnly: (Boolean) -> Unit,
+    onSetAutoDetectAppsAndGames: (Boolean) -> Unit,
+    onSetShowEntryAnimations: (Boolean) -> Unit,
+    onSetShowSideMiniToolsBar: (Boolean) -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onSelectFrameGen: (FrameGenLevel) -> Unit,
     onSelectUpscaleTech: (UpscaleTechMode) -> Unit,
@@ -286,15 +290,21 @@ fun GamesScreen(
                 hasOverlayPermission = uiState.hasOverlayPermission,
                 onSetOverlayEnabled = onSetFpsOverlayEnabled,
                 onSetOverlayCompact = onSetFpsOverlayCompact,
+                onSetFpsHudInGamesOnly = onSetFpsHudInGamesOnly,
+                onSetAutoDetectAppsAndGames = onSetAutoDetectAppsAndGames,
+                onSetShowEntryAnimations = onSetShowEntryAnimations,
+                onSetShowSideMiniToolsBar = onSetShowSideMiniToolsBar,
                 onOpenOverlayPermission = onOpenOverlayPermission,
                 onOpenPinAppsDialog = { showPinAppsDialog = true }
             )
         }
 
-        // 2. Pro Frame Generator, Anti-Frame-Drop & DLSS/FSR-style Upscaler
+        // 2. Real Render Scaling, Pacing & Thermal Intervention
         item {
             ProGraphicsAndFrameGenCard(
                 telemetry = uiState.telemetry,
+                privilegeStatus = uiState.privilegeStatus,
+                maxSupportedHz = fpsStats.maxSupportedHz,
                 graphicsConfig = graphicsConfig,
                 onSelectFrameGen = onSelectFrameGen,
                 onSelectUpscaleTech = onSelectUpscaleTech,

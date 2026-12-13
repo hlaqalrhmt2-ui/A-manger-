@@ -42,6 +42,10 @@ class AppPreferencesRepository(private val context: Context) {
         val HUD_OVERLAY_ENABLED = booleanPreferencesKey("hud_overlay_enabled")
         val HUD_OVERLAY_COMPACT = booleanPreferencesKey("hud_overlay_compact")
         val HUD_OVERLAY_PINNED = booleanPreferencesKey("hud_overlay_pinned")
+        val HUD_IN_GAMES_ONLY = booleanPreferencesKey("hud_in_games_only")
+        val AUTO_DETECT_APPS_GAMES = booleanPreferencesKey("auto_detect_apps_games")
+        val SHOW_ENTRY_ANIMATIONS = booleanPreferencesKey("show_entry_animations")
+        val SHOW_SIDE_MINI_TOOLS_BAR = booleanPreferencesKey("show_side_mini_tools_bar")
         val SHOW_MINI_FLOATING_TOOLS = booleanPreferencesKey("show_mini_floating_tools")
         val FRAME_GEN_LEVEL = stringPreferencesKey("frame_gen_level")
         val UPSCALE_TECH_MODE = stringPreferencesKey("upscale_tech_mode")
@@ -130,6 +134,10 @@ class AppPreferencesRepository(private val context: Context) {
             fpsOverlayEnabled = prefs[Keys.HUD_OVERLAY_ENABLED] ?: false,
             fpsOverlayCompact = prefs[Keys.HUD_OVERLAY_COMPACT] ?: false,
             fpsOverlayPinned = prefs[Keys.HUD_OVERLAY_PINNED] ?: false,
+            fpsHudInGamesOnly = prefs[Keys.HUD_IN_GAMES_ONLY] ?: true,
+            autoDetectAppsAndGames = prefs[Keys.AUTO_DETECT_APPS_GAMES] ?: true,
+            showEntryAnimations = prefs[Keys.SHOW_ENTRY_ANIMATIONS] ?: true,
+            showSideMiniToolsBar = prefs[Keys.SHOW_SIDE_MINI_TOOLS_BAR] ?: true,
             frameGenLevel = fg,
             upscaleTech = up,
             renderScalePercent = prefs[Keys.RENDER_SCALE_PERCENT] ?: 85,
@@ -144,6 +152,22 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setMotionTraceBoostEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.MOTION_TRACE_BOOST_ENABLED] = enabled }
+    }
+
+    suspend fun setFpsHudInGamesOnly(gamesOnly: Boolean) {
+        context.dataStore.edit { it[Keys.HUD_IN_GAMES_ONLY] = gamesOnly }
+    }
+
+    suspend fun setAutoDetectAppsAndGames(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DETECT_APPS_GAMES] = enabled }
+    }
+
+    suspend fun setShowEntryAnimations(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ENTRY_ANIMATIONS] = enabled }
+    }
+
+    suspend fun setShowSideMiniToolsBar(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_SIDE_MINI_TOOLS_BAR] = enabled }
     }
 
     val wifiLowLatencyEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -305,15 +329,15 @@ class AppPreferencesRepository(private val context: Context) {
             prefs[Keys.UPSCALE_TECH_MODE] = mode.name
             prefs[Keys.RENDER_SCALE_PERCENT] = when (mode) {
                 UpscaleTechMode.OFF -> 100
-                UpscaleTechMode.FSR_QUALITY -> 88
-                UpscaleTechMode.DLSS_PERFORMANCE -> 80
-                UpscaleTechMode.ULTRA_FSR_PLUS -> 74
+                UpscaleTechMode.FSR_QUALITY -> 85
+                UpscaleTechMode.DLSS_PERFORMANCE -> 75
+                UpscaleTechMode.ULTRA_FSR_PLUS -> 65
             }
         }
     }
 
     suspend fun setRenderScalePercent(scale: Int) {
-        context.dataStore.edit { it[Keys.RENDER_SCALE_PERCENT] = scale.coerceIn(70, 100) }
+        context.dataStore.edit { it[Keys.RENDER_SCALE_PERCENT] = scale.coerceIn(65, 100) }
     }
 
     suspend fun setSharpnessPercent(sharpness: Int) {

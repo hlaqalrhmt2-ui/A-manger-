@@ -30,6 +30,7 @@ class SystemTelemetryEngine(private val context: Context) {
     private val notificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val rootManager = RootAccessManager()
+    val privilegeBridge = ElevatedPrivilegeBridge(context, rootManager)
     private val hardwareInspector = DeviceHardwareInspector(context)
 
     private var prevProcCpuTotal = 0L
@@ -57,6 +58,7 @@ class SystemTelemetryEngine(private val context: Context) {
     fun requestRootAccess(): Boolean {
         val granted = rootManager.requestRootAccess()
         cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        privilegeBridge.refreshStatus()
         return granted
     }
 
@@ -83,7 +85,8 @@ class SystemTelemetryEngine(private val context: Context) {
         protectedSet: Set<String>,
         restrictedSet: Set<String>,
         mode: AntiLagMode,
-        useRootTurbo: Boolean
+        useRootTurbo: Boolean,
+        activeGamePackage: String? = null
     ): Pair<BoostOutcome, String?> {
         val outcome = runSmartBoost(
             apps = apps,
@@ -91,6 +94,17 @@ class SystemTelemetryEngine(private val context: Context) {
             restrictedSet = restrictedSet,
             clearOwnCache = true
         )
+        runCatching {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+        }
+        if (privilegeBridge.isShellPrivileged() && !activeGamePackage.isNullOrBlank()) {
+            privilegeBridge.applyRealGameIntervention(
+                packageName = activeGamePackage,
+                renderScalePercent = 85,
+                targetFps = if (mode == AntiLagMode.THERMAL_BALANCE) 60 else 120,
+                performanceMode = mode != AntiLagMode.THERMAL_BALANCE
+            )
+        }
         var savedGov: String? = null
         if (useRootTurbo && rootManager.rootGranted) {
             val targetGov = when (mode) {
@@ -115,7 +129,8 @@ class SystemTelemetryEngine(private val context: Context) {
         apps: List<ManagedAppInfo>,
         protectedSet: Set<String>,
         restrictedSet: Set<String>,
-        graphicsConfig: GameGraphicsConfig
+        graphicsConfig: GameGraphicsConfig,
+        targetGamePackage: String? = null
     ): Pair<BoostOutcome, String?> {
         val outcome = runSmartBoost(
             apps = apps,
@@ -123,6 +138,27 @@ class SystemTelemetryEngine(private val context: Context) {
             restrictedSet = restrictedSet,
             clearOwnCache = graphicsConfig.antiFrameDropShield
         )
+        runCatching {
+            if (graphicsConfig.frameGenLevel != FrameGenLevel.OFF) {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            }
+        }
+        val targetFps = if (graphicsConfig.motionTraceBoostEnabled) {
+            readMaxSupportedRefreshRate().roundToInt().coerceAtLeast(60)
+        } else 60
+        val gamePkg = targetGamePackage
+            ?: apps.firstOrNull { it.isGame && it.isActiveRecently }?.packageName
+            ?: apps.firstOrNull { it.isGame }?.packageName
+
+        if (privilegeBridge.isShellPrivileged() && !gamePkg.isNullOrBlank()) {
+            privilegeBridge.applyRealGameIntervention(
+                packageName = gamePkg,
+                renderScalePercent = graphicsConfig.renderScalePercent,
+                targetFps = targetFps,
+                performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF
+            )
+        }
+
         var savedGov: String? = null
         if (rootManager.rootGranted) {
             val (_, prev) = rootManager.applyProGraphicsAndFrameGenRoot(
@@ -519,6 +555,49 @@ class SystemTelemetryEngine(private val context: Context) {
         }.getOrDefault(60f)
     }
 
+    fun readMaxSupportedRefreshRate(): Float {
+        return runCatching {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            @Suppress("DEPRECATION")
+            val display = wm.defaultDisplay
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && display != null) {
+                display.supportedModes.maxOfOrNull { it.refreshRate } ?: display.refreshRate
+            } else {
+                display?.refreshRate ?: 60f
+            }
+        }.getOrDefault(60f)
+    }
+
+    /**
+     * Detects the active foreground package instantly via AccessibilityService if enabled,
+     * falling back to UsageStatsManager events when Usage Access is granted.
+     */
+    fun detectForegroundPackage(): String? {
+        val accPkg = com.example.service.PulseAccessibilityService.foregroundPackage.value
+        if (!accPkg.isNullOrBlank() && accPkg != context.packageName) {
+            return accPkg
+        }
+        if (!hasUsageStatsPermission()) return null
+        return runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val now = System.currentTimeMillis()
+            val events = usm.queryEvents(now - 25_000L, now)
+            val event = android.app.usage.UsageEvents.Event()
+            var latestPkg: String? = null
+            var latestTs = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED &&
+                    event.timeStamp >= latestTs
+                ) {
+                    latestTs = event.timeStamp
+                    latestPkg = event.packageName
+                }
+            }
+            latestPkg
+        }.getOrNull()
+    }
+
     private fun computeHealthScore(
         ramPercent: Float,
         cpuPercent: Float,
@@ -688,23 +767,32 @@ class SystemTelemetryEngine(private val context: Context) {
     ): BoostOutcome {
         val beforeMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(beforeMem)
+        val beforeStorageFree = StatFs(Environment.getDataDirectory().path).availableBytes
 
-        val clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
+        var clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
 
-        var trimmedCount = 0
-        // Prioritize restricted apps first, then other non-protected apps
+        // Prioritize restricted & active background apps, exclude self and protected packages
         val candidates = apps
             .filter { !protectedSet.contains(it.packageName) && it.packageName != context.packageName }
-            .sortedByDescending { restrictedSet.contains(it.packageName) }
+            .sortedByDescending { restrictedSet.contains(it.packageName) || it.isActiveRecently }
+
+        val targetPackages = candidates
+            .filter { it.isActiveRecently || restrictedSet.contains(it.packageName) }
+            .map { it.packageName }
+            .ifEmpty { candidates.take(15).map { it.packageName } }
+
+        var trimmedCount = 0
+        if (privilegeBridge.isShellPrivileged() && targetPackages.isNotEmpty()) {
+            trimmedCount = privilegeBridge.forceStopAndRestrictPackages(targetPackages)
+            if (clearOwnCache) {
+                privilegeBridge.trimAllAppCachesPrivileged()
+            }
+        }
 
         for (app in candidates) {
             runCatching {
-                if (rootManager.rootGranted && restrictedSet.contains(app.packageName)) {
-                    rootManager.forceStopPackageRoot(app.packageName)
-                } else {
-                    activityManager.killBackgroundProcesses(app.packageName)
-                }
-                if (app.isActiveRecently || restrictedSet.contains(app.packageName)) {
+                activityManager.killBackgroundProcesses(app.packageName)
+                if (trimmedCount == 0 && (app.isActiveRecently || restrictedSet.contains(app.packageName))) {
                     trimmedCount++
                 }
             }
@@ -714,11 +802,13 @@ class SystemTelemetryEngine(private val context: Context) {
             rootManager.dropKernelCachesRoot()
         }
 
-        // Encourage JVM garbage collection & brief settle
         Runtime.getRuntime().gc()
 
         val afterMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(afterMem)
+        val afterStorageFree = StatFs(Environment.getDataDirectory().path).availableBytes
+        val storageDelta = (afterStorageFree - beforeStorageFree).coerceAtLeast(0L)
+        clearedCache += storageDelta
         val freedRam = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
 
         return BoostOutcome(
@@ -730,8 +820,8 @@ class SystemTelemetryEngine(private val context: Context) {
 
     fun trimSinglePackage(packageName: String) {
         runCatching {
-            if (rootManager.rootGranted) {
-                rootManager.forceStopPackageRoot(packageName)
+            if (privilegeBridge.isShellPrivileged()) {
+                privilegeBridge.forceStopAndRestrictPackages(listOf(packageName))
             } else {
                 activityManager.killBackgroundProcesses(packageName)
             }
@@ -802,37 +892,64 @@ class SystemTelemetryEngine(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    enum class MiniLaunchOutcome {
+        LAUNCHED_SYSTEM_FREEFORM,
+        REQUIRES_IN_APP_POPUP
+    }
+
     /**
-     * Launches an app from the floating in-game dock. Attempts freeform/adjacent bounds
-     * on Android 7+ so devices supporting pop-up/multi-window can show it alongside the game,
-     * falling back cleanly to standard launch on all devices.
+     * Attempts to open an external app in a true Android Freeform window (never fullscreen!).
+     * Only dispatches to external windowing if Root/Shizuku/Freeform support is actually active;
+     * otherwise returns REQUIRES_IN_APP_POPUP so the built-in floating window handles it without
+     * kicking the user out of their game.
      */
-    fun launchMiniAppFromOverlay(packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                0x00002000 // Intent.FLAG_ACTIVITY_PREVIOUS_IS_TOP
-        )
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val dm = context.resources.displayMetrics
-                val width = (dm.widthPixels * 0.72f).toInt()
-                val height = (dm.heightPixels * 0.62f).toInt()
-                val left = (dm.widthPixels - width) / 2
-                val top = (dm.heightPixels - height) / 2
-                val opts = android.app.ActivityOptions.makeBasic().apply {
-                    setLaunchBounds(android.graphics.Rect(left, top, left + width, top + height))
-                }
-                context.startActivity(intent, opts.toBundle())
-            } else {
-                context.startActivity(intent)
+    fun launchMiniAppFromOverlay(packageName: String): MiniLaunchOutcome {
+        val dm = context.resources.displayMetrics
+        val width = (dm.widthPixels * 0.72f).toInt()
+        val height = (dm.heightPixels * 0.56f).toInt()
+        val left = (dm.widthPixels - width) / 2
+        val top = (dm.heightPixels - height) / 2
+
+        if (privilegeBridge.isShellPrivileged()) {
+            val launchedShell = privilegeBridge.launchAppInFreeformViaShell(
+                packageName = packageName,
+                left = left,
+                top = top,
+                right = left + width,
+                bottom = top + height
+            )
+            if (launchedShell) {
+                return MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM
             }
-            true
-        }.getOrElse {
-            launchApp(packageName)
         }
+
+        val freeformEnabled = runCatching {
+            Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) == 1
+        }.getOrDefault(false)
+
+        if (freeformEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            if (intent != null) {
+                intent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+                )
+                val launchedViaReflection = runCatching {
+                    val opts = android.app.ActivityOptions.makeBasic()
+                    opts.setLaunchBounds(android.graphics.Rect(left, top, left + width, top + height))
+                    val setMode = opts.javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                    setMode.invoke(opts, 5) // WINDOWING_MODE_FREEFORM = 5
+                    context.startActivity(intent, opts.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (launchedViaReflection) {
+                    return MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM
+                }
+            }
+        }
+
+        return MiniLaunchOutcome.REQUIRES_IN_APP_POPUP
     }
 
     fun scanSafFolderJunk(treeUri: android.net.Uri): Pair<String, List<SafJunkFile>> {
@@ -840,10 +957,13 @@ class SystemTelemetryEngine(private val context: Context) {
         val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
         val folderName = treeDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "المجلد المحدد" }
         val found = mutableListOf<SafJunkFile>()
-        val junkExtensions = listOf(".tmp", ".temp", ".log", ".bak", ".chk", ".cache", ".old")
+        val junkExtensions = listOf(
+            ".tmp", ".temp", ".log", ".bak", ".chk", ".cache", ".old",
+            ".apk", ".apks", ".xapk", ".exo", ".crdownload", ".part"
+        )
 
         fun scanDir(parentDocId: String, depth: Int) {
-            if (depth > 2 || found.size >= 80) return
+            if (depth > 3 || found.size >= 220) return
             val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
             val projection = arrayOf(
                 android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -857,18 +977,24 @@ class SystemTelemetryEngine(private val context: Context) {
                     val nameCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
                     val sizeCol = cursor.getColumnIndexOrThrow(android.provider.DocumentsContract.Document.COLUMN_SIZE)
-                    while (cursor.moveToNext() && found.size < 80) {
+                    while (cursor.moveToNext() && found.size < 220) {
                         val docId = cursor.getString(idCol) ?: continue
                         val name = cursor.getString(nameCol) ?: continue
                         val mime = cursor.getString(mimeCol) ?: ""
                         val size = cursor.getLong(sizeCol).coerceAtLeast(0L)
                         if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
-                            scanDir(docId, depth + 1)
+                            val dirLower = name.lowercase()
+                            val skipDir = dirLower == "dcim" || dirLower == "pictures" || dirLower == "camera"
+                            if (!skipDir) {
+                                scanDir(docId, depth + 1)
+                            }
                         } else {
                             val lower = name.lowercase()
                             val isJunk = junkExtensions.any { lower.endsWith(it) } ||
                                 lower.startsWith("thumb") ||
+                                lower.contains(".thumbnails") ||
                                 lower.contains(".trashed") ||
+                                lower.startsWith("msgstore-") ||
                                 size == 0L
                             if (isJunk) {
                                 val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)

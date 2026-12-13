@@ -1,5 +1,6 @@
 package com.example.thermal
 
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -10,6 +11,9 @@ import android.os.IBinder
 import androidx.core.content.ContextCompat
 import com.example.data.AntiLagConfig
 import com.example.data.AppPreferencesRepository
+import com.example.data.GameGraphicsConfig
+import com.example.data.GameModeConfig
+import com.example.data.ManagedAppInfo
 import com.example.data.SystemTelemetryEngine
 import com.example.data.ThermalAlertConfig
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +40,14 @@ class ThermalMonitorService : Service() {
     @Volatile
     private var latestAntiLagConfig = AntiLagConfig()
 
+    @Volatile
+    private var latestGameModeConfig = GameModeConfig()
+
+    @Volatile
+    private var latestGraphicsConfig = GameGraphicsConfig()
+
+    private var cachedApps: List<ManagedAppInfo> = emptyList()
+    private var lastAppsRefreshMs = 0L
     private var lastAlertTimestampMs = 0L
     private var lastAlertCpuTemp = 0f
     private var lastAlertBatteryTemp = 0f
@@ -44,17 +56,20 @@ class ThermalMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         engine = SystemTelemetryEngine(applicationContext)
+        engine.privilegeBridge.initialize()
         prefs = AppPreferencesRepository(applicationContext)
 
         serviceScope.launch {
-            prefs.thermalAlertConfig.collectLatest { cfg ->
-                latestThermalConfig = cfg
-            }
+            prefs.thermalAlertConfig.collectLatest { cfg -> latestThermalConfig = cfg }
         }
         serviceScope.launch {
-            prefs.antiLagConfig.collectLatest { cfg ->
-                latestAntiLagConfig = cfg
-            }
+            prefs.antiLagConfig.collectLatest { cfg -> latestAntiLagConfig = cfg }
+        }
+        serviceScope.launch {
+            prefs.gameModeConfig.collectLatest { cfg -> latestGameModeConfig = cfg }
+        }
+        serviceScope.launch {
+            prefs.gameGraphicsConfig.collectLatest { cfg -> latestGraphicsConfig = cfg }
         }
     }
 
@@ -86,26 +101,55 @@ class ThermalMonitorService : Service() {
     private fun startPollingLoop() {
         monitorJob = serviceScope.launch {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             while (isActive) {
                 val snap = engine.readTelemetrySnapshot()
                 val cfg = latestThermalConfig
                 val antiLag = latestAntiLagConfig
+                val gameCfg = latestGameModeConfig
+                val gfxCfg = latestGraphicsConfig
                 val now = System.currentTimeMillis()
 
-                // Periodic Anti-Lag background memory trim every 45s while persistent mode is active
-                if (antiLag.persistentBackground && antiLag.periodicTrimEnabled && (now - lastPeriodicTrimMs) >= 45_000L) {
-                    lastPeriodicTrimMs = now
+                // Refresh cached app map once every 60s instead of every loop tick to keep CPU overhead near 0%
+                if (cachedApps.isEmpty() || (now - lastAppsRefreshMs) >= 60_000L) {
+                    lastAppsRefreshMs = now
                     runCatching {
                         val prot = prefs.protectedPackages.first()
                         val rest = prefs.restrictedPackages.first()
                         val games = prefs.customGamePackages.first()
-                        val apps = engine.loadInstalledApps(prot, rest, games)
+                        cachedApps = engine.loadInstalledApps(prot, rest, games)
+                    }
+                }
+
+                // Active anti-lag enforcement: runs faster (every 12s, or immediately on lowMemory) during active gaming
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                val intervalMs = if (gameCfg.isActive || memInfo.lowMemory) 12_000L else 28_000L
+
+                if ((antiLag.persistentBackground || gameCfg.isActive) &&
+                    antiLag.periodicTrimEnabled &&
+                    (now - lastPeriodicTrimMs) >= intervalMs
+                ) {
+                    lastPeriodicTrimMs = now
+                    runCatching {
+                        val prot = prefs.protectedPackages.first()
+                        val rest = prefs.restrictedPackages.first()
+                        val fgPkg = engine.detectForegroundPackage()
+                        val effectiveProtected = if (!fgPkg.isNullOrBlank()) prot + fgPkg else prot
                         engine.runSmartBoost(
-                            apps = apps,
-                            protectedSet = prot,
+                            apps = cachedApps,
+                            protectedSet = effectiveProtected,
                             restrictedSet = rest,
                             clearOwnCache = false
                         )
+                        if (!fgPkg.isNullOrBlank() && cachedApps.any { it.packageName == fgPkg && it.isGame }) {
+                            engine.privilegeBridge.applyRealGameIntervention(
+                                packageName = fgPkg,
+                                renderScalePercent = gfxCfg.renderScalePercent,
+                                targetFps = if (gfxCfg.motionTraceBoostEnabled) 120 else 60,
+                                performanceMode = true
+                            )
+                        }
                     }
                 }
 
@@ -146,6 +190,7 @@ class ThermalMonitorService : Service() {
 
     override fun onDestroy() {
         monitorJob?.cancel()
+        engine.privilegeBridge.destroy()
         serviceScope.cancel()
         super.onDestroy()
     }

@@ -96,7 +96,9 @@ data class SystemPulseUiState(
     val wifiState: WifiHealthState = WifiHealthState(),
     val speedTestState: SpeedTestState = SpeedTestState(),
     val batteryChargerState: BatteryChargerState = BatteryChargerState(),
-    val cpuBoostState: CpuSpeedBoostState = CpuSpeedBoostState()
+    val cpuBoostState: CpuSpeedBoostState = CpuSpeedBoostState(),
+    val privilegeStatus: com.example.data.PrivilegeStatusSnapshot = com.example.data.PrivilegeStatusSnapshot(),
+    val automationProgress: com.example.service.AccessibilityAutomationProgress = com.example.service.AccessibilityAutomationProgress()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -189,6 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         ThermalNotificationHelper.ensureChannels(application)
+        engine.privilegeBridge.initialize()
         fpsTracker.start()
         observePreferences()
         startLiveTelemetryLoop()
@@ -224,6 +227,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            engine.privilegeBridge.status.collect { priv ->
+                _uiState.update { it.copy(privilegeStatus = priv) }
+            }
+        }
+
+        viewModelScope.launch {
+            com.example.service.PulseAccessibilityService.automationProgress.collect { prog ->
+                _uiState.update { it.copy(automationProgress = prog) }
+            }
+        }
+
+        viewModelScope.launch {
             combine(
                 prefs.thermalAlertConfig,
                 prefs.gameModeConfig,
@@ -241,7 +256,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     (gameCfg.isActive && thermalCfg.monitorDuringGames) ||
                         antiLagCfg.persistentBackground
                 ThermalMonitorService.syncServiceState(getApplication(), shouldRunGuard)
-                FloatingGameHudService.syncOverlayState(getApplication(), gfxCfg.fpsOverlayEnabled)
+                val shouldRunHud = gfxCfg.fpsOverlayEnabled ||
+                    (gfxCfg.autoDetectAppsAndGames && (gfxCfg.showEntryAnimations || gfxCfg.showSideMiniToolsBar))
+                FloatingGameHudService.syncOverlayState(getApplication(), shouldRunHud)
             }
         }
 
@@ -359,6 +376,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPermissionsAndApps() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
+            val privStatus = engine.privilegeBridge.refreshStatus()
             val loaded = withContext(Dispatchers.IO) {
                 engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
             }
@@ -368,6 +386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     apps = loaded,
+                    privilegeStatus = privStatus,
                     cleanScan = scan.copy(
                         safJunkFiles = state.cleanScan.safJunkFiles,
                         safFolderLabel = state.cleanScan.safFolderLabel,
@@ -555,25 +574,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isCleaning = true,
                         showCelebration = false,
                         cleanProgress = 0.15f,
-                        scanPhaseLabel = "إزالة الملفات المؤقتة والمخلفات..."
+                        scanPhaseLabel = "إزالة الملفات المؤقتة وكاش التطبيقات..."
                     )
                 )
             }
-            delay(280L)
+            delay(220L)
 
             var clearedBytes = 0L
             var trimmedApps = 0
             var freedRam = 0L
             var remainingSaf = _uiState.value.cleanScan.safJunkFiles
+            var usedDeepPrivilegedTrim = false
 
             withContext(Dispatchers.IO) {
+                val beforeFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
                 if (cleanOwnCache) {
                     clearedBytes += engine.clearOwnCaches()
+                    if (engine.privilegeBridge.isShellPrivileged()) {
+                        usedDeepPrivilegedTrim = engine.privilegeBridge.trimAllAppCachesPrivileged()
+                    }
                 }
                 if (cleanSafJunk && remainingSaf.isNotEmpty()) {
                     val safDeleted = engine.deleteSafJunkFiles(remainingSaf)
                     clearedBytes += safDeleted
                     remainingSaf = emptyList()
+                }
+                val afterFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+                val realFsDelta = (afterFree - beforeFree).coerceAtLeast(0L)
+                if (realFsDelta > clearedBytes) {
+                    clearedBytes = realFsDelta
                 }
             }
 
@@ -585,7 +614,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            delay(280L)
+            delay(220L)
 
             withContext(Dispatchers.IO) {
                 if (trimRam) {
@@ -604,21 +633,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     cleanScan = it.cleanScan.copy(
                         cleanProgress = 0.95f,
-                        scanPhaseLabel = "إعادة قياس المساحة المتاحة..."
+                        scanPhaseLabel = "إعادة قياس المساحة الفعلية..."
                     )
                 )
             }
-            delay(200L)
+            delay(180L)
 
+            val refreshedApps = withContext(Dispatchers.IO) {
+                engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
+            }
             val updatedScan = withContext(Dispatchers.IO) {
-                engine.scanCleanableStorage(_uiState.value.apps)
+                engine.scanCleanableStorage(refreshedApps)
             }
             val snapshot = withContext(Dispatchers.IO) {
                 engine.readTelemetrySnapshot()
             }
 
+            val summaryMsg = if (usedDeepPrivilegedTrim) {
+                "تم مسح كاش النظام والتطبيقات بالكامل وتقليص $trimmedApps عملية"
+            } else {
+                "تم تحرير $trimmedApps عملية ومسح المهملات المتاحة"
+            }
+
             _uiState.update { state ->
                 state.copy(
+                    apps = refreshedApps,
                     telemetry = snapshot,
                     cleanScan = updatedScan.copy(
                         safJunkFiles = remainingSaf,
@@ -631,15 +670,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastTrimmedCount = trimmedApps,
                         showCelebration = true
                     ),
-                    statusBannerMessage = "تم تحرير ${trimmedApps} عملية ومسح المهملات بنجاح"
+                    statusBannerMessage = summaryMsg
                 )
             }
             appendOptimizationLog(
-                title = "منظف المهملات",
+                title = if (usedDeepPrivilegedTrim) "تنظيف عميق (Root/Shizuku)" else "منظف المهملات",
                 detail = "تنظيف الكاش والمخلفات وتقليص $trimmedApps عملية",
                 freedBytes = clearedBytes + freedRam
             )
         }
+    }
+
+    fun runAutomatedAccessibilityCacheClean() {
+        val service = com.example.service.PulseAccessibilityService.instance
+        if (service == null) {
+            openAccessibilitySettings()
+            _uiState.update {
+                it.copy(statusBannerMessage = "يرجى تفعيل خدمة الأتمتة (إمكانية الوصول) لمسح كاش التطبيقات تلقائياً")
+            }
+            return
+        }
+        val targets = _uiState.value.cleanScan.heavyCacheApps
+        if (targets.isEmpty()) {
+            _uiState.update { it.copy(statusBannerMessage = "لا توجد تطبيقات بكاش كبير حالياً") }
+            return
+        }
+        val beforeFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+        service.runAutomatedCacheClean(targets) { cleanedApps ->
+            viewModelScope.launch {
+                val afterFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+                val freedStorage = (afterFree - beforeFree).coerceAtLeast(0L)
+                refreshPermissionsAndApps()
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "اكتمل مسح كاش $cleanedApps تطبيق آلياً!"
+                    )
+                }
+                appendOptimizationLog(
+                    title = "تنظيف الكاش التلقائي",
+                    detail = "مسح كاش $cleanedApps تطبيق عبر الأتمتة",
+                    freedBytes = freedStorage
+                )
+            }
+        }
+    }
+
+    fun runAutomatedAccessibilityForceStop() {
+        val service = com.example.service.PulseAccessibilityService.instance
+        if (service == null) {
+            openAccessibilitySettings()
+            _uiState.update {
+                it.copy(statusBannerMessage = "فعّل خدمة الأتمتة للإغلاق الإجباري للتطبيقات بدون روت")
+            }
+            return
+        }
+        val targets = _uiState.value.apps.filter {
+            !latestProtected.contains(it.packageName) &&
+                it.packageName != getApplication<Application>().packageName &&
+                (it.isRestricted || it.isActiveRecently)
+        }.take(10)
+        if (targets.isEmpty()) {
+            _uiState.update { it.copy(statusBannerMessage = "لا توجد تطبيقات نشطة بحاجة لإغلاق") }
+            return
+        }
+        service.runAutomatedForceStop(targets) { stoppedCount ->
+            viewModelScope.launch {
+                refreshPermissionsAndApps()
+                _uiState.update {
+                    it.copy(statusBannerMessage = "تم إيقاف $stoppedCount تطبيق إجبارياً في الخلفية")
+                }
+            }
+        }
+    }
+
+    fun cancelAccessibilityAutomation() {
+        com.example.service.PulseAccessibilityService.instance?.cancelAutomation()
     }
 
     fun scanUserFolder(treeUri: Uri) {
@@ -1035,6 +1140,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setFpsOverlayCompact(compact) }
     }
 
+    fun setFpsHudInGamesOnly(gamesOnly: Boolean) {
+        viewModelScope.launch { prefs.setFpsHudInGamesOnly(gamesOnly) }
+    }
+
+    fun setAutoDetectAppsAndGames(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoDetectAppsAndGames(enabled) }
+    }
+
+    fun setShowEntryAnimations(enabled: Boolean) {
+        viewModelScope.launch { prefs.setShowEntryAnimations(enabled) }
+    }
+
+    fun setShowSideMiniToolsBar(enabled: Boolean) {
+        viewModelScope.launch { prefs.setShowSideMiniToolsBar(enabled) }
+    }
+
     fun setFrameGenLevel(level: FrameGenLevel) {
         viewModelScope.launch { prefs.setFrameGenLevel(level) }
     }
@@ -1065,6 +1186,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePinnedOverlayApp(packageName: String) {
         viewModelScope.launch { prefs.togglePinnedOverlayApp(packageName) }
+    }
+
+    fun requestShizukuPermission() {
+        val requested = engine.privilegeBridge.requestShizukuPermission()
+        if (!requested) {
+            engine.privilegeBridge.openShizukuAppOrStore()
+            _uiState.update {
+                it.copy(statusBannerMessage = "شغّل تطبيق Shizuku أولاً ثم عد واضغط منح الإذن")
+            }
+        }
+    }
+
+    fun openShizukuApp() = engine.privilegeBridge.openShizukuAppOrStore()
+
+    fun openAccessibilitySettings() {
+        com.example.service.PulseAccessibilityService.openAccessibilitySettings(getApplication())
+    }
+
+    fun getAdbGrantCommand(): String = engine.privilegeBridge.getAdbGrantCommand()
+
+    fun copyAdbCommand() {
+        engine.privilegeBridge.copyAdbCommandToClipboard()
+        _uiState.update {
+            it.copy(statusBannerMessage = "تم نسخ أمر ADB للحافظة لتفعيل الصلاحيات والنوافذ الحرة")
+        }
+    }
+
+    fun enableFreeformSupport() {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { engine.privilegeBridge.enableFreeformSupport() }
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (ok) {
+                        "تم تفعيل وضع النوافذ الحرة (Freeform) على النظام!"
+                    } else {
+                        "شغّل Shizuku أو نفّذ أمر ADB لتفعيل Freeform للنظام، وتعمل النافذة المدمجة دائماً"
+                    }
+                )
+            }
+        }
     }
 
     fun applyProGraphicsProfileNow() {
@@ -1456,6 +1617,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         wifiEngine.setLowLatencyWifiLock(false)
+        engine.privilegeBridge.destroy()
         fpsTracker.stop()
         super.onCleared()
     }

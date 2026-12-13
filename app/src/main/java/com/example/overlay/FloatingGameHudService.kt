@@ -4,62 +4,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -68,29 +27,29 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.data.AntiLagConfig
 import com.example.data.AppPreferencesRepository
-import com.example.data.FpsLiveStats
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
+import com.example.data.GameModeConfig
 import com.example.data.ManagedAppInfo
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
+import com.example.service.PulseAccessibilityService
 import com.example.thermal.ThermalNotificationHelper
-import com.example.ui.components.AppIconImage
-import com.example.ui.components.TaskManagerSparkline
 import com.example.ui.formatBytes
-import com.example.ui.formatPercent
-import com.example.ui.theme.LocalTelemetryColors
-import com.example.ui.theme.MonoMetricMedium
-import com.example.ui.theme.MonoMetricSmall
+import com.example.ui.localization.AppLanguage
+import com.example.ui.localization.LocalAppLanguage
+import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.ui.theme.SystemPulseTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,30 +59,65 @@ class FloatingGameHudService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
+    private lateinit var powerManager: PowerManager
     private lateinit var prefs: AppPreferencesRepository
     private lateinit var engine: SystemTelemetryEngine
     private lateinit var fpsTracker: FpsMeterTracker
 
-    private var overlayView: ComposeView? = null
-    private var lifecycleOwner: OverlayLifecycleOwner? = null
-    private var windowLayoutParams: WindowManager.LayoutParams? = null
+    private var hudOverlayView: ComposeView? = null
+    private var hudLifecycleOwner: OverlayLifecycleOwner? = null
+    private var hudLayoutParams: WindowManager.LayoutParams? = null
+
+    private var sideDockView: ComposeView? = null
+    private var sideDockLifecycleOwner: OverlayLifecycleOwner? = null
+    private var sideDockLayoutParams: WindowManager.LayoutParams? = null
+
+    private var entryBannerView: ComposeView? = null
+    private var entryBannerLifecycleOwner: OverlayLifecycleOwner? = null
+    private var entryBannerJob: Job? = null
+
+    private var miniPopupView: ComposeView? = null
+    private var miniPopupLifecycleOwner: OverlayLifecycleOwner? = null
+    private var miniPopupLayoutParams: WindowManager.LayoutParams? = null
 
     private val telemetryFlow = MutableStateFlow(TelemetrySnapshot())
     private val graphicsConfigFlow = MutableStateFlow(GameGraphicsConfig())
+    private val gameModeConfigFlow = MutableStateFlow(GameModeConfig())
     private val antiLagConfigFlow = MutableStateFlow(AntiLagConfig())
     private val quickAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val allAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val themeModeFlow = MutableStateFlow("DARK")
+    private val appLanguageFlow = MutableStateFlow("ARABIC")
     private val hudActionNoteFlow = MutableStateFlow<String?>(null)
     private val isExpandedFlow = MutableStateFlow(true)
+
+    private val foregroundKindFlow = MutableStateFlow(ForegroundKind.NONE_OR_HOME)
+    private val entryBannerStateFlow = MutableStateFlow<EntryAnimationBannerState?>(null)
+
+    private data class MiniPopupState(
+        val isOpen: Boolean = false,
+        val title: String = "نافذة مصغّرة",
+        val url: String = "https://www.instagram.com/",
+        val targetPackage: String? = null,
+        val isMinimized: Boolean = false,
+        val isFocusable: Boolean = false,
+        val widthDp: Float = 320f,
+        val heightDp: Float = 420f
+    )
+
+    private val miniPopupStateFlow = MutableStateFlow(MiniPopupState())
+    private var lastDetectedForegroundPkg: String? = null
+    private var cachedLauncherPackages: Set<String> = emptySet()
 
     override fun onCreate() {
         super.onCreate()
         ThermalNotificationHelper.ensureChannels(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         prefs = AppPreferencesRepository(this)
         engine = SystemTelemetryEngine(this)
         fpsTracker = FpsMeterTracker(this)
+        cachedLauncherPackages = resolveLauncherPackages()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -141,8 +135,6 @@ class FloatingGameHudService : Service() {
         }
 
         startForegroundNotification()
-        ensureOverlayAttached()
-        fpsTracker.start()
         startCollectors()
 
         return START_STICKY
@@ -163,8 +155,8 @@ class FloatingGameHudService : Service() {
         )
         val notification = NotificationCompat.Builder(this, ThermalNotificationHelper.CHANNEL_GUARD)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("شاشة FPS ونافذة الألعاب العائمة نشطة")
-            .setContentText("تعمل فوق الألعاب والتطبيقات لمراقبة الإطارات وتنظيف الرام")
+            .setContentTitle("أدوات اللعب والنوافذ المصغّرة نشطة")
+            .setContentText("مراقبة FPS في الألعاب وشريط الأدوات الجانبي + النوافذ العائمة")
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -192,28 +184,176 @@ class FloatingGameHudService : Service() {
             prefs.gameGraphicsConfig.collect { cfg ->
                 graphicsConfigFlow.value = cfg
                 isExpandedFlow.value = !cfg.fpsOverlayCompact
-                val isFgActive = cfg.frameGenLevel != FrameGenLevel.OFF
-                fpsTracker.setFrameGenMode(isFgActive, cfg.frameGenLevel.multiplier)
+                fpsTracker.setFrameGenMode(cfg.frameGenLevel != FrameGenLevel.OFF)
                 refreshQuickAppsList(allAppsFlow.value, cfg.pinnedOverlayApps)
             }
         }
+        serviceScope.launch { prefs.gameModeConfig.collect { gameModeConfigFlow.value = it } }
+        serviceScope.launch { prefs.antiLagConfig.collect { antiLagConfigFlow.value = it } }
+        serviceScope.launch { prefs.themeMode.collect { themeModeFlow.value = it } }
+        serviceScope.launch { prefs.appLanguage.collect { appLanguageFlow.value = it } }
+
+        // Synchronize HUD + Side Mini-Tools Dock visibility cleanly
         serviceScope.launch {
-            prefs.antiLagConfig.collect { antiLagConfigFlow.value = it }
+            combine(graphicsConfigFlow, foregroundKindFlow) { cfg, fgKind ->
+                cfg to fgKind
+            }.collect { (cfg, fgKind) ->
+                val showHud = cfg.fpsOverlayEnabled &&
+                    (!cfg.fpsHudInGamesOnly || fgKind == ForegroundKind.GAME)
+
+                if (showHud) {
+                    ensureFpsHudAttached()
+                    fpsTracker.start()
+                } else {
+                    detachFpsHud()
+                    fpsTracker.stop()
+                }
+
+                val showSideDock = cfg.autoDetectAppsAndGames &&
+                    cfg.showSideMiniToolsBar &&
+                    (fgKind == ForegroundKind.GAME || fgKind == ForegroundKind.APP)
+                if (showSideDock) {
+                    ensureSideDockAttached()
+                } else {
+                    detachSideDock()
+                }
+            }
         }
+
+        // Synchronize Built-in Floating Mini-Window Overlay
         serviceScope.launch {
-            prefs.themeMode.collect { themeModeFlow.value = it }
+            miniPopupStateFlow.collect { popup ->
+                if (popup.isOpen) {
+                    ensureMiniPopupAttached()
+                    updateMiniPopupWindowParams(popup)
+                } else {
+                    detachMiniPopup()
+                }
+            }
         }
+
+        // Load app inventory once
         serviceScope.launch(Dispatchers.IO) {
             val loaded = engine.loadInstalledApps(emptySet(), emptySet(), emptySet())
             allAppsFlow.value = loaded
             refreshQuickAppsList(loaded, graphicsConfigFlow.value.pinnedOverlayApps)
         }
-        serviceScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                telemetryFlow.value = engine.readTelemetrySnapshot()
-                delay(1000L)
+
+        // Observe accessibility foreground window events instantly
+        serviceScope.launch {
+            PulseAccessibilityService.foregroundPackage.collect { pkg ->
+                if (!pkg.isNullOrBlank()) {
+                    handleForegroundPackageChanged(pkg)
+                }
             }
         }
+
+        // Periodic lightweight telemetry & fallback foreground detector
+        serviceScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (powerManager.isInteractive) {
+                    val detectedPkg = engine.detectForegroundPackage()
+                    if (!detectedPkg.isNullOrBlank()) {
+                        withContext(Dispatchers.Main.immediate) {
+                            handleForegroundPackageChanged(detectedPkg)
+                        }
+                    }
+                    if (hudOverlayView != null) {
+                        telemetryFlow.value = engine.readTelemetrySnapshot()
+                    }
+                }
+                delay(1400L)
+            }
+        }
+    }
+
+    private fun handleForegroundPackageChanged(pkg: String) {
+        if (pkg == lastDetectedForegroundPkg) return
+        lastDetectedForegroundPkg = pkg
+
+        val isHomeOrSelf = pkg == packageName ||
+            cachedLauncherPackages.contains(pkg) ||
+            pkg == "com.android.systemui" ||
+            pkg == "com.android.settings"
+
+        if (isHomeOrSelf) {
+            foregroundKindFlow.value = ForegroundKind.NONE_OR_HOME
+            return
+        }
+
+        val appInfo = allAppsFlow.value.firstOrNull { it.packageName == pkg }
+        val isGame = appInfo?.isGame ?: isLikelyGamePackage(pkg)
+        val kind = if (isGame) ForegroundKind.GAME else ForegroundKind.APP
+        foregroundKindFlow.value = kind
+
+        val appLabel = appInfo?.appName ?: resolveAppLabel(pkg)
+        val cfg = graphicsConfigFlow.value
+
+        if (cfg.autoDetectAppsAndGames && cfg.showEntryAnimations) {
+            showEntryAnimationBanner(
+                appName = appLabel,
+                isGame = isGame,
+                badge = if (isGame) "${cfg.upscaleTech.badge} • ${cfg.frameGenLevel.badge}" else "APP"
+            )
+        }
+
+        // Real intervention automatically when entering a game
+        if (isGame && (gameModeConfigFlow.value.isActive || antiLagConfigFlow.value.persistentBackground)) {
+            serviceScope.launch(Dispatchers.IO) {
+                engine.applyProGameGraphicsProfile(
+                    apps = allAppsFlow.value,
+                    protectedSet = emptySet(),
+                    restrictedSet = emptySet(),
+                    graphicsConfig = cfg,
+                    targetGamePackage = pkg
+                )
+            }
+        }
+    }
+
+    private fun showEntryAnimationBanner(appName: String, isGame: Boolean, badge: String) {
+        val banner = EntryAnimationBannerState(
+            title = if (isGame) "وضع الألعاب نشط" else "وضع التطبيق نشط",
+            subtitle = if (isGame) "تحسين $appName ومنع التقطيع" else "أدوات سريعة مفعّلة مع $appName",
+            isGame = isGame,
+            renderBadge = badge,
+            token = System.currentTimeMillis()
+        )
+        entryBannerStateFlow.value = banner
+        ensureEntryBannerAttached()
+        entryBannerJob?.cancel()
+        entryBannerJob = serviceScope.launch {
+            delay(2550L)
+            detachEntryBanner()
+        }
+    }
+
+    private fun resolveAppLabel(pkg: String): String {
+        return runCatching {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+    }
+
+    private fun resolveLauncherPackages(): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0)
+        }
+        return infos.mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    private fun isLikelyGamePackage(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        val keywords = listOf(
+            "game", "pubg", "tencent", "activision", "supercell", "roblox", "minecraft",
+            "mojang", "garena", "freefire", "mihoyo", "genshin", "gameloft", "ea.",
+            "epicgames", "unity", "riotgames", "mobile.legends", "konami", "zynga"
+        )
+        return keywords.any { lower.contains(it) }
     }
 
     private fun refreshQuickAppsList(all: List<ManagedAppInfo>, pinned: Set<String>) {
@@ -221,29 +361,30 @@ class FloatingGameHudService : Service() {
         val selected = if (pinned.isNotEmpty()) {
             all.filter { pinned.contains(it.packageName) }
         } else {
-            // Default to popular non-game user apps (messaging/browser/utilities)
             all.filter { !it.isGame && !it.isSystemApp }.take(8)
         }
         quickAppsFlow.value = selected
     }
 
-    private fun ensureOverlayAttached() {
-        if (overlayView != null) return
-
-        val owner = OverlayLifecycleOwner().also { it.onCreate() }
-        lifecycleOwner = owner
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+    }
+
+    // region 1. Floating FPS HUD Window
+    private fun ensureFpsHudAttached() {
+        if (hudOverlayView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        hudLifecycleOwner = owner
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -251,7 +392,7 @@ class FloatingGameHudService : Service() {
             x = 24
             y = 140
         }
-        windowLayoutParams = params
+        hudLayoutParams = params
 
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -265,10 +406,14 @@ class FloatingGameHudService : Service() {
                 val antiLagCfg by antiLagConfigFlow.collectAsStateWithLifecycle()
                 val quickApps by quickAppsFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
                 val actionNote by hudActionNoteFlow.collectAsStateWithLifecycle()
                 val expanded by isExpandedFlow.collectAsStateWithLifecycle()
 
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
                     SystemPulseTheme(themeMode = themeMode) {
                         FloatingHudOverlayContent(
                             telemetry = telemetry,
@@ -279,7 +424,7 @@ class FloatingGameHudService : Service() {
                             actionNote = actionNote,
                             isExpanded = expanded,
                             onDragDelta = { dx, dy ->
-                                windowLayoutParams?.let { lp ->
+                                hudLayoutParams?.let { lp ->
                                     lp.x = (lp.x + dx.roundToInt()).coerceAtLeast(0)
                                     lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(0)
                                     runCatching { windowManager.updateViewLayout(this, lp) }
@@ -294,20 +439,16 @@ class FloatingGameHudService : Service() {
                             onQuickCool = { runMiniThermalCool() },
                             onCycleFrameGen = { cycleFrameGen() },
                             onCycleUpscaler = { cycleUpscaler() },
-                            onLaunchMiniApp = { app ->
-                                engine.launchMiniAppFromOverlay(app.packageName)
-                                showTransientNote("فتح ${app.appName}")
-                            },
+                            onLaunchMiniApp = { app -> launchAppOrMiniPopup(app) },
+                            onOpenWebMiniPopup = { label, url -> openFloatingMiniWebPopup(label, url, null) },
                             onTogglePin = {
                                 val pinned = !graphicsCfg.fpsOverlayPinned
-                                serviceScope.launch {
-                                    prefs.setFpsOverlayPinned(pinned)
-                                }
+                                serviceScope.launch { prefs.setFpsOverlayPinned(pinned) }
+                                showTransientNote(if (pinned) "تم تثبيت الشريط" else "تم فك التثبيت")
                             },
                             onCloseOverlay = {
                                 serviceScope.launch {
                                     prefs.setFpsOverlayEnabled(false)
-                                    stopSelf()
                                 }
                             }
                         )
@@ -316,13 +457,291 @@ class FloatingGameHudService : Service() {
             }
         }
 
-        overlayView = view
-        runCatching {
-            windowManager.addView(view, params)
-        }.onFailure {
-            stopSelf()
+        hudOverlayView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun detachFpsHud() {
+        hudOverlayView?.let { v -> runCatching { windowManager.removeView(v) } }
+        hudOverlayView = null
+        hudLifecycleOwner?.onDestroy()
+        hudLifecycleOwner = null
+        hudLayoutParams = null
+    }
+    // endregion
+
+    // region 2. Auto Entry Animation Window
+    private fun ensureEntryBannerAttached() {
+        if (entryBannerView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        entryBannerLifecycleOwner = owner
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = 90
+        }
+
+        val view = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                val state by entryBannerStateFlow.collectAsStateWithLifecycle()
+                val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
+                    SystemPulseTheme(themeMode = themeMode) {
+                        ForegroundEntryAnimationBanner(state = state)
+                    }
+                }
+            }
+        }
+
+        entryBannerView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun detachEntryBanner() {
+        entryBannerView?.let { v -> runCatching { windowManager.removeView(v) } }
+        entryBannerView = null
+        entryBannerLifecycleOwner?.onDestroy()
+        entryBannerLifecycleOwner = null
+    }
+    // endregion
+
+    // region 3. Side Mini-Tools Edge Dock
+    private fun ensureSideDockAttached() {
+        if (sideDockView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        sideDockLifecycleOwner = owner
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 0
+            y = 360
+        }
+        sideDockLayoutParams = params
+
+        val view = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                val fgKind by foregroundKindFlow.collectAsStateWithLifecycle()
+                val cfg by graphicsConfigFlow.collectAsStateWithLifecycle()
+                val quickApps by quickAppsFlow.collectAsStateWithLifecycle()
+                val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
+
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
+                    SystemPulseTheme(themeMode = themeMode) {
+                        SideMiniToolsDockOverlay(
+                            foregroundKind = fgKind,
+                            isPinned = cfg.fpsOverlayPinned,
+                            fpsOverlayEnabled = cfg.fpsOverlayEnabled,
+                            renderBadge = cfg.upscaleTech.badge,
+                            quickApps = quickApps,
+                            onDragY = { dy ->
+                                sideDockLayoutParams?.let { lp ->
+                                    lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(60)
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onToggleFpsHud = {
+                                serviceScope.launch {
+                                    prefs.setFpsOverlayEnabled(!cfg.fpsOverlayEnabled)
+                                }
+                            },
+                            onBoostRam = { runMiniRamClean() },
+                            onCoolThermal = { runMiniThermalCool() },
+                            onCycleRenderScale = { cycleUpscaler() },
+                            onTogglePin = {
+                                serviceScope.launch { prefs.setFpsOverlayPinned(!cfg.fpsOverlayPinned) }
+                            },
+                            onOpenMiniPopup = { title, url -> openFloatingMiniWebPopup(title, url, null) },
+                            onLaunchMiniApp = { app -> launchAppOrMiniPopup(app) }
+                        )
+                    }
+                }
+            }
+        }
+
+        sideDockView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun detachSideDock() {
+        sideDockView?.let { v -> runCatching { windowManager.removeView(v) } }
+        sideDockView = null
+        sideDockLifecycleOwner?.onDestroy()
+        sideDockLifecycleOwner = null
+        sideDockLayoutParams = null
+    }
+    // endregion
+
+    // region 4. Built-In Floating Mini-Window Popup (keeps game alive!)
+    private fun launchAppOrMiniPopup(app: ManagedAppInfo) {
+        val outcome = engine.launchMiniAppFromOverlay(app.packageName)
+        if (outcome == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
+            showTransientNote("تم فتح ${app.appName} بنافذة النظام الحرة")
+        } else {
+            val safeUrl = resolveSafeMiniAppUrl(app.packageName, app.appName)
+            openFloatingMiniWebPopup(app.appName, safeUrl, app.packageName)
+            showTransientNote("فتح ${app.appName} بالنافذة العائمة فوق اللعبة")
         }
     }
+
+    private fun openFloatingMiniWebPopup(title: String, url: String, pkg: String?) {
+        val safeUrl = if (isSafeWebUrl(url)) url else "https://www.google.com/"
+        miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
+            isOpen = true,
+            title = title,
+            url = safeUrl,
+            targetPackage = pkg,
+            isMinimized = false
+        )
+    }
+
+    private fun ensureMiniPopupAttached() {
+        if (miniPopupView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        miniPopupLifecycleOwner = owner
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 40
+            y = 180
+        }
+        miniPopupLayoutParams = params
+
+        val view = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                val popup by miniPopupStateFlow.collectAsStateWithLifecycle()
+                val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
+
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
+                    SystemPulseTheme(themeMode = themeMode) {
+                        FloatingMiniPopupWindowContent(
+                            title = popup.title,
+                            targetUrl = popup.url,
+                            targetPackage = popup.targetPackage,
+                            isMinimized = popup.isMinimized,
+                            isFocusableForKeyboard = popup.isFocusable,
+                            widthDp = popup.widthDp,
+                            heightDp = popup.heightDp,
+                            onDragPosition = { dx, dy ->
+                                miniPopupLayoutParams?.let { lp ->
+                                    lp.x = (lp.x + dx.roundToInt()).coerceAtLeast(0)
+                                    lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(0)
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onResizeDelta = { dx, dy ->
+                                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                                val cur = miniPopupStateFlow.value
+                                miniPopupStateFlow.value = cur.copy(
+                                    widthDp = (cur.widthDp + (dx / density)).coerceIn(260f, 410f),
+                                    heightDp = (cur.heightDp + (dy / density)).coerceIn(300f, 540f)
+                                )
+                            },
+                            onSelectUrl = { newTitle, newUrl ->
+                                miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
+                                    title = newTitle,
+                                    url = newUrl
+                                )
+                            },
+                            onToggleKeyboardFocus = {
+                                val cur = miniPopupStateFlow.value
+                                miniPopupStateFlow.value = cur.copy(isFocusable = !cur.isFocusable)
+                            },
+                            onToggleMinimize = {
+                                val cur = miniPopupStateFlow.value
+                                val nextMin = !cur.isMinimized
+                                miniPopupStateFlow.value = cur.copy(
+                                    isMinimized = nextMin,
+                                    isFocusable = if (nextMin) false else cur.isFocusable
+                                )
+                            },
+                            onTryOpenNativeFreeform = { pkg ->
+                                val outcome = engine.launchMiniAppFromOverlay(pkg)
+                                if (outcome == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
+                                    miniPopupStateFlow.value = miniPopupStateFlow.value.copy(isOpen = false)
+                                } else {
+                                    showTransientNote("النظام يمنع Freeform؛ فعّل Shizuku لتشغيل التطبيق نفسه مصغراً")
+                                }
+                            },
+                            onClosePopup = {
+                                miniPopupStateFlow.value = miniPopupStateFlow.value.copy(
+                                    isOpen = false,
+                                    isFocusable = false
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        miniPopupView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun updateMiniPopupWindowParams(popup: MiniPopupState) {
+        val lp = miniPopupLayoutParams ?: return
+        val v = miniPopupView ?: return
+        val baseFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        lp.flags = if (popup.isFocusable && !popup.isMinimized) {
+            baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        } else {
+            baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        runCatching { windowManager.updateViewLayout(v, lp) }
+    }
+
+    private fun detachMiniPopup() {
+        miniPopupView?.let { v -> runCatching { windowManager.removeView(v) } }
+        miniPopupView = null
+        miniPopupLifecycleOwner?.onDestroy()
+        miniPopupLifecycleOwner = null
+        miniPopupLayoutParams = null
+    }
+    // endregion
 
     private fun runMiniRamClean() {
         serviceScope.launch {
@@ -365,10 +784,11 @@ class FloatingGameHudService : Service() {
                     apps = allAppsFlow.value,
                     protectedSet = emptySet(),
                     restrictedSet = emptySet(),
-                    graphicsConfig = graphicsConfigFlow.value.copy(frameGenLevel = next)
+                    graphicsConfig = graphicsConfigFlow.value.copy(frameGenLevel = next),
+                    targetGamePackage = lastDetectedForegroundPkg
                 )
             }
-            showTransientNote("توليد الإطارات: ${next.label}")
+            showTransientNote("تثبيت الإطار: ${next.label}")
         }
     }
 
@@ -377,15 +797,23 @@ class FloatingGameHudService : Service() {
             val entries = UpscaleTechMode.entries
             val next = entries[(graphicsConfigFlow.value.upscaleTech.ordinal + 1) % entries.size]
             prefs.setUpscaleTech(next)
+            val newScale = when (next) {
+                UpscaleTechMode.OFF -> 100
+                UpscaleTechMode.FSR_QUALITY -> 85
+                UpscaleTechMode.DLSS_PERFORMANCE -> 75
+                UpscaleTechMode.ULTRA_FSR_PLUS -> 65
+            }
+            prefs.setRenderScalePercent(newScale)
             withContext(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = allAppsFlow.value,
                     protectedSet = emptySet(),
                     restrictedSet = emptySet(),
-                    graphicsConfig = graphicsConfigFlow.value.copy(upscaleTech = next)
+                    graphicsConfig = graphicsConfigFlow.value.copy(upscaleTech = next, renderScalePercent = newScale),
+                    targetGamePackage = lastDetectedForegroundPkg
                 )
             }
-            showTransientNote("وضع المعالجة: ${next.label}")
+            showTransientNote("دقة الرندر: ${next.label}")
         }
     }
 
@@ -400,13 +828,12 @@ class FloatingGameHudService : Service() {
     }
 
     override fun onDestroy() {
+        entryBannerJob?.cancel()
         fpsTracker.stop()
-        overlayView?.let { v ->
-            runCatching { windowManager.removeView(v) }
-        }
-        overlayView = null
-        lifecycleOwner?.onDestroy()
-        lifecycleOwner = null
+        detachFpsHud()
+        detachSideDock()
+        detachEntryBanner()
+        detachMiniPopup()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -440,463 +867,6 @@ class FloatingGameHudService : Service() {
                     context.stopService(Intent(context, FloatingGameHudService::class.java))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FloatingHudOverlayContent(
-    telemetry: TelemetrySnapshot,
-    fpsStats: FpsLiveStats,
-    graphicsConfig: GameGraphicsConfig,
-    antiLagConfig: AntiLagConfig,
-    quickApps: List<ManagedAppInfo>,
-    actionNote: String?,
-    isExpanded: Boolean,
-    onDragDelta: (Float, Float) -> Unit,
-    onToggleExpand: () -> Unit,
-    onCleanRam: () -> Unit,
-    onQuickCool: () -> Unit,
-    onCycleFrameGen: () -> Unit,
-    onCycleUpscaler: () -> Unit,
-    onLaunchMiniApp: (ManagedAppInfo) -> Unit,
-    onTogglePin: () -> Unit,
-    onCloseOverlay: () -> Unit
-) {
-    val tc = LocalTelemetryColors.current
-    val fpsColor = when {
-        fpsStats.currentFps >= (fpsStats.targetHz * 0.85f).toInt() -> tc.ramAccent
-        fpsStats.currentFps >= (fpsStats.targetHz * 0.60f).toInt() -> tc.batteryAccent
-        else -> tc.dangerAccent
-    }
-    val gpuPercent = telemetry.gpuHistory.lastOrNull() ?: 0f
-
-    if (!isExpanded) {
-        // Compact Draggable FPS & Telemetry Pill inside Games
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            border = BorderStroke(1.2.dp, fpsColor.copy(alpha = 0.7f)),
-            shadowElevation = 8.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount.x, dragAmount.y)
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(fpsColor)
-                )
-                Text(
-                    text = "${fpsStats.currentFps} FPS",
-                    style = MonoMetricMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = fpsColor
-                )
-                Text(
-                    text = "CPU ${telemetry.cpuUsagePercent.roundToInt()}% • ${telemetry.cpuTempCelsius.roundToInt()}°",
-                    style = MonoMetricSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = tc.cpuAccent.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "${graphicsConfig.frameGenLevel.badge} • ${graphicsConfig.upscaleTech.badge}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tc.cpuAccent,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onCleanRam,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CleaningServices,
-                        contentDescription = "تنظيف الرام",
-                        tint = tc.ramAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "توسيع النافذة العائمة",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    } else {
-        // Full Floating Game Dock + Live FPS Analyzer + Mini RAM Cleaner + App Switcher
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            border = BorderStroke(1.2.dp, tc.cpuAccent.copy(alpha = 0.55f)),
-            shadowElevation = 12.dp,
-            modifier = Modifier.widthIn(min = 290.dp, max = 330.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(fpsColor.copy(alpha = 0.09f), Color.Transparent)
-                        )
-                    )
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Draggable Top Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                onDragDelta(dragAmount.x, dragAmount.y)
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragIndicator,
-                            contentDescription = "سحب النافذة",
-                            tint = tc.mutedText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Speed,
-                            contentDescription = null,
-                            tint = fpsColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "تحليل الألعاب و FPS",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "تثبيت النافذة",
-                                tint = if (graphicsConfig.fpsOverlayPinned) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(onClick = onToggleExpand, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "تصغير للشريط",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(30.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "إغلاق الشاشة العائمة",
-                                tint = tc.dangerAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Live FPS Meter & Frame Pacing Sparkline
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, tc.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "${fpsStats.currentFps}",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = fpsColor
-                                )
-                                Text(
-                                    text = "FPS / ${fpsStats.targetHz}Hz",
-                                    style = MonoMetricSmall,
-                                    color = tc.mutedText,
-                                    modifier = Modifier.padding(bottom = 3.dp)
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = String.format("%.1f ms", fpsStats.frameTimeMs),
-                                    style = MonoMetricSmall,
-                                    color = tc.cpuAccent
-                                )
-                                Text(
-                                    text = "1% Low: ${fpsStats.onePercentLowFps} • ثبات ${fpsStats.stabilityPercent}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tc.mutedText
-                                )
-                            }
-                        }
-
-                        TaskManagerSparkline(
-                            points = fpsStats.fpsHistory,
-                            accentColor = fpsColor,
-                            maxValue = fpsStats.targetHz.toFloat().coerceAtLeast(60f),
-                            showGrid = true,
-                            showPeakGuide = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                        )
-                    }
-                }
-
-                // Hardware Stats Row (CPU / GPU / RAM / Temp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HudMiniStat("CPU", formatPercent(telemetry.cpuUsagePercent), tc.cpuAccent, Modifier.weight(1f))
-                    HudMiniStat("GPU", formatPercent(gpuPercent), tc.storageAccent, Modifier.weight(1f))
-                    HudMiniStat("RAM حر", formatBytes(telemetry.ramAvailableBytes), tc.ramAccent, Modifier.weight(1f))
-                    HudMiniStat("حرارة", "${telemetry.cpuTempCelsius.roundToInt()}°C", tc.batteryAccent, Modifier.weight(1f))
-                }
-
-                // Active Modes & DLSS/FSR/FrameGen Quick Switchers
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = onCycleFrameGen,
-                        shape = RoundedCornerShape(10.dp),
-                        color = tc.ramAccent.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("Frame Gen", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
-                            Text(graphicsConfig.frameGenLevel.badge, style = MonoMetricSmall, color = tc.ramAccent)
-                        }
-                    }
-
-                    Surface(
-                        onClick = onCycleUpscaler,
-                        shape = RoundedCornerShape(10.dp),
-                        color = tc.cpuAccent.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("DLSS / FSR", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
-                            Text(graphicsConfig.upscaleTech.badge, style = MonoMetricSmall, color = tc.cpuAccent)
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = tc.batteryAccent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.4f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                            Text("Anti-Lag", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
-                            Text(
-                                text = if (antiLagConfig.persistentBackground) "مستمر" else "نشط",
-                                style = MonoMetricSmall,
-                                color = tc.batteryAccent
-                            )
-                        }
-                    }
-                }
-
-                // Mini Action Row: RAM Cleaner & Instant Thermal Cool
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = onCleanRam,
-                        shape = RoundedCornerShape(10.dp),
-                        color = tc.ramAccent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CleaningServices,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "تنظيف الرام",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = onQuickCool,
-                        shape = RoundedCornerShape(10.dp),
-                        color = tc.cpuAccent.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AcUnit,
-                                contentDescription = null,
-                                tint = tc.cpuAccent,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "تبريد وتقليص",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tc.cpuAccent
-                            )
-                        }
-                    }
-                }
-
-                if (!actionNote.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = tc.ramAccent.copy(alpha = 0.18f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = actionNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = tc.ramAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Mini In-Game App Launcher Row
-                if (quickApps.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "تشغيل تطبيقات أثناء اللعب:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tc.mutedText
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickApps.forEach { app ->
-                                Surface(
-                                    onClick = { onLaunchMiniApp(app) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.width(56.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 28.dp)
-                                        Text(
-                                            text = app.appName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HudMiniStat(
-    label: String,
-    value: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalTelemetryColors.current.mutedText, maxLines = 1)
-            Text(
-                text = value,
-                style = MonoMetricSmall,
-                fontWeight = FontWeight.Bold,
-                color = color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
