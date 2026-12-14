@@ -87,6 +87,13 @@ fun DashboardScreen(
     onOpenDeveloperSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenRestrictedAppInfo: () -> Unit,
+    onOpenOverlaySettings: () -> Unit = {},
+    onOpenDndSettings: () -> Unit = {},
+    onOpenBatteryUnrestricted: () -> Unit = {},
+    onRequestNotifications: () -> Unit = {},
+    onToggleFastAnimations: () -> Unit = {},
+    onRunThermalCooler: () -> Unit = {},
+    onTestNetworkLatency: () -> Unit = {},
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     onToggleGameMode: () -> Unit,
@@ -368,7 +375,11 @@ fun DashboardScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (root.isRootGranted) "تحسين ذكي عميق (Root)" else "تحسين ذكي فوري",
+                                    text = if (root.isRootGranted) {
+                                        "تنظيف الرام العميق Mem Reduct (Root)"
+                                    } else {
+                                        "تنظيف الرام العميق (Mem Reduct)"
+                                    },
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -468,21 +479,80 @@ fun DashboardScreen(
             }
         }
 
-        // Elevated Permissions & No-Root Super Access Hub (Shizuku + Usage Watcher + Root + Freeform)
+        // Elevated Permissions & No-Root Super Access Hub (Shizuku + All Permissions + Without-PC Wizard)
         item {
             ElevatedPermissionsCard(
                 status = uiState.privilegeStatus,
                 adbCommand = adbCommand,
                 isRequestingRoot = uiState.isRequestingRoot,
+                hasOverlayPermission = uiState.hasOverlayPermission,
+                hasDndAccess = uiState.hasDndAccess,
+                hasNotificationPermission = uiState.hasNotificationPermission,
                 onRequestRoot = onRequestRoot,
                 onRequestShizuku = onRequestShizuku,
                 onOpenShizukuApp = onOpenShizukuApp,
                 onOpenDeveloperSettings = onOpenDeveloperSettings,
                 onOpenUsageSettings = onOpenUsageSettings,
                 onOpenRestrictedAppInfo = onOpenRestrictedAppInfo,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onOpenDndSettings = onOpenDndSettings,
+                onOpenBatteryUnrestricted = onOpenBatteryUnrestricted,
+                onRequestNotifications = onRequestNotifications,
                 onCopyAdbCommand = onCopyAdbCommand,
                 onEnableFreeform = onEnableFreeform
             )
+        }
+
+        // Pro Power Features Row (Extra Hardware & System Tools)
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = appText("ميزات التيربو الإضافية", "Pro Power Suite"),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DashboardPowerTile(
+                            title = appText("تسريع اللمس 0.5x", "0.5x Speed"),
+                            subtitle = if (uiState.fastAnimationsActive) appText("مفعل", "ON") else appText("تفعيل", "Tap"),
+                            accent = if (uiState.fastAnimationsActive) tc.ramAccent else tc.cpuAccent,
+                            onClick = onToggleFastAnimations,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_fast_anim_tile")
+                        )
+                        DashboardPowerTile(
+                            title = appText("تبريد جليدي", "Cooler"),
+                            subtitle = "${telemetry.cpuTempCelsius.roundToInt()}°C",
+                            accent = tc.cpuAccent,
+                            onClick = onRunThermalCooler,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_cooler_tile")
+                        )
+                        DashboardPowerTile(
+                            title = appText("قياس Ping", "Ping Test"),
+                            subtitle = uiState.networkLatencyMs?.let { "${it}ms" } ?: appText("فحص", "Test"),
+                            accent = tc.batteryAccent,
+                            onClick = onTestNetworkLatency,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_ping_tile")
+                        )
+                    }
+                }
+            }
         }
 
         // Section Label
@@ -721,5 +791,44 @@ private fun DeviceTierBadge(tier: DeviceTier) {
             color = color,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
+    }
+}
+
+@Composable
+private fun DashboardPowerTile(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.11f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MonoMetricSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1
+            )
+        }
     }
 }

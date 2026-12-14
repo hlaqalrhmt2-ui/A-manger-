@@ -100,7 +100,8 @@ data class SystemPulseUiState(
     val privilegeStatus: com.example.data.PrivilegeStatusSnapshot = com.example.data.PrivilegeStatusSnapshot(),
     val isOverlayBlockedByGo: Boolean = false,
     val showInAppMiniBrowser: Boolean = false,
-    val showRestrictedSettingsGuide: Boolean = false
+    val showRestrictedSettingsGuide: Boolean = false,
+    val fastAnimationsActive: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -504,6 +505,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val snapshot = withContext(Dispatchers.IO) {
                 engine.readTelemetrySnapshot()
             }
+            val totalFreedMb = (outcome.freedRamBytes + outcome.clearedCacheBytes) / (1024f * 1024f)
+            val memLabel = if (totalFreedMb >= 1f) String.format("%.1f MB", totalFreedMb) else "${(outcome.freedRamBytes + outcome.clearedCacheBytes) / 1024L} KB"
             _uiState.update { state ->
                 state.copy(
                     isBoosting = false,
@@ -516,12 +519,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastTrimmedCount = outcome.trimmedProcessCount
                     ),
                     telemetry = snapshot,
-                    statusBannerMessage = "تم تحسين الجهاز وتقليص ${outcome.trimmedProcessCount} عملية خلفية"
+                    statusBannerMessage = if (totalFreedMb >= 1f) {
+                        "تنظيف Mem Reduct: تم تحرير $memLabel وتقليص ${outcome.trimmedProcessCount} عملية"
+                    } else {
+                        "تم تقليص ${outcome.trimmedProcessCount} عملية خلفية وتحديث الذاكرة"
+                    }
                 )
             }
             appendOptimizationLog(
-                title = "تحسين ذكي فوري",
-                detail = "تقليص ${outcome.trimmedProcessCount} عملية خلفية",
+                title = "تنظيف الرام العميق (Mem Reduct)",
+                detail = "تقليص ${outcome.trimmedProcessCount} عملية • تحرير $memLabel",
                 freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
             )
         }
@@ -875,16 +882,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleGameModeActive() {
         viewModelScope.launch {
             val current = gameModeConfig.value
+            val gfx = gameGraphicsConfig.value
             val nextActive = !current.isActive
             prefs.setGameModeActive(nextActive)
             if (nextActive) {
-                if (current.autoTrimBackground || current.autoClearCache) {
-                    withContext(Dispatchers.IO) {
+                if (gfx.showEntryAnimations) {
+                    FloatingGameHudService.triggerGameEntryAnimation(
+                        context = getApplication(),
+                        appName = "وضع الألعاب الفائق",
+                        isGame = true
+                    )
+                }
+                withContext(Dispatchers.IO) {
+                    if (current.autoTrimBackground || current.autoClearCache) {
                         engine.runSmartBoost(
                             apps = _uiState.value.apps,
                             protectedSet = latestProtected,
                             restrictedSet = latestRestricted,
                             clearOwnCache = current.autoClearCache
+                        )
+                    }
+                    if (engine.privilegeBridge.isShellPrivileged()) {
+                        engine.applyProGameGraphicsProfile(
+                            apps = _uiState.value.apps,
+                            protectedSet = latestProtected,
+                            restrictedSet = latestRestricted,
+                            graphicsConfig = gfx
                         )
                     }
                 }
@@ -905,15 +928,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun launchGameWithBoost(app: ManagedAppInfo) {
         viewModelScope.launch {
             val cfg = gameModeConfig.value
+            val gfx = gameGraphicsConfig.value
             prefs.setGameModeActive(true)
+            if (gfx.showEntryAnimations) {
+                FloatingGameHudService.triggerGameEntryAnimation(
+                    context = getApplication(),
+                    appName = app.appName,
+                    isGame = true
+                )
+            }
             withContext(Dispatchers.IO) {
+                val tempProtected = latestProtected + app.packageName
                 if (cfg.autoTrimBackground || cfg.autoClearCache) {
-                    val tempProtected = latestProtected + app.packageName
                     engine.runSmartBoost(
                         apps = _uiState.value.apps,
                         protectedSet = tempProtected,
                         restrictedSet = latestRestricted,
                         clearOwnCache = cfg.autoClearCache
+                    )
+                }
+                if (engine.privilegeBridge.isShellPrivileged()) {
+                    engine.applyProGameGraphicsProfile(
+                        apps = _uiState.value.apps,
+                        protectedSet = tempProtected,
+                        restrictedSet = latestRestricted,
+                        graphicsConfig = gfx,
+                        targetGamePackage = app.packageName
                     )
                 }
             }
@@ -1713,6 +1753,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openAppSystemInfo(pkg: String) = engine.openAppSystemInfo(pkg)
     fun openSystemStorageSettings() = engine.openSystemStorageSettings()
     fun openBatteryOptimizationSettings() = engine.openBatteryOptimizationSettings()
+    fun openBatteryUnrestrictedSettings() = engine.privilegeBridge.openBatteryUnrestrictedDialog()
+
+    fun toggleFastSystemAnimations() {
+        viewModelScope.launch {
+            val enableFast = !_uiState.value.fastAnimationsActive
+            val applied = withContext(Dispatchers.IO) {
+                if (!engine.privilegeBridge.isShellPrivileged()) {
+                    false
+                } else {
+                    val scale = if (enableFast) "0.5" else "1.0"
+                    val blur = if (enableFast) "1" else "0"
+                    val res = engine.privilegeBridge.execPrivileged(
+                        """
+                        settings put global window_animation_scale $scale
+                        settings put global transition_animation_scale $scale
+                        settings put global animator_duration_scale $scale
+                        settings put global disable_window_blurs $blur 2>/dev/null
+                        echo ANIM_OK
+                        """.trimIndent()
+                    )
+                    res.success || res.output.contains("ANIM_OK")
+                }
+            }
+            if (applied) {
+                _uiState.update {
+                    it.copy(
+                        fastAnimationsActive = enableFast,
+                        statusBannerMessage = if (enableFast) {
+                            "تم تسريع حركات النظام 0.5x وإيقاف التغبيش الثقيل لتجربة 120Hz"
+                        } else {
+                            "تمت استعادة سرعة حركات النظام الافتراضية (1.0x)"
+                        }
+                    )
+                }
+                appendOptimizationLog(
+                    title = "مسرّع استجابة الواجهة واللمس",
+                    detail = if (enableFast) "ضبط الأنيميشن 0.5x وتعطيل التغبيش" else "استعادة 1.0x",
+                    freedBytes = 0L
+                )
+            } else {
+                _uiState.update {
+                    it.copy(statusBannerMessage = "فعّل Shizuku (بدون كمبيوتر) لتسريع حركات النظام 0.5x")
+                }
+            }
+        }
+    }
 
     fun requestRootAccess() {
         if (_uiState.value.isRequestingRoot) return

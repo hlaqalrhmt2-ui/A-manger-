@@ -115,6 +115,8 @@ fun ToolsScreen(
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
     onBoostCpuSpeedNow: () -> Unit,
     onOpenUpdateDialog: () -> Unit = {},
+    onToggleFastAnimations: () -> Unit = {},
+    onRunSmartBoost: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Background, 1 = Advanced, 2 = Wi-Fi, 3 = Charger
@@ -180,7 +182,9 @@ fun ToolsScreen(
                 onRunThermalCooler = onRunThermalCooler,
                 onSelectCpuBoostProfile = onSelectCpuBoostProfile,
                 onBoostCpuSpeedNow = onBoostCpuSpeedNow,
-                onOpenUpdateDialog = onOpenUpdateDialog
+                onOpenUpdateDialog = onOpenUpdateDialog,
+                onToggleFastAnimations = onToggleFastAnimations,
+                onRunSmartBoost = onRunSmartBoost
             )
             2 -> WifiDoctorSection(
                 uiState = uiState,
@@ -398,7 +402,9 @@ private fun AdvancedToolboxSection(
     onRunThermalCooler: () -> Unit,
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
     onBoostCpuSpeedNow: () -> Unit,
-    onOpenUpdateDialog: () -> Unit = {}
+    onOpenUpdateDialog: () -> Unit = {},
+    onToggleFastAnimations: () -> Unit = {},
+    onRunSmartBoost: () -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     val t = uiState.telemetry
@@ -454,7 +460,7 @@ private fun AdvancedToolboxSection(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = appText("الإصدار v1.4.0 • فحص التحديثات وتنزيل APK", "Version v1.4.0 • Check updates & download APK"),
+                                text = appText("الإصدار v2.1 • فحص التحديثات وتنزيل APK", "Version v2.1 • Check updates & download APK"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
@@ -466,6 +472,51 @@ private fun AdvancedToolboxSection(
                         modifier = Modifier.testTag("tools_check_update_button")
                     ) {
                         Text(appText("فحص", "Check"))
+                    }
+                }
+            }
+        }
+
+        // Pro Power Tools Row (Mem Reduct RAM Purge + 0.5x Animation Booster)
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onRunSmartBoost,
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("tools_mem_reduct_button")
+                    ) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("تنظيف Mem Reduct", "Mem Reduct"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onToggleFastAnimations,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("tools_fast_anim_button")
+                    ) {
+                        Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.fastAnimationsActive) appText("سرعة 0.5x: نشط", "0.5x Speed ON") else appText("تسريع اللمس 0.5x", "0.5x Speed"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

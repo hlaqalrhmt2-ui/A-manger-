@@ -110,8 +110,8 @@ class ThermalMonitorService : Service() {
                 val gfxCfg = latestGraphicsConfig
                 val now = System.currentTimeMillis()
 
-                // Refresh cached app map once every 60s instead of every loop tick to keep CPU overhead near 0%
-                if (cachedApps.isEmpty() || (now - lastAppsRefreshMs) >= 60_000L) {
+                // Refresh cached app map sparsely (every 3 minutes) to keep CPU overhead near 0%
+                if (cachedApps.isEmpty() || (now - lastAppsRefreshMs) >= 180_000L) {
                     lastAppsRefreshMs = now
                     runCatching {
                         val prot = prefs.protectedPackages.first()
@@ -121,14 +121,13 @@ class ThermalMonitorService : Service() {
                     }
                 }
 
-                // Active anti-lag enforcement: runs faster (every 12s, or immediately on lowMemory) during active gaming
+                // Only intervene in background during gameplay if OS actually signals lowMemory (90s cooldown)
                 val memInfo = ActivityManager.MemoryInfo()
                 am.getMemoryInfo(memInfo)
-                val intervalMs = if (gameCfg.isActive || memInfo.lowMemory) 12_000L else 28_000L
-
                 if ((antiLag.persistentBackground || gameCfg.isActive) &&
                     antiLag.periodicTrimEnabled &&
-                    (now - lastPeriodicTrimMs) >= intervalMs
+                    memInfo.lowMemory &&
+                    (now - lastPeriodicTrimMs) >= 90_000L
                 ) {
                     lastPeriodicTrimMs = now
                     runCatching {
@@ -142,14 +141,6 @@ class ThermalMonitorService : Service() {
                             restrictedSet = rest,
                             clearOwnCache = false
                         )
-                        if (!fgPkg.isNullOrBlank() && cachedApps.any { it.packageName == fgPkg && it.isGame }) {
-                            engine.privilegeBridge.applyRealGameIntervention(
-                                packageName = fgPkg,
-                                renderScalePercent = gfxCfg.renderScalePercent,
-                                targetFps = if (gfxCfg.motionTraceBoostEnabled) 120 else 60,
-                                performanceMode = true
-                            )
-                        }
                     }
                 }
 
@@ -183,7 +174,7 @@ class ThermalMonitorService : Service() {
                     }
                 }
 
-                val delayMs = if (snap.isLowRamDevice) 6000L else 3000L
+                val delayMs = if (snap.isLowRamDevice) 6500L else 3500L
                 delay(delayMs)
             }
         }

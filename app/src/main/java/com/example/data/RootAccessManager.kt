@@ -37,11 +37,15 @@ data class RootHardwareSnapshot(
 class RootAccessManager {
 
     private val knownSuPaths = listOf(
+        "/debug_ramdisk/su",
+        "/sbin/su",
         "/system/bin/su",
         "/system/xbin/su",
-        "/sbin/su",
         "/su/bin/su",
         "/magisk/.core/bin/su",
+        "/data/adb/ksu/bin/su",
+        "/data/adb/ap/bin/su",
+        "/data/adb/magisk/su",
         "/data/local/xbin/su",
         "/data/local/bin/su",
         "/vendor/bin/su"
@@ -68,28 +72,31 @@ class RootAccessManager {
     }
 
     fun requestRootAccess(): Boolean {
-        val output = execRootCommand("id", timeoutMs = 3500L)
+        // Probe both standard `su` (KernelSU/APatch namespace hook) and explicit su binary paths
+        val output = execRootCommand("id", timeoutMs = 4500L)
         val granted = output != null && output.contains("uid=0")
         rootGranted = granted
         return granted
     }
 
-    fun execRootCommand(command: String, timeoutMs: Long = 2000L): String? {
-        return runCatching {
-            val process = ProcessBuilder("su", "-c", command)
-                .redirectErrorStream(true)
-                .start()
-            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                return null
-            }
-            if (process.exitValue() != 0 && process.exitValue() != 1) {
-                // Non-zero typically means su denied or command missing
-            }
-            val text = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-            if (process.exitValue() == 0) text else null
-        }.getOrNull()
+    fun execRootCommand(command: String, timeoutMs: Long = 2500L): String? {
+        val candidates = listOfNotNull(findSuBinary(), "su").distinct()
+        for (suBin in candidates) {
+            val result = runCatching {
+                val process = ProcessBuilder(suBin, "-c", command)
+                    .redirectErrorStream(true)
+                    .start()
+                val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    return@runCatching null
+                }
+                val text = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
+                if (process.exitValue() == 0) text else null
+            }.getOrNull()
+            if (result != null) return result
+        }
+        return null
     }
 
     fun execStandardCommand(command: String, timeoutMs: Long = 1200L): String? {
@@ -212,7 +219,14 @@ class RootAccessManager {
 
     fun dropKernelCachesRoot(): Boolean {
         if (!rootGranted) return false
-        return execRootCommand("sync && echo 3 > /proc/sys/vm/drop_caches", 2000L) != null
+        val cmd = """
+            sync
+            echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+            if [ -w /proc/sys/vm/compact_memory ]; then echo 1 > /proc/sys/vm/compact_memory 2>/dev/null; fi
+            if [ -w /proc/sys/vm/swappiness ]; then echo 60 > /proc/sys/vm/swappiness 2>/dev/null; fi
+            echo DROP_OK
+        """.trimIndent()
+        return execRootCommand(cmd, 2500L)?.contains("DROP_OK") == true
     }
 
     fun applyGamingCpuGpuBoostRoot(targetGovernor: String = "performance"): Pair<Boolean, String?> {

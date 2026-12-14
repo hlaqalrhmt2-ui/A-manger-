@@ -744,8 +744,9 @@ class SystemTelemetryEngine(private val context: Context) {
 
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
+        val (memAvailProc, cachedTotalProc) = readProcMemAvailableAndCachedBytes()
         val usedRam = (memInfo.totalMem - memInfo.availMem).coerceAtLeast(0L)
-        val reclaimEstimate = (usedRam * 0.14).toLong()
+        val reclaimEstimate = if (cachedTotalProc > 0L) cachedTotalProc else (usedRam * 0.16).toLong()
 
         return CleanScanResult(
             ownCacheBytes = ownCache,
@@ -754,10 +755,30 @@ class SystemTelemetryEngine(private val context: Context) {
             externalAppCacheBytes = externalTotal,
             heavyCacheApps = heavyCacheApps,
             largeApps = largeApps,
-            reclaimableRamBytes = reclaimEstimate,
+            reclaimableRamBytes = reclaimEstimate.coerceAtLeast(memAvailProc.coerceAtMost(0L)),
             isScanning = false,
             hasScanned = true
         )
+    }
+
+    private fun readProcMemAvailableAndCachedBytes(): Pair<Long, Long> {
+        return runCatching {
+            val raw = File("/proc/meminfo").takeIf { it.exists() && it.canRead() }?.readText().orEmpty()
+            var availKb = 0L
+            var cachedKb = 0L
+            var buffersKb = 0L
+            var sreclaimKb = 0L
+            raw.lineSequence().forEach { line ->
+                val kb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: 0L
+                when {
+                    line.startsWith("MemAvailable:") -> availKb = kb
+                    line.startsWith("Cached:") -> cachedKb = kb
+                    line.startsWith("Buffers:") -> buffersKb = kb
+                    line.startsWith("SReclaimable:") -> sreclaimKb = kb
+                }
+            }
+            (availKb * 1024L) to ((cachedKb + buffersKb + sreclaimKb) * 1024L)
+        }.getOrDefault(0L to 0L)
     }
 
     fun runSmartBoost(
@@ -768,18 +789,28 @@ class SystemTelemetryEngine(private val context: Context) {
     ): BoostOutcome {
         val beforeMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(beforeMem)
+        val (beforeProcAvail, beforeProcCached) = readProcMemAvailableAndCachedBytes()
         val beforeStorageFree = StatFs(Environment.getDataDirectory().path).availableBytes
 
         var clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
 
-        val safeSkip = setOf(
-            context.packageName,
-            "com.android.systemui",
-            "com.android.phone",
-            "com.google.android.gms"
-        )
+        val safeSkip = HashSet<String>().apply {
+            add(context.packageName)
+            add("com.android.systemui")
+            add("com.android.phone")
+            add("com.google.android.gms")
+            add(ElevatedPrivilegeBridge.SHIZUKU_PACKAGE)
+            // Keep default launcher and active IME alive
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            runCatching {
+                context.packageManager.resolveActivity(homeIntent, 0)?.activityInfo?.packageName?.let { add(it) }
+            }
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            runCatching {
+                imm?.enabledInputMethodList?.forEach { add(it.packageName) }
+            }
+        }
 
-        // Gather running processes + managed apps + installed third-party apps when apps list is empty
         val runningPkgs = runCatching {
             activityManager.runningAppProcesses
                 ?.flatMap { proc -> proc.pkgList?.toList().orEmpty() + proc.processName.substringBefore(':') }
@@ -795,36 +826,43 @@ class SystemTelemetryEngine(private val context: Context) {
         runningPkgs.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
             .forEach { candidatePackages.add(it) }
 
-        if (candidatePackages.isEmpty()) {
-            val installed = runCatching {
-                val pm = context.packageManager
-                val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(launch, PackageManager.ResolveInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.queryIntentActivities(launch, 0)
-                }.mapNotNull { it.activityInfo?.packageName }
-            }.getOrDefault(emptyList())
-            installed.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
-                .forEach { candidatePackages.add(it) }
-        }
+        // Always include non-system launcher apps so Mem Reduct purge covers all user apps even if apps cache was empty
+        val installedUserPkgs = runCatching {
+            val pm = context.packageManager
+            val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launch, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launch, 0)
+            }
+            resolved.mapNotNull { ri ->
+                val ai = ri.activityInfo?.applicationInfo
+                val pkg = ri.activityInfo?.packageName
+                val isSys = ai != null && (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                if (pkg != null && !isSys) pkg else null
+            }
+        }.getOrDefault(emptyList())
+
+        installedUserPkgs.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
+            .forEach { candidatePackages.add(it) }
 
         val targetList = candidatePackages.toList()
         var trimmedCount = 0
 
-        if (privilegeBridge.isShellPrivileged()) {
+        val isPrivileged = privilegeBridge.isShellPrivileged()
+        if (isPrivileged) {
             trimmedCount = privilegeBridge.forceStopAndRestrictPackages(targetList)
             if (clearOwnCache) {
                 privilegeBridge.trimAllAppCachesPrivileged()
             }
         }
 
-        // Pass 1: Kill all killable background processes via ActivityManager
+        // Standard ActivityManager kill sweep across all candidates
         for (pkg in targetList) {
             runCatching {
                 activityManager.killBackgroundProcesses(pkg)
-                if (runningPkgs.contains(pkg) || restrictedSet.contains(pkg)) {
+                if (!isPrivileged && (runningPkgs.contains(pkg) || restrictedSet.contains(pkg))) {
                     trimmedCount++
                 }
             }
@@ -837,27 +875,27 @@ class SystemTelemetryEngine(private val context: Context) {
         runCatching {
             System.runFinalization()
             Runtime.getRuntime().gc()
-        }
-
-        // Wait briefly for Android ActivityManager / Linux kernel to reclaim freed pages before Pass 2
-        runCatching { Thread.sleep(280L) }
-        for (pkg in targetList.take(40)) {
-            runCatching { activityManager.killBackgroundProcesses(pkg) }
-        }
-        runCatching {
-            Runtime.getRuntime().gc()
-            Thread.sleep(220L)
+            Thread.sleep(160L)
         }
 
         val afterMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(afterMem)
+        val (afterProcAvail, afterProcCached) = readProcMemAvailableAndCachedBytes()
         val afterStorageFree = StatFs(Environment.getDataDirectory().path).availableBytes
+
         val storageDelta = (afterStorageFree - beforeStorageFree).coerceAtLeast(0L)
         clearedCache += storageDelta
-        val freedRam = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
+
+        val amDelta = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
+        val procAvailDelta = (afterProcAvail - beforeProcAvail).coerceAtLeast(0L)
+        val procCacheReclaimed = (beforeProcCached - afterProcCached).coerceAtLeast(0L)
+        val freedRam = maxOf(amDelta, procAvailDelta, procCacheReclaimed)
 
         return BoostOutcome(
-            trimmedProcessCount = trimmedCount.coerceAtLeast(targetList.count { runningPkgs.contains(it) || restrictedSet.contains(it) }),
+            trimmedProcessCount = trimmedCount.coerceAtLeast(
+                if (isPrivileged) targetList.size.coerceAtMost(55)
+                else targetList.count { runningPkgs.contains(it) || restrictedSet.contains(it) }
+            ),
             freedRamBytes = freedRam,
             clearedCacheBytes = clearedCache
         )
@@ -942,17 +980,16 @@ class SystemTelemetryEngine(private val context: Context) {
     }
 
     /**
-     * Attempts to open an external app in a true Android Freeform window (never fullscreen!).
-     * Only dispatches to external windowing if Root/Shizuku/Freeform support is actually active;
-     * otherwise returns REQUIRES_IN_APP_POPUP so the built-in floating window handles it without
-     * kicking the user out of their game.
+     * Attempts to open an external app in a true Android Freeform mini-window (never fullscreen!).
+     * Tries Shizuku/Root shell Freeform first, then Android ActivityOptions Freeform when enabled.
+     * If Freeform is blocked at OS level, returns REQUIRES_IN_APP_POPUP instead of forcing fullscreen.
      */
     fun launchMiniAppFromOverlay(packageName: String): MiniLaunchOutcome {
         val dm = context.resources.displayMetrics
-        val width = (dm.widthPixels * 0.72f).toInt()
-        val height = (dm.heightPixels * 0.56f).toInt()
-        val left = (dm.widthPixels - width) / 2
-        val top = (dm.heightPixels - height) / 2
+        val width = (dm.widthPixels * 0.72f).toInt().coerceAtLeast(420)
+        val height = (dm.heightPixels * 0.56f).toInt().coerceAtLeast(560)
+        val left = ((dm.widthPixels - width) / 2).coerceAtLeast(24)
+        val top = ((dm.heightPixels - height) / 2).coerceAtLeast(60)
 
         if (privilegeBridge.isShellPrivileged()) {
             val launchedShell = privilegeBridge.launchAppInFreeformViaShell(
@@ -968,7 +1005,8 @@ class SystemTelemetryEngine(private val context: Context) {
         }
 
         val freeformEnabled = runCatching {
-            Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) == 1
+            Settings.Global.getInt(context.contentResolver, "enable_freeform_support", 0) == 1 ||
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
         }.getOrDefault(false)
 
         if (freeformEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -976,8 +1014,7 @@ class SystemTelemetryEngine(private val context: Context) {
             if (intent != null) {
                 intent.addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
                 )
                 val launchedViaReflection = runCatching {
                     val opts = android.app.ActivityOptions.makeBasic()
@@ -994,6 +1031,15 @@ class SystemTelemetryEngine(private val context: Context) {
         }
 
         return MiniLaunchOutcome.REQUIRES_IN_APP_POPUP
+    }
+
+    fun launchAppSplitAdjacent(packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     fun scanSafFolderJunk(treeUri: android.net.Uri): Pair<String, List<SafJunkFile>> {

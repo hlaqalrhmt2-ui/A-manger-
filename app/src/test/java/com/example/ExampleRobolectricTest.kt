@@ -113,5 +113,20 @@ class ExampleRobolectricTest {
         val snap = engine.readTelemetrySnapshot()
         assertTrue(snap.cpuCores >= 1)
         assertTrue(snap.ramTotalBytes > 0L)
+        assertFalse(engine.launchAppSplitAdjacent("com.nonexistent.fake.pkg"))
+        val boostOutcome = engine.runSmartBoost(emptyList(), emptySet(), emptySet(), clearOwnCache = true)
+        assertTrue(boostOutcome.trimmedProcessCount >= 0)
+        assertTrue(boostOutcome.freedRamBytes >= 0L)
+    }
+
+    @Test
+    fun `privilege snapshot exposes battery unrestricted state safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
+        val snap = bridge.refreshStatus()
+        assertFalse(snap.isRootGranted)
+        assertTrue(snap.activeTier == PrivilegeTier.STANDARD || snap.activeTier == PrivilegeTier.USAGE_WATCHER)
+        assertTrue(snap.isOverlaySupported)
+        bridge.destroy()
     }
 }

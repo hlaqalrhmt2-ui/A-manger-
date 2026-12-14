@@ -95,6 +95,8 @@ class FloatingGameHudService : Service() {
 
     private val foregroundKindFlow = MutableStateFlow(ForegroundKind.NONE_OR_HOME)
     private val entryBannerStateFlow = MutableStateFlow<EntryAnimationBannerState?>(null)
+    private val pendingPopupAppFlow = MutableStateFlow<ManagedAppInfo?>(null)
+    private val isSideDockExpandedFlow = MutableStateFlow(false)
 
     private data class MiniPopupState(
         val isOpen: Boolean = false,
@@ -126,6 +128,24 @@ class FloatingGameHudService : Service() {
                 stopSelf()
             }
             return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_TRIGGER_GAME_ENTRY) {
+            if (!canDrawOverlays(this)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            startForegroundNotification()
+            startCollectors()
+            val label = intent.getStringExtra(EXTRA_APP_NAME)?.takeIf { it.isNotBlank() } ?: "وضع الألعاب"
+            val isGame = intent.getBooleanExtra(EXTRA_IS_GAME, true)
+            val cfg = graphicsConfigFlow.value
+            showEntryAnimationBanner(
+                appName = label,
+                isGame = isGame,
+                badge = if (isGame) "${cfg.upscaleTech.badge} • ${cfg.frameGenLevel.badge}" else "APP"
+            )
+            return START_STICKY
         }
 
         if (!canDrawOverlays(this)) {
@@ -237,7 +257,7 @@ class FloatingGameHudService : Service() {
             refreshQuickAppsList(loaded, graphicsConfigFlow.value.pinnedOverlayApps)
         }
 
-        // Periodic lightweight telemetry & UsageStats foreground detector (lighter on Android Go)
+        // Periodic lightweight telemetry & UsageStats foreground detector (zero-lag during games)
         serviceScope.launch(Dispatchers.IO) {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRam = am?.isLowRamDevice == true
@@ -249,11 +269,11 @@ class FloatingGameHudService : Service() {
                             handleForegroundPackageChanged(detectedPkg)
                         }
                     }
-                    if (hudOverlayView != null || miniPopupView != null || sideDockView != null) {
+                    if (hudOverlayView != null || miniPopupView != null || isSideDockExpandedFlow.value) {
                         telemetryFlow.value = engine.readTelemetrySnapshot()
                     }
                 }
-                delay(if (isLowRam) 2400L else 1250L)
+                delay(if (isLowRam) 2800L else 1600L)
             }
         }
     }
@@ -545,6 +565,7 @@ class FloatingGameHudService : Service() {
                 val telemetry by telemetryFlow.collectAsStateWithLifecycle()
                 val quickApps by quickAppsFlow.collectAsStateWithLifecycle()
                 val allApps by allAppsFlow.collectAsStateWithLifecycle()
+                val pendingPopupApp by pendingPopupAppFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
 
@@ -565,6 +586,11 @@ class FloatingGameHudService : Service() {
                             quickApps = quickApps,
                             allUserApps = selectableApps,
                             pinnedPackages = cfg.pinnedOverlayApps,
+                            pendingPopupApp = pendingPopupApp,
+                            onExpandedChanged = { exp ->
+                                isSideDockExpandedFlow.value = exp
+                                if (!exp) pendingPopupAppFlow.value = null
+                            },
                             onDragY = { dy ->
                                 sideDockLayoutParams?.let { lp ->
                                     lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(60)
@@ -583,6 +609,40 @@ class FloatingGameHudService : Service() {
                                 serviceScope.launch { prefs.setFpsOverlayPinned(!cfg.fpsOverlayPinned) }
                             },
                             onLaunchApp = { app -> launchAppFreeformOrPopup(app) },
+                            onLaunchPendingSplit = { app ->
+                                pendingPopupAppFlow.value = null
+                                val ok = engine.launchAppSplitAdjacent(app.packageName)
+                                if (!ok) {
+                                    showTransientNote("تعذر فتح الشاشة المنقسمة لـ ${app.appName}")
+                                }
+                            },
+                            onLaunchPendingFullscreen = { app ->
+                                pendingPopupAppFlow.value = null
+                                val ok = engine.launchApp(app.packageName)
+                                if (!ok) {
+                                    showTransientNote("تعذر فتح ${app.appName}")
+                                }
+                            },
+                            onEnableFreeformNow = {
+                                serviceScope.launch {
+                                    val enabled = withContext(Dispatchers.IO) {
+                                        engine.privilegeBridge.enableFreeformSupport()
+                                    }
+                                    if (enabled) {
+                                        showTransientNote("تم تفعيل Freeform! اضغط على التطبيق الآن")
+                                        pendingPopupAppFlow.value?.let { retryApp ->
+                                            launchAppFreeformOrPopup(retryApp)
+                                        }
+                                    } else {
+                                        val openHub = Intent(this@FloatingGameHudService, MainActivity::class.java).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { startActivity(openHub) }
+                                        showTransientNote("فعّل Shizuku بدون كمبيوتر لفتح النوافذ الحرة")
+                                    }
+                                }
+                            },
+                            onDismissPendingPopup = { pendingPopupAppFlow.value = null },
                             onTogglePinApp = { pkg ->
                                 serviceScope.launch { prefs.togglePinnedOverlayApp(pkg) }
                             },
@@ -606,22 +666,18 @@ class FloatingGameHudService : Service() {
     }
     // endregion
 
-    // region 4. Real App Launch & Device Status Floating Mini-Window
+    // region 4. Real App Launch (Freeform Safe — never leaves active game blindly) & Device Status Floating Mini-Window
     private fun launchAppFreeformOrPopup(app: ManagedAppInfo) {
         val outcome = engine.launchMiniAppFromOverlay(app.packageName)
         if (outcome == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
-            showTransientNote("تم فتح ${app.appName} بنافذة حرة")
+            pendingPopupAppFlow.value = null
+            showTransientNote("تم فتح ${app.appName} بنافذة منبثقة مصغرة")
             return
         }
-        val launchIntent = packageManager.getLaunchIntentForPackage(app.packageName)
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { startActivity(launchIntent) }
-            showTransientNote("تشغيل ${app.appName}")
-        } else {
-            openDeviceStatusMiniPopup()
-            showTransientNote("تعذر فتح ${app.appName}")
-        }
+        // OS blocked Freeform (Shizuku/Root/Enable Freeform needed): keep user inside their game
+        // and show the inline Split-Screen / Enable Freeform / Direct card instead of leaving the game.
+        pendingPopupAppFlow.value = app
+        showTransientNote("فعّل Shizuku/Freeform لفتح ${app.appName} بنافذة مصغرة فوق اللعبة")
     }
 
     private fun openDeviceStatusMiniPopup() {
@@ -850,6 +906,9 @@ class FloatingGameHudService : Service() {
     companion object {
         private const val NOTIFICATION_ID = 4409
         const val ACTION_STOP_OVERLAY = "com.example.action.STOP_FLOATING_HUD"
+        const val ACTION_TRIGGER_GAME_ENTRY = "com.example.action.TRIGGER_GAME_ENTRY"
+        const val EXTRA_APP_NAME = "extra_app_name"
+        const val EXTRA_IS_GAME = "extra_is_game"
 
         fun canDrawOverlays(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -863,6 +922,22 @@ class FloatingGameHudService : Service() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
             return am.isLowRamDevice && !canDrawOverlays(context)
+        }
+
+        fun triggerGameEntryAnimation(context: Context, appName: String, isGame: Boolean = true) {
+            if (!canDrawOverlays(context)) return
+            val intent = Intent(context, FloatingGameHudService::class.java).apply {
+                action = ACTION_TRIGGER_GAME_ENTRY
+                putExtra(EXTRA_APP_NAME, appName)
+                putExtra(EXTRA_IS_GAME, isGame)
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
         }
 
         fun syncOverlayState(context: Context, enabled: Boolean) {

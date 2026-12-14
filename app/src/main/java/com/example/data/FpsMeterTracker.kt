@@ -14,13 +14,15 @@ import java.util.ArrayDeque
 import kotlin.math.roundToInt
 
 /**
- * Genuine real-time compositor frame pacing & FPS meter backed by Choreographer.FrameCallback.
- * Reports actual measured FPS, actual frame duration in ms, 1% Low FPS, real frame drops,
- * stability percentage, and the device's true active/maximum display refresh rate (Hz).
+ * Lightweight, zero-allocation-per-frame FPS & frame-pacing meter backed by Choreographer.
+ * Caches display refresh rates per reporting window so 120Hz+ UI threads never allocate on every frame.
  */
 class FpsMeterTracker(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val displayManager by lazy {
+        context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    }
     private val _stats = MutableStateFlow(FpsLiveStats())
     val stats: StateFlow<FpsLiveStats> = _stats.asStateFlow()
 
@@ -35,6 +37,13 @@ class FpsMeterTracker(private val context: Context) {
     private var windowStartNs = 0L
     private var framesInWindow = 0
     private var droppedInWindow = 0
+
+    @Volatile
+    private var cachedTargetHz = 60
+
+    @Volatile
+    private var cachedMaxHz = 60
+
     @Volatile
     private var isPacingActive: Boolean = true
 
@@ -46,8 +55,7 @@ class FpsMeterTracker(private val context: Context) {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
 
-            val (targetHz, maxHz) = readDisplayRates()
-            val targetBudgetMs = 1000f / targetHz.coerceAtLeast(30)
+            val targetBudgetMs = 1000f / cachedTargetHz.coerceAtLeast(30)
 
             if (lastFrameNs != 0L) {
                 val deltaMs = ((frameTimeNanos - lastFrameNs) / 1_000_000f).coerceIn(1f, 250f)
@@ -67,6 +75,10 @@ class FpsMeterTracker(private val context: Context) {
 
             val elapsedNs = frameTimeNanos - windowStartNs
             if (elapsedNs >= 650_000_000L) {
+                val (targetHz, maxHz) = readDisplayRates()
+                cachedTargetHz = targetHz
+                cachedMaxHz = maxHz
+
                 val elapsedSec = (elapsedNs / 1_000_000_000f).coerceAtLeast(0.1f)
                 val measuredFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(1, maxHz.coerceAtLeast(60))
 
@@ -76,7 +88,6 @@ class FpsMeterTracker(private val context: Context) {
                     1000f / measuredFps.coerceAtLeast(1)
                 }
 
-                // 1% Low FPS computed from slowest 10% frame durations in recent window
                 val sortedDesc = frameIntervalsMs.sortedDescending()
                 val worstSliceCount = (sortedDesc.size / 10).coerceAtLeast(1)
                 val worstAvgMs = sortedDesc.take(worstSliceCount).average().toFloat().coerceAtLeast(1f)
@@ -113,6 +124,12 @@ class FpsMeterTracker(private val context: Context) {
     }
 
     fun start() {
+        val (cur, max) = readDisplayRates()
+        cachedTargetHz = cur
+        cachedMaxHz = max
+        if (_stats.value.maxSupportedHz != max || _stats.value.targetHz != cur) {
+            _stats.value = _stats.value.copy(targetHz = cur, maxSupportedHz = max)
+        }
         if (running) return
         running = true
         mainHandler.post {
@@ -133,8 +150,7 @@ class FpsMeterTracker(private val context: Context) {
 
     fun readBestDisplayModeId(): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
-        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return null
-        val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
         val current = display.mode
         return display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
@@ -143,8 +159,7 @@ class FpsMeterTracker(private val context: Context) {
     }
 
     private fun readDisplayRates(): Pair<Int, Int> {
-        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
         val curHz = (display?.refreshRate ?: 60f).roundToInt().coerceIn(30, 240)
         val maxHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && display != null) {
             (display.supportedModes.maxOfOrNull { it.refreshRate } ?: curHz.toFloat())

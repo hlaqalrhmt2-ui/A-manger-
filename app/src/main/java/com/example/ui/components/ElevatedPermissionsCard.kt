@@ -52,28 +52,60 @@ import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricSmall
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ElevatedPermissionsCard(
     status: PrivilegeStatusSnapshot,
     adbCommand: String,
     isRequestingRoot: Boolean,
+    hasOverlayPermission: Boolean = false,
+    hasDndAccess: Boolean = false,
+    hasNotificationPermission: Boolean = true,
     onRequestRoot: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenRestrictedAppInfo: () -> Unit,
+    onOpenOverlaySettings: () -> Unit = {},
+    onOpenDndSettings: () -> Unit = {},
+    onOpenBatteryUnrestricted: () -> Unit = {},
+    onRequestNotifications: () -> Unit = {},
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
+    var showNoPcWizard by remember { mutableStateOf(false) }
+
     val tierColor = when (status.activeTier) {
         PrivilegeTier.ROOT_SU -> tc.ramAccent
         PrivilegeTier.SHIZUKU_ADB -> tc.cpuAccent
         PrivilegeTier.USAGE_WATCHER -> tc.batteryAccent
         PrivilegeTier.STANDARD -> tc.mutedText
     }
+
+    ShizukuWithoutPcDialog(
+        isOpen = showNoPcWizard,
+        isShizukuInstalled = status.isShizukuInstalled,
+        isShizukuAlive = status.isShizukuBinderAlive,
+        onOpenOrInstallShizuku = onOpenShizukuApp,
+        onOpenDeveloperOptions = onOpenDeveloperSettings,
+        onConnectShizuku = onRequestShizuku,
+        onDismiss = { showNoPcWizard = false }
+    )
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -117,7 +149,7 @@ fun ElevatedPermissionsCard(
                     }
                     Column {
                         Text(
-                            text = appText("جسر الصلاحيات المدمج (Shizuku / Root)", "Built-in Shizuku & Root Bridge"),
+                            text = appText("مركز الصلاحيات والربط (بدون كمبيوتر)", "Permissions & No-PC Privilege Hub"),
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
@@ -144,26 +176,83 @@ fun ElevatedPermissionsCard(
                 }
             }
 
-            // 1. Built-in Shizuku Auto-Bridge
+            // All System Permissions Quick-Grant Checklist
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = appText("جميع أذونات التطبيق (اضغط على أي إذن لتفعيله):", "All App Permissions (tap any chip to grant):"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tc.mutedText
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PermissionStatusChip(
+                        icon = Icons.Rounded.Layers,
+                        label = appText("فوق التطبيقات", "Overlay"),
+                        granted = hasOverlayPermission,
+                        accent = tc.ramAccent,
+                        onClick = onOpenOverlaySettings,
+                        testTag = "perm_chip_overlay"
+                    )
+                    PermissionStatusChip(
+                        icon = Icons.Rounded.DataUsage,
+                        label = appText("الوصول للاستخدام", "Usage Access"),
+                        granted = status.isUsageWatcherEnabled,
+                        accent = tc.cpuAccent,
+                        onClick = onOpenUsageSettings,
+                        testTag = "perm_chip_usage"
+                    )
+                    PermissionStatusChip(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        label = appText("بلا قيود بطارية", "Unrestricted"),
+                        granted = status.isBatteryUnrestricted,
+                        accent = tc.ramAccent,
+                        onClick = onOpenBatteryUnrestricted,
+                        testTag = "perm_chip_battery"
+                    )
+                    PermissionStatusChip(
+                        icon = Icons.Rounded.DoNotDisturbOn,
+                        label = appText("عدم الإزعاج", "DND"),
+                        granted = hasDndAccess,
+                        accent = tc.batteryAccent,
+                        onClick = onOpenDndSettings,
+                        testTag = "perm_chip_dnd"
+                    )
+                    PermissionStatusChip(
+                        icon = Icons.Rounded.NotificationsActive,
+                        label = appText("الإشعارات", "Alerts"),
+                        granted = hasNotificationPermission,
+                        accent = tc.cpuAccent,
+                        onClick = onRequestNotifications,
+                        testTag = "perm_chip_notifications"
+                    )
+                }
+            }
+
+            HorizontalDivider(color = tc.cardBorder)
+
+            // 1. Built-in Shizuku Auto-Bridge + No-PC Wireless Debugging Wizard
             PrivilegeRowItem(
                 icon = Icons.Rounded.Terminal,
-                title = appText("جسر Shizuku مدمج تلقائياً", "Auto-Bundled Shizuku Bridge"),
+                title = appText("جسر Shizuku (بديل روت بدون كمبيوتر)", "Shizuku Shell Bridge (No-PC)"),
                 subtitle = when {
                     status.isShizukuBinderAlive && status.isShizukuPermissionGranted ->
-                        appText("متصل تلقائياً • يفرّغ الرام ويفك قفل الإعداد المحظور", "Auto-connected • Unlocks Restricted Settings & trims RAM")
+                        appText("متصل الآن • النوافذ المصغرة Freeform وتفريغ الرام Mem Reduct مفعلة", "Connected • Freeform Mini-Windows & Deep Mem Reduct ready")
                     status.isShizukuBinderAlive ->
-                        appText("تم رصد خدمة Shizuku/Sui! اضغط لتفعيل الربط التلقائي", "Shizuku service detected! Tap to connect automatically")
+                        appText("Shizuku يعمل! اضغط «ربط الآن» لمنح الصلاحية تلقائياً", "Shizuku is running! Tap Connect to grant immediately")
                     status.isShizukuInstalled ->
-                        appText("Shizuku مثبت — شغّله من تصحيح الأخطاء اللاسلكي وسيعمل تلقائياً", "Shizuku installed — start via Wireless Debugging")
+                        appText("Shizuku مثبت لكن خدمته متوقفة — شغّله لاسلكياً بدون كمبيوتر", "Shizuku installed but daemon stopped — start via Wireless Debugging")
                     else ->
-                        appText("مكوّن الربط مدمج داخل A Manager — نزّل خدمة Shizuku بضغطة واحدة", "Bridge client built in — download Shizuku daemon APK in 1 tap")
+                        appText("ثبّت تطبيق Shizuku وشغّله بالتصحيح اللاسلكي بدون كمبيوتر لتفعيل كل التقنيات", "Install Shizuku & start via Wireless Debugging (no PC required)")
                 },
                 isActive = status.isShizukuBinderAlive && status.isShizukuPermissionGranted,
                 accent = tc.cpuAccent,
                 actionLabel = when {
                     status.isShizukuBinderAlive && status.isShizukuPermissionGranted -> appText("متصل", "Active")
                     status.isShizukuBinderAlive -> appText("ربط الآن", "Connect")
-                    status.isShizukuInstalled -> appText("تشغيل", "Open")
+                    status.isShizukuInstalled -> appText("فتح Shizuku", "Open")
                     else -> appText("تنزيل APK", "Get APK")
                 },
                 testTag = "privilege_shizuku_button",
@@ -176,11 +265,43 @@ fun ElevatedPermissionsCard(
                 }
             )
 
-            if (!status.isShizukuBinderAlive && !status.isRootGranted) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { showNoPcWizard = true },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = tc.cpuAccent.copy(alpha = 0.16f),
+                        contentColor = tc.cpuAccent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .testTag("shizuku_no_pc_guide_button")
                 ) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(appText("دليل التفعيل بدون كمبيوتر", "No-PC Setup Guide"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                if (status.isRestrictedSettingsLikely) {
+                    FilledTonalButton(
+                        onClick = onOpenRestrictedAppInfo,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = tc.batteryAccent.copy(alpha = 0.18f),
+                            contentColor = tc.batteryAccent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("unlock_restricted_settings_button")
+                    ) {
+                        Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("فك الإعداد المحظور", "Unlock Setting"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
                     OutlinedButton(
                         onClick = onOpenDeveloperSettings,
                         modifier = Modifier
@@ -190,24 +311,7 @@ fun ElevatedPermissionsCard(
                     ) {
                         Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(appText("خيارات المطور (ADB)", "Developer Options"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (status.isRestrictedSettingsLikely) {
-                        FilledTonalButton(
-                            onClick = onOpenRestrictedAppInfo,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = tc.batteryAccent.copy(alpha = 0.18f),
-                                contentColor = tc.batteryAccent
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .testTag("unlock_restricted_settings_button")
-                        ) {
-                            Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(appText("فك الإعداد المحظور", "Unlock Setting"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(appText("خيارات المطور", "Developer"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -217,14 +321,14 @@ fun ElevatedPermissionsCard(
             // 2. Usage Stats Smart Watcher + Android 13+ Restricted Settings Fix
             PrivilegeRowItem(
                 icon = Icons.Rounded.DataUsage,
-                title = appText("إحصاءات الاستخدام (اختياري)", "Usage Stats (Optional)"),
+                title = appText("إحصاءات الاستخدام ومراقب الألعاب", "Usage Stats & Auto-Detection"),
                 subtitle = when {
                     status.isUsageWatcherEnabled ->
                         appText("نشط • يرصد الألعاب وحجم الكاش تلقائياً", "Active • Auto-detects games & app caches")
                     status.isRestrictedSettingsLikely ->
-                        appText("إذا ظهر «يتحكّم فيه إعداد محظور»، افتح معلومات التطبيق -> ⋮ -> السماح بالإعدادات المحظورة", "If blocked by Restricted Settings: App Info -> ⋮ -> Allow restricted settings")
+                        appText("إذا ظهر «إعداد محظور»: معلومات التطبيق -> ⋮ أعلى الشاشة -> السماح بالإعدادات المحظورة", "If blocked: App Info -> ⋮ menu -> Allow restricted settings")
                     else ->
-                        appText("اختياري — كل أدوات تنظيف الرام والنافذة المصغرة تعمل بدونه", "Optional — RAM cleaner & Device Status popup work without it")
+                        appText("فعّله لرصد دخول الألعاب تلقائياً وتشغيل انيميشن الوضع", "Enable to auto-detect entering games & run entry banner")
                 },
                 isActive = status.isUsageWatcherEnabled,
                 accent = tc.batteryAccent,
@@ -235,21 +339,22 @@ fun ElevatedPermissionsCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 3. Root (su) Access
+            // 3. Root (su) Access (Magisk / KernelSU / APatch)
             PrivilegeRowItem(
                 icon = Icons.Rounded.AdminPanelSettings,
-                title = appText("صلاحية الروت (Root / su)", "Root Superuser (su)"),
+                title = appText("صلاحية الروت (Magisk / KernelSU / su)", "Root Superuser (su)"),
                 subtitle = when {
-                    status.isRootGranted -> appText("ممنوح • تنظيف نواة + فك الحظر التلقائي", "Granted • Kernel drop_caches & auto unlock")
-                    status.isRootAvailable -> appText("تم رصد su — اضغط لطلب الصلاحية وتفعيلها أوتوماتيكياً", "su binary found — tap to grant automatically")
-                    else -> appText("الجهاز غير مروت — استخدم الجسر أو التنظيف المدمج", "No root — use built-in engine or Shizuku")
+                    status.isRootGranted -> appText("ممنوح • تنظيف النواة drop_caches والتحكم الكامل بالمعالج", "Granted • Kernel drop_caches & full governor lock")
+                    status.isRootAvailable -> appText("تم رصد su — اضغط لمنح صلاحية الروت من Magisk / KernelSU", "su detected — tap to grant via Magisk / KernelSU")
+                    else -> appText("لا يوجد روت على النظام (أندرويد يمنع إنشاء su بدون تعديل الإقلاع) — استخدم Shizuku بدون كمبيوتر بالأعلى", "Stock device has no su binary — use No-PC Shizuku above instead")
                 },
                 isActive = status.isRootGranted,
                 accent = tc.ramAccent,
                 actionLabel = when {
                     status.isRootGranted -> appText("مفعل", "Active")
                     isRequestingRoot -> appText("فحص...", "Wait...")
-                    else -> appText("طلب روت", "Request")
+                    status.isRootAvailable -> appText("منح روت", "Grant su")
+                    else -> appText("فحص su", "Check su")
                 },
                 testTag = "privilege_root_button",
                 onAction = onRequestRoot
@@ -269,7 +374,7 @@ fun ElevatedPermissionsCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = appText("أمر ADB لفك الإعداد المحظور والنوافذ الحرة دفعة واحدة:", "One-line ADB command to unlock Restricted Settings & Freeform:"),
+                        text = appText("أمر تفعيل النوافذ الحرة (Freeform) وفك الأقفال تلقائياً:", "Unlock Restricted Settings & Freeform Mini-Windows:"),
                         style = MaterialTheme.typography.labelMedium,
                         color = tc.mutedText
                     )
@@ -315,6 +420,148 @@ fun ElevatedPermissionsCard(
             }
         }
     }
+}
+
+@Composable
+private fun PermissionStatusChip(
+    icon: ImageVector,
+    label: String,
+    granted: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val tc = LocalTelemetryColors.current
+    val chipColor = if (granted) accent else tc.dangerAccent
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = chipColor.copy(alpha = if (granted) 0.16f else 0.10f),
+        border = BorderStroke(1.dp, chipColor.copy(alpha = if (granted) 0.55f else 0.35f)),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
+                contentDescription = label,
+                tint = chipColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (granted) FontWeight.Bold else FontWeight.Medium,
+                color = if (granted) chipColor else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShizukuWithoutPcDialog(
+    isOpen: Boolean,
+    isShizukuInstalled: Boolean,
+    isShizukuAlive: Boolean,
+    onOpenOrInstallShizuku: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onConnectShizuku: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!isOpen) return
+    val tc = LocalTelemetryColors.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tc.cpuAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = tc.cpuAccent)
+                }
+                Text(
+                    text = appText("تشغيل Shizuku بدون كمبيوتر", "Activate Shizuku Without PC"),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = appText(
+                        "على أندرويد 11+ لا تحتاج كمبيوتر أو روت! يمنحك Shizuku صلاحية النظام (Shell UID 2000) لتشغيل النوافذ المصغرة Freeform وتفريغ الرام بعمق Mem Reduct وضبط 120Hz:",
+                        "On Android 11+ you need neither PC nor Root! Shizuku grants shell access (UID 2000) for Freeform mini-windows, deep Mem Reduct RAM purge, and 120Hz locks:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.mutedText
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tc.cpuAccent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("1) نزّل وافتح تطبيق Shizuku الرسمي من الزر بالأسفل.", style = MaterialTheme.typography.bodySmall)
+                        Text("2) من خيارات المطور فعّل «تصحيح الأخطاء اللاسلكي» (Wireless Debugging).", style = MaterialTheme.typography.bodySmall)
+                        Text("3) في Shizuku اختر «الاقتران» ثم أدخل كود الاقتران من الإشعار واضغط Start.", style = MaterialTheme.typography.bodySmall)
+                        Text("4) عُد إلى A Manager واضغط «ربط A Manager بـ Shizuku» بالأسفل.", style = MaterialTheme.typography.bodySmall, color = tc.ramAccent)
+                    }
+                }
+
+                Button(
+                    onClick = onOpenOrInstallShizuku,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
+                ) {
+                    Text(
+                        if (isShizukuInstalled) appText("1. فتح تطبيق Shizuku", "1. Open Shizuku")
+                        else appText("1. تنزيل تطبيق Shizuku (APK)", "1. Download Shizuku APK")
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenDeveloperOptions,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(appText("2. فتح خيارات المطور (التصحيح اللاسلكي)", "2. Open Developer Options"))
+                }
+                if (isShizukuAlive) {
+                    Button(
+                        onClick = {
+                            onConnectShizuku()
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent)
+                    ) {
+                        Text(appText("3. ربط A Manager الآن", "3. Connect A Manager Now"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(appText("إغلاق", "Close"))
+            }
+        }
+    )
 }
 
 @Composable

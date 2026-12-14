@@ -1,10 +1,17 @@
 package com.example.overlay
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -582,76 +589,116 @@ fun ForegroundEntryAnimationBanner(
 ) {
     val tc = LocalTelemetryColors.current
     var visible by remember(state?.token) { mutableStateOf(false) }
+    var progressTarget by remember(state?.token) { mutableFloatStateOf(0f) }
+    val sweepProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "entry_sweep"
+    )
     LaunchedEffect(state?.token) {
         if (state != null) {
             visible = true
-            delay(2150L)
+            progressTarget = 1f
+            delay(2350L)
             visible = false
+        } else {
+            progressTarget = 0f
         }
     }
     AnimatedVisibility(
         visible = state != null && visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.86f),
-        exit = fadeOut() + scaleOut(targetScale = 0.92f)
+        enter = fadeIn(tween(200)) +
+            slideInVertically(initialOffsetY = { -it / 2 }) +
+            scaleIn(initialScale = 0.84f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        exit = fadeOut(tween(240)) +
+            slideOutVertically(targetOffsetY = { -it / 2 }) +
+            scaleOut(targetScale = 0.90f)
     ) {
         state?.let { banner ->
-            val accent = if (banner.isGame) tc.ramAccent else tc.cpuAccent
+            val accent = if (banner.isGame) Color(0xFF3DDC84) else tc.cpuAccent
+            val secondary = if (banner.isGame) tc.cpuAccent else tc.storageAccent
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                border = BorderStroke(1.5.dp, accent),
-                shadowElevation = 14.dp,
-                modifier = Modifier.widthIn(min = 240.dp, max = 330.dp)
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                border = BorderStroke(1.6.dp, accent),
+                shadowElevation = 18.dp,
+                modifier = Modifier.widthIn(min = 264.dp, max = 348.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(accent.copy(alpha = 0.18f), Color.Transparent)
+                                colors = listOf(
+                                    accent.copy(alpha = 0.22f),
+                                    secondary.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.20f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = if (banner.isGame) Icons.Rounded.SportsEsports else Icons.Rounded.Apps,
-                            contentDescription = banner.title,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(accent.copy(alpha = 0.30f), secondary.copy(alpha = 0.18f))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (banner.isGame) Icons.Rounded.SportsEsports else Icons.Rounded.Apps,
+                                contentDescription = banner.title,
+                                tint = accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = banner.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent
+                            )
+                            Text(
+                                text = banner.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = accent.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = banner.renderBadge,
+                                style = MonoMetricSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = banner.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = accent
-                        )
-                        Text(
-                            text = banner.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accent.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = banner.renderBadge,
-                            style = MonoMetricSmall,
+
+                    if (banner.isGame) {
+                        LinearProgressIndicator(
+                            progress = { sweepProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp)),
                             color = accent,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            trackColor = accent.copy(alpha = 0.16f)
                         )
                     }
                 }
@@ -670,6 +717,8 @@ fun SideMiniToolsDockOverlay(
     quickApps: List<ManagedAppInfo>,
     allUserApps: List<ManagedAppInfo>,
     pinnedPackages: Set<String>,
+    pendingPopupApp: ManagedAppInfo? = null,
+    onExpandedChanged: (Boolean) -> Unit = {},
     onDragY: (Float) -> Unit,
     onToggleFpsHud: () -> Unit,
     onBoostRam: () -> Unit,
@@ -677,6 +726,10 @@ fun SideMiniToolsDockOverlay(
     onCycleRenderScale: () -> Unit,
     onTogglePin: () -> Unit,
     onLaunchApp: (ManagedAppInfo) -> Unit,
+    onLaunchPendingSplit: (ManagedAppInfo) -> Unit = {},
+    onLaunchPendingFullscreen: (ManagedAppInfo) -> Unit = {},
+    onEnableFreeformNow: () -> Unit = {},
+    onDismissPendingPopup: () -> Unit = {},
     onTogglePinApp: (String) -> Unit,
     onOpenDeviceStatusPopup: () -> Unit
 ) {
@@ -685,6 +738,10 @@ fun SideMiniToolsDockOverlay(
     var customizingApps by remember { mutableStateOf(false) }
     var swipeAccum by remember { mutableFloatStateOf(0f) }
     val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else Color(0xFF3DDC84)
+
+    LaunchedEffect(expanded) {
+        onExpandedChanged(expanded)
+    }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         AnimatedVisibility(visible = expanded) {
@@ -695,7 +752,7 @@ fun SideMiniToolsDockOverlay(
                 shadowElevation = 16.dp,
                 modifier = Modifier
                     .padding(end = 6.dp)
-                    .width(256.dp)
+                    .width(264.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -726,7 +783,7 @@ fun SideMiniToolsDockOverlay(
                                 }
                             }
                             Text(
-                                text = if (customizingApps) "تخصيص التطبيقات" else "شريط التطبيقات السريع",
+                                text = if (customizingApps) "تخصيص التطبيقات" else "شريط النوافذ السريع",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = accent
@@ -764,8 +821,89 @@ fun SideMiniToolsDockOverlay(
                         }
                     }
 
+                    // Inline Freeform Fallback Card so clicking an app never kicks user fullscreen unintentionally
+                    if (pendingPopupApp != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = tc.batteryAccent.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AppIconImage(drawable = pendingPopupApp.icon, contentDescription = pendingPopupApp.appName, size = 22.dp)
+                                    Text(
+                                        text = "النظام حظر النافذة الحرة لـ ${pendingPopupApp.appName}:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2
+                                    )
+                                    IconButton(onClick = onDismissPendingPopup, modifier = Modifier.size(22.dp)) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { onLaunchPendingSplit(pendingPopupApp) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = accent,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "شاشة منقسمة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = onEnableFreeformNow,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = tc.cpuAccent.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "تفعيل Freeform",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tc.cpuAccent,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            expanded = false
+                                            onLaunchPendingFullscreen(pendingPopupApp)
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.weight(0.75f)
+                                    ) {
+                                        Text(
+                                            text = "فتح",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (customizingApps) {
-                        // Inline Live App Customizer directly inside the floating bar
                         Text(
                             text = "اختر التطبيقات التي تريد تشغيلها من الشريط (حتى 12):",
                             style = MaterialTheme.typography.labelSmall,
@@ -840,10 +978,7 @@ fun SideMiniToolsDockOverlay(
                                     ) {
                                         rowApps.forEach { app ->
                                             Surface(
-                                                onClick = {
-                                                    expanded = false
-                                                    onLaunchApp(app)
-                                                },
+                                                onClick = { onLaunchApp(app) },
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                                 border = BorderStroke(1.dp, tc.cardBorder),
@@ -983,7 +1118,6 @@ fun SideMiniToolsDockOverlay(
                 .testTag("edge_swipe_handle"),
             contentAlignment = Alignment.CenterEnd
         ) {
-            // Subtle outer glow + crisp thin vertical bar flush to screen edge
             Surface(
                 shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 2.dp, bottomEnd = 2.dp),
                 color = accent.copy(alpha = if (expanded) 0.95f else 0.78f),

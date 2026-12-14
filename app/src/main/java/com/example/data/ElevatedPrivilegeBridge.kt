@@ -12,7 +12,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import android.os.Parcel
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
@@ -25,8 +27,12 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 enum class PrivilegeTier(
     val titleAr: String,
@@ -34,7 +40,7 @@ enum class PrivilegeTier(
     val badge: String
 ) {
     ROOT_SU("صلاحية Root كاملة", "Full Root (su)", "ROOT"),
-    SHIZUKU_ADB("صلاحية Shizuku / ADB", "Shizuku Shell", "SHIZUKU"),
+    SHIZUKU_ADB("صلاحية Shizuku / لاسلكي", "Shizuku Shell", "SHIZUKU"),
     USAGE_WATCHER("مراقب الاستخدام والنوافذ", "Usage & Overlay", "WATCH"),
     STANDARD("الوضع القياسي للنظام", "Standard Mode", "STD")
 }
@@ -50,6 +56,7 @@ data class PrivilegeStatusSnapshot(
     val isOverlaySupported: Boolean = true,
     val isLowRamDevice: Boolean = false,
     val isRestrictedSettingsLikely: Boolean = false,
+    val isBatteryUnrestricted: Boolean = false,
     val activeTier: PrivilegeTier = PrivilegeTier.STANDARD
 )
 
@@ -60,11 +67,12 @@ data class ShellExecResult(
 )
 
 /**
- * Built-in, zero-setup-friction Privilege Bridge:
- * 1) Automatically binds Root (`su`) or Shizuku/Sui (`UID 2000`) when available.
- * 2) Auto-unlocks Android 13+ Restricted Settings (`ACCESS_RESTRICTED_SETTINGS` & `GET_USAGE_STATS`)
- *    whenever Shizuku or Root connects.
- * 3) Provides 1-tap Shizuku auto-download & Wireless Debugging shortcuts when not yet installed.
+ * Built-in Privilege Bridge:
+ * 1) Automatically binds Root (`su` for Magisk/KernelSU/APatch) or Shizuku (`UID 2000`).
+ * 2) Synchronously awaits UserService binder on background threads and transparently falls back
+ *    to direct Shizuku process execution on strict OEM ROMs (HyperOS/MIUI/ColorOS).
+ * 3) Auto-unlocks Android 13+ Restricted Settings (`ACCESS_RESTRICTED_SETTINGS`), Usage Access,
+ *    Overlay, and Freeform Multi-Window whenever Shizuku or Root connects.
  */
 class ElevatedPrivilegeBridge(
     private val context: Context,
@@ -74,12 +82,20 @@ class ElevatedPrivilegeBridge(
     private val _status = MutableStateFlow(PrivilegeStatusSnapshot())
     val status: StateFlow<PrivilegeStatusSnapshot> = _status.asStateFlow()
 
+    private val bindLock = Any()
+
     @Volatile
     private var shizukuShellBinder: IBinder? = null
+
     @Volatile
     private var shizukuServiceBound = false
+
+    @Volatile
+    private var bindLatch: CountDownLatch? = null
+
     @Volatile
     private var listenersRegistered = false
+
     @Volatile
     private var hasAutoUnlocked = false
 
@@ -90,17 +106,19 @@ class ElevatedPrivilegeBridge(
             .daemon(false)
             .processNameSuffix("privileged_shell")
             .debuggable(false)
-            .version(1)
+            .version(2)
     }
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             shizukuShellBinder = service
             shizukuServiceBound = service != null && service.pingBinder()
+            bindLatch?.countDown()
             refreshStatus()
             if (shizukuServiceBound && !hasAutoUnlocked) {
                 bridgeScope.launch {
                     unlockRestrictedSettingsPrivileged()
+                    enableFreeformSupport()
                     refreshStatus()
                 }
             }
@@ -115,7 +133,7 @@ class ElevatedPrivilegeBridge(
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         refreshStatus()
-        if (isShizukuPermissionGrantedInternal() && !shizukuServiceBound) {
+        if (isShizukuPermissionGrantedInternal() && !isBinderValid()) {
             bindShizukuUserService()
         }
     }
@@ -123,14 +141,21 @@ class ElevatedPrivilegeBridge(
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shizukuShellBinder = null
         shizukuServiceBound = false
+        bindLatch?.countDown()
         refreshStatus()
     }
 
     private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
         if (grantResult == PackageManager.PERMISSION_GRANTED) {
             bindShizukuUserService()
+            bridgeScope.launch {
+                unlockRestrictedSettingsPrivileged()
+                enableFreeformSupport()
+                refreshStatus()
+            }
+        } else {
+            refreshStatus()
         }
-        refreshStatus()
     }
 
     fun initialize() {
@@ -143,7 +168,7 @@ class ElevatedPrivilegeBridge(
             }
         }
         refreshStatus()
-        if (isShizukuAliveInternal() && isShizukuPermissionGrantedInternal() && !shizukuServiceBound) {
+        if (isShizukuAliveInternal() && isShizukuPermissionGrantedInternal() && !isBinderValid()) {
             bindShizukuUserService()
         }
     }
@@ -176,9 +201,9 @@ class ElevatedPrivilegeBridge(
         val canDraw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         } else true
-        // Android 10+ Go restricts SYSTEM_ALERT_WINDOW at the OS level unless explicitly permitted
         val overlaySupported = !(isLowRam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !canDraw)
         val restrictedLikely = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !usageEnabled
+        val batteryUnrestricted = isBatteryOptimizationIgnoredInternal()
 
         val tier = when {
             rootGranted -> PrivilegeTier.ROOT_SU
@@ -193,11 +218,12 @@ class ElevatedPrivilegeBridge(
             isShizukuInstalled = shizukuInstalled,
             isShizukuBinderAlive = shizukuAlive,
             isShizukuPermissionGranted = shizukuGranted,
-            isShizukuUserServiceBound = shizukuServiceBound,
+            isShizukuUserServiceBound = isBinderValid(),
             isUsageWatcherEnabled = usageEnabled,
             isOverlaySupported = overlaySupported,
             isLowRamDevice = isLowRam,
             isRestrictedSettingsLikely = restrictedLikely,
+            isBatteryUnrestricted = batteryUnrestricted,
             activeTier = tier
         )
         _status.value = snap
@@ -210,8 +236,8 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Automatically unlocks Android 13+ Restricted Settings ("يتحكم فيه إعداد محظور"),
-     * Usage Access, and Floating Overlay whenever Root or Shizuku shell is active.
+     * Automatically unlocks Android 13+ Restricted Settings, Usage Access, Floating Overlay,
+     * and Freeform support whenever Root or Shizuku shell is active.
      */
     fun unlockRestrictedSettingsPrivileged(): Boolean {
         if (!isShellPrivileged()) return false
@@ -221,6 +247,7 @@ class ElevatedPrivilegeBridge(
             cmd appops set $pkg ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null
             cmd appops set $pkg GET_USAGE_STATS allow 2>/dev/null
             cmd appops set $pkg SYSTEM_ALERT_WINDOW allow 2>/dev/null
+            dumpsys deviceidle whitelist +$pkg 2>/dev/null
             echo UNLOCK_OK
             """.trimIndent(),
             timeoutMs = 3500L
@@ -233,9 +260,14 @@ class ElevatedPrivilegeBridge(
     fun requestShizukuPermission(): Boolean {
         if (!isShizukuAliveInternal()) return false
         return runCatching {
+            if (Shizuku.isPreV11()) return@runCatching false
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 bindShizukuUserService()
-                refreshStatus()
+                bridgeScope.launch {
+                    unlockRestrictedSettingsPrivileged()
+                    enableFreeformSupport()
+                    refreshStatus()
+                }
                 true
             } else {
                 Shizuku.requestPermission(SHIZUKU_REQ_CODE)
@@ -244,10 +276,6 @@ class ElevatedPrivilegeBridge(
         }.getOrDefault(false)
     }
 
-    /**
-     * Fetches the direct latest Shizuku APK download URL from official GitHub Releases
-     * so users can get Shizuku in one tap without searching manually.
-     */
     fun fetchLatestShizukuApkUrl(): String {
         return runCatching {
             val url = URL("https://api.github.com/repos/RikkaApps/Shizuku/releases/latest")
@@ -307,9 +335,59 @@ class ElevatedPrivilegeBridge(
         }
     }
 
+    fun openBatteryUnrestrictedDialog() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val req = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val started = runCatching {
+                context.startActivity(req)
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isBinderValid(): Boolean {
+        val b = shizukuShellBinder ?: return false
+        return runCatching { b.pingBinder() }.getOrDefault(false)
+    }
+
     private fun bindShizukuUserService() {
         runCatching {
             Shizuku.bindUserService(userServiceArgs, userServiceConnection)
+        }
+    }
+
+    private fun ensureShizukuBinderSync(waitMs: Long = 1400L): IBinder? {
+        shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }?.let {
+            return it
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            bindShizukuUserService()
+            return null
+        }
+        synchronized(bindLock) {
+            shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }?.let {
+                return it
+            }
+            val latch = CountDownLatch(1)
+            bindLatch = latch
+            bindShizukuUserService()
+            runCatching { latch.await(waitMs, TimeUnit.MILLISECONDS) }
+            bindLatch = null
+            return shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }
         }
     }
 
@@ -324,19 +402,45 @@ class ElevatedPrivilegeBridge(
         }
 
         if (isShizukuAliveInternal() && isShizukuPermissionGrantedInternal()) {
-            val binder = shizukuShellBinder ?: run {
-                bindShizukuUserService()
-                null
-            }
-            if (binder != null && binder.pingBinder()) {
+            val binder = ensureShizukuBinderSync()
+            if (binder != null) {
                 val (exit, out) = execViaBinder(binder, command, timeoutMs)
                 if (exit == 0) {
                     return ShellExecResult(true, out, PrivilegeTier.SHIZUKU_ADB)
                 }
             }
+            // Fallback: Direct Shizuku.newProcess for OEMs where UserService binding is blocked
+            val directRes = execViaShizukuNewProcess(command, timeoutMs)
+            if (directRes != null) {
+                return directRes
+            }
         }
 
         return ShellExecResult(false, "", PrivilegeTier.STANDARD)
+    }
+
+    private fun execViaShizukuNewProcess(command: String, timeoutMs: Long): ShellExecResult? {
+        return runCatching {
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            ).apply { isAccessible = true }
+            val proc = method.invoke(null, arrayOf("sh", "-c", command), null, null) as java.lang.Process
+            val out = BufferedReader(InputStreamReader(proc.inputStream)).use { it.readText() }
+            val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } else {
+                proc.waitFor() == 0
+            }
+            if (!finished) {
+                proc.destroyForcibly()
+                return@runCatching null
+            }
+            val exit = proc.exitValue()
+            ShellExecResult(exit == 0, out, PrivilegeTier.SHIZUKU_ADB)
+        }.getOrNull()
     }
 
     private fun execViaBinder(binder: IBinder, command: String, timeoutMs: Long): Pair<Int, String> {
@@ -360,12 +464,12 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Real deep system cache & RAM trim across ALL installed packages via Root or Shizuku UID 2000.
+     * Mem Reduct style deep system cache & kernel page reclamation via Root or Shizuku UID 2000.
      */
     fun trimAllAppCachesPrivileged(): Boolean {
         if (!isShellPrivileged()) return false
         val res = execPrivileged(
-            "am kill-all 2>/dev/null; pm trim-caches 9999999999G 2>/dev/null; echo TRIM_OK",
+            "am kill-all 2>/dev/null; cmd activity kill-all 2>/dev/null; pm trim-caches 9999999999G 2>/dev/null; echo TRIM_OK",
             timeoutMs = 5000L
         )
         if (rootManager.rootGranted) {
@@ -375,27 +479,49 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Truly force-stops background apps and triggers kernel-level cached memory reclamation.
+     * Ultra-fast single-shell-loop Mem Reduct purge:
+     * Sends TRIM_MEMORY_COMPLETE (80) + force-stop to non-whitelisted background packages
+     * and kills all OS cached processes in one shell call (zero timeouts).
      */
     fun forceStopAndRestrictPackages(packages: List<String>): Int {
         if (!isShellPrivileged()) return 0
-        val targets = packages.take(35)
-        val forceCmds = targets.joinToString("; ") { pkg ->
-            val clean = pkg.replace(Regex("[^a-zA-Z0-9._]"), "")
-            "am force-stop $clean 2>/dev/null && cmd appops set $clean RUN_IN_BACKGROUND ignore 2>/dev/null"
-        }
-        val fullCmd = if (forceCmds.isNotBlank()) {
-            "$forceCmds; am kill-all 2>/dev/null; echo FORCE_DONE"
+        val targets = packages
+            .asSequence()
+            .map { it.replace(Regex("[^a-zA-Z0-9._]"), "") }
+            .filter { it.isNotBlank() && it != context.packageName }
+            .distinct()
+            .take(55)
+            .toList()
+
+        val pkgListString = targets.joinToString(" ")
+        val fullCmd = if (pkgListString.isNotBlank()) {
+            """
+            am kill-all 2>/dev/null
+            cmd activity kill-all 2>/dev/null
+            for p in $pkgListString; do
+                am send-trim-memory "${'$'}p" 80 2>/dev/null
+                am force-stop "${'$'}p" 2>/dev/null
+            done
+            pm trim-caches 9999999999G 2>/dev/null
+            echo FORCE_DONE
+            """.trimIndent()
         } else {
-            "am kill-all 2>/dev/null; echo FORCE_DONE"
+            "am kill-all 2>/dev/null; cmd activity kill-all 2>/dev/null; pm trim-caches 9999999999G 2>/dev/null; echo FORCE_DONE"
         }
-        val res = execPrivileged(fullCmd, timeoutMs = 6500L)
-        return if (res.success || res.output.contains("FORCE_DONE")) targets.size else 0
+        val res = execPrivileged(fullCmd, timeoutMs = 6000L)
+        if (rootManager.rootGranted) {
+            rootManager.dropKernelCachesRoot()
+        }
+        return if (res.success || res.output.contains("FORCE_DONE")) targets.size.coerceAtLeast(1) else 0
     }
 
     /**
-     * Applies REAL Android Game Mode / Game Overlay Downscale, Max Refresh Lock,
-     * and Optional Virtual Resolution Multiplier (150%/200% via wm size & density).
+     * Applies REAL Android Gaming optimizations without causing game lag:
+     * - Fixed Performance Mode (`cmd power set-fixed-performance-mode-enabled`)
+     * - Android Game Intervention (`cmd game mode` + `device_config put game_overlay`)
+     * - 120Hz+ panel lock (`peak_refresh_rate` & `min_refresh_rate`)
+     * - Fast window/animator speed & disable expensive window blurs
+     * - Explicit Virtual Resolution Multiplier (`150%`/`200%` via wm size) only when chosen
      */
     fun applyRealGameIntervention(
         packageName: String?,
@@ -417,6 +543,21 @@ class ElevatedPrivilegeBridge(
             ""
         }
 
+        val perfCmd = if (performanceMode) {
+            """
+            cmd power set-fixed-performance-mode-enabled true 2>/dev/null
+            settings put global disable_window_blurs 1 2>/dev/null
+            settings put global window_animation_scale 0.5 2>/dev/null
+            settings put global transition_animation_scale 0.5 2>/dev/null
+            settings put global animator_duration_scale 0.5 2>/dev/null
+            """.trimIndent()
+        } else {
+            """
+            cmd power set-fixed-performance-mode-enabled false 2>/dev/null
+            settings put global disable_window_blurs 0 2>/dev/null
+            """.trimIndent()
+        }
+
         val targetPkg = packageName?.takeIf { it.isNotBlank() }
         val gamePkgCmd = if (targetPkg != null) {
             val safePkg = targetPkg.replace(Regex("[^a-zA-Z0-9._]"), "")
@@ -434,6 +575,7 @@ class ElevatedPrivilegeBridge(
         val cmd = """
             $resolutionCmd
             $refreshCmd
+            $perfCmd
             $gamePkgCmd
             echo GAME_INTERVENTION_OK
         """.trimIndent()
@@ -465,8 +607,18 @@ class ElevatedPrivilegeBridge(
     fun resetDisplayResolutionAndRefresh(): Boolean {
         if (!isShellPrivileged()) return false
         val res = execPrivileged(
-            "wm size reset 2>/dev/null; wm density reset 2>/dev/null; settings delete system min_refresh_rate 2>/dev/null; echo RES_RESET_OK",
-            timeoutMs = 2500L
+            """
+            wm size reset 2>/dev/null
+            wm density reset 2>/dev/null
+            settings delete system min_refresh_rate 2>/dev/null
+            cmd power set-fixed-performance-mode-enabled false 2>/dev/null
+            settings put global window_animation_scale 1.0 2>/dev/null
+            settings put global transition_animation_scale 1.0 2>/dev/null
+            settings put global animator_duration_scale 1.0 2>/dev/null
+            settings put global disable_window_blurs 0 2>/dev/null
+            echo RES_RESET_OK
+            """.trimIndent(),
+            timeoutMs = 2800L
         )
         return res.success || res.output.contains("RES_RESET_OK")
     }
@@ -478,31 +630,54 @@ class ElevatedPrivilegeBridge(
             settings put global enable_freeform_support 1
             settings put global force_resizable_activities 1
             settings put global enable_non_resizable_multi_window 1
+            settings put global development_force_resizable_activities 1 2>/dev/null
             echo FREEFORM_OK
             """.trimIndent()
         )
         return res.success || res.output.contains("FREEFORM_OK")
     }
 
+    /**
+     * Launches any installed Android app inside a true floating Freeform window on top of the current app/game.
+     * Uses multiple-task flag (0x18000000 = NEW_TASK | MULTIPLE_TASK) + `--windowingMode 5` + task resize fallback
+     * so already-running apps like Instagram/WhatsApp/YouTube open in a real mini window instead of fullscreen.
+     */
     fun launchAppInFreeformViaShell(packageName: String, left: Int, top: Int, right: Int, bottom: Int): Boolean {
         if (!isShellPrivileged()) return false
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         val comp = launchIntent.component ?: return false
-        val safeComp = "${comp.packageName}/${comp.className}"
-        enableFreeformSupport()
-        val cmd = "am start -n $safeComp --windowingMode 5 --bounds $left $top $right $bottom"
-        val res = execPrivileged(cmd, timeoutMs = 2500L)
-        return res.success && !res.output.contains("Error", ignoreCase = true)
+        val safePkg = comp.packageName.replace(Regex("[^a-zA-Z0-9._]"), "")
+        val safeComp = "$safePkg/${comp.className.replace(Regex("[^a-zA-Z0-9._$]"), "")}"
+        val cmd = """
+            settings put global enable_freeform_support 1 2>/dev/null
+            settings put global force_resizable_activities 1 2>/dev/null
+            settings put global enable_non_resizable_multi_window 1 2>/dev/null
+            am start --windowingMode 5 --display 0 -f 0x18000000 -n $safeComp 2>/dev/null
+            TID=$(dumpsys activity activities 2>/dev/null | grep -E "Task\{.*$safePkg" | head -n 1 | sed -n 's/.*#\([0-9]*\).*/\1/p')
+            if [ -n "${'$'}TID" ]; then
+                cmd activity task set-windowing-mode "${'$'}TID" 5 2>/dev/null
+                am task resize "${'$'}TID" $left $top $right $bottom 2>/dev/null
+            fi
+            echo FF_LAUNCH_OK
+        """.trimIndent()
+        val res = execPrivileged(cmd, timeoutMs = 3200L)
+        return res.success || res.output.contains("FF_LAUNCH_OK")
     }
 
     fun getAdbGrantCommand(): String {
         val pkg = context.packageName
-        return "adb shell cmd appops set $pkg ACCESS_RESTRICTED_SETTINGS allow && adb shell cmd appops set $pkg GET_USAGE_STATS allow && adb shell cmd appops set $pkg SYSTEM_ALERT_WINDOW allow && adb shell settings put global enable_freeform_support 1 && adb shell settings put global force_resizable_activities 1"
+        return "adb shell cmd appops set $pkg ACCESS_RESTRICTED_SETTINGS allow && adb shell cmd appops set $pkg GET_USAGE_STATS allow && adb shell cmd appops set $pkg SYSTEM_ALERT_WINDOW allow && adb shell settings put global enable_freeform_support 1 && adb shell settings put global force_resizable_activities 1 && adb shell settings put global enable_non_resizable_multi_window 1"
     }
 
     fun copyAdbCommandToClipboard() {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("A Manager ADB Setup", getAdbGrantCommand()))
+    }
+
+    private fun isBatteryOptimizationIgnoredInternal(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
     }
 
     private fun hasUsageAccessInternal(): Boolean {

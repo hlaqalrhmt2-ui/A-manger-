@@ -1,11 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -120,12 +124,19 @@ class MainActivity : ComponentActivity() {
                 com.example.data.FpsMeterTracker(this@MainActivity).readBestDisplayModeId()
             }
 
-            // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate optimizations
+            val notifPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) {
+                viewModel.refreshNotificationPermissionState()
+            }
+
+            // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate (120Hz+) optimizations
             LaunchedEffect(
                 gameModeConfig.isActive,
                 gameModeConfig.keepScreenOn,
                 gameModeConfig.boostBrightness,
                 gameGraphicsConfig.motionTraceBoostEnabled,
+                fpsStats.maxSupportedHz,
                 uiState.batteryChargerState.chargeBoosterActive,
                 uiState.batteryChargerState.isCharging
             ) {
@@ -142,13 +153,13 @@ class MainActivity : ComponentActivity() {
                         uiState.batteryChargerState.isCharging -> 0.25f
                     else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && bestRefreshModeId != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && bestRefreshModeId != null) {
                     lp.preferredDisplayModeId = if (gameGraphicsConfig.motionTraceBoostEnabled) bestRefreshModeId else 0
                 }
-                if (gameGraphicsConfig.motionTraceBoostEnabled && fpsStats.maxSupportedHz > 60) {
-                    lp.preferredRefreshRate = fpsStats.maxSupportedHz.toFloat()
+                lp.preferredRefreshRate = if (gameGraphicsConfig.motionTraceBoostEnabled && fpsStats.maxSupportedHz >= 60) {
+                    fpsStats.maxSupportedHz.toFloat()
                 } else {
-                    lp.preferredRefreshRate = 0f
+                    0f
                 }
                 window.attributes = lp
             }
@@ -172,7 +183,14 @@ class MainActivity : ComponentActivity() {
                         thermalConfig = thermalAlertConfig,
                         antiLagConfig = antiLagConfig,
                         themeMode = themeMode,
-                        liteAnimations = effectiveLiteAnimations
+                        liteAnimations = effectiveLiteAnimations,
+                        onRequestNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                viewModel.refreshNotificationPermissionState()
+                            }
+                        }
                     )
                     AppUpdateDialog(
                         isOpen = showUpdateDialog,
@@ -206,7 +224,8 @@ private fun SystemPulseAppShell(
     thermalConfig: com.example.data.ThermalAlertConfig,
     antiLagConfig: com.example.data.AntiLagConfig,
     themeMode: String,
-    liteAnimations: Boolean
+    liteAnimations: Boolean,
+    onRequestNotifications: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -371,6 +390,13 @@ private fun SystemPulseAppShell(
                             onOpenDeveloperSettings = { viewModel.openDeveloperOptions() },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
                             onOpenRestrictedAppInfo = { viewModel.openOwnAppInfoSettings() },
+                            onOpenOverlaySettings = { viewModel.openOverlayPermissionSettings() },
+                            onOpenDndSettings = { viewModel.openDndSettings() },
+                            onOpenBatteryUnrestricted = { viewModel.openBatteryUnrestrictedSettings() },
+                            onRequestNotifications = onRequestNotifications,
+                            onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
+                            onRunThermalCooler = { viewModel.runThermalCooler() },
+                            onTestNetworkLatency = { viewModel.testNetworkLatency() },
                             onCopyAdbCommand = { viewModel.copyAdbCommand() },
                             onEnableFreeform = { viewModel.enableFreeformSupport() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
@@ -512,7 +538,9 @@ private fun SystemPulseAppShell(
                             onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
                             onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
                             onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() },
-                            onOpenUpdateDialog = { viewModel.openUpdateDialog() }
+                            onOpenUpdateDialog = { viewModel.openUpdateDialog() },
+                            onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
+                            onRunSmartBoost = { viewModel.runSmartBoost(clearCache = true) }
                         )
 
                         MainTab.CLEANER -> CleanerScreen(
