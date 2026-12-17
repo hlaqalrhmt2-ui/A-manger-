@@ -489,8 +489,7 @@ fun ProGraphicsAndFrameGenCard(
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
-    val hasDeepShell = privilegeStatus.isRootGranted ||
-        (privilegeStatus.isShizukuBinderAlive && privilegeStatus.isShizukuPermissionGranted)
+    val hasDeepShell = privilegeStatus.isRootGranted || privilegeStatus.isAdbEngineConnected
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -535,7 +534,7 @@ fun ProGraphicsAndFrameGenCard(
                         text = if (hasDeepShell) {
                             "${privilegeStatus.activeTier.badge} نشط • تطبيق فوري لـ game_overlay + وضع الأداء + عزل الخلفية"
                         } else {
-                            "أولوية المعالج والذاكرة + تنظيف العمليات المنافسة (فعّل Shizuku لدقة الرندر)"
+                            "أولوية المعالج والذاكرة + تنظيف العمليات المنافسة (فعّل المحرك اللاسلكي المدمج لدقة الرندر)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasDeepShell) tc.ramAccent else tc.mutedText

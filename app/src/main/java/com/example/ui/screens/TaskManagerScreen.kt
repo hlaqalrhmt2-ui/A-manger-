@@ -314,7 +314,7 @@ private fun ProcessesTabContent(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val priv = uiState.privilegeStatus
-                val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
+                val hasDeepShell = priv.isRootGranted || priv.isAdbEngineConnected
                 Button(
                     onClick = onEndUnprotectedTasks,
                     enabled = !uiState.isBoosting,
@@ -351,7 +351,7 @@ private fun ProcessesTabContent(
                         onClick = onRunGuidedForceStop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("guided_force_stop_button")
                     ) {
                         Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = tc.batteryAccent)

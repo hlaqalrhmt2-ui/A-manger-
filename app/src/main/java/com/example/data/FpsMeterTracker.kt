@@ -55,7 +55,7 @@ class FpsMeterTracker(private val context: Context) {
     }
 
     /**
-     * Ingests a real compositor/gfxinfo FPS sample from Shizuku/Root when monitoring external games.
+     * Ingests a real compositor/gfxinfo FPS sample from Built-In ADB Engine/Root when monitoring external games.
      * Prevents Choreographer overlay callbacks from overwriting external game FPS measurements.
      */
     fun ingestPrivilegedSample(sample: ElevatedPrivilegeBridge.PrivilegedFpsSample) {

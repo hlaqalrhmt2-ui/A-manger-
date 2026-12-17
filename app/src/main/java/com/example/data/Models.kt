@@ -143,8 +143,8 @@ enum class UpscaleTechMode(
         label = "مُدبّل الدقة (200%)",
         labelEn = "2x Super Res",
         badge = "2x RES",
-        subtitle = "مضاعفة أبعاد العرض والحدة (يتطلب Shizuku/Root)",
-        subtitleEn = "2x virtual display resolution multiplier"
+        subtitle = "مضاعفة أبعاد العرض والحدة (يتطلب المحرك اللاسلكي/Root)",
+        subtitleEn = "2x virtual display resolution multiplier (ADB Engine / Root)"
     )
 }
 
@@ -254,7 +254,7 @@ data class TelemetrySnapshot(
     val realCpuTempCelsius: Float? = null,
     val cpuTempCelsius: Float = 0f,
     val isCpuTempEstimated: Boolean = false,
-    val cpuTempSourceLabel: String = "يتطلب Shizuku أو Root",
+    val cpuTempSourceLabel: String = "يتطلب المحرك اللاسلكي أو Root",
     val cpuTempHistory: List<Float> = emptyList(),
     val batteryTempHistory: List<Float> = List(30) { 30f },
     val peakCpuTempCelsius: Float = 0f,
@@ -336,8 +336,8 @@ enum class JunkCategoryType(
     INSTALLED_APP_CACHES(
         titleAr = "كاش التطبيقات المثبتة",
         titleEn = "Installed App Caches",
-        descAr = "ذاكرة التخزين المؤقت للتطبيقات (تُنظّف عبر Shizuku/Root أو الإعدادات)",
-        descEn = "Per-app system cache (wiped automatically with Shizuku/Root)",
+        descAr = "ذاكرة التخزين المؤقت للتطبيقات (تُنظّف عبر المحرك اللاسلكي/Root أو الإعدادات)",
+        descEn = "Per-app system cache (wiped automatically with ADB Engine / Root)",
         isSafeDefault = true
     ),
     THUMBNAIL_CACHES(
@@ -460,6 +460,8 @@ data class DiskBenchmarkResult(
 
 data class SystemDisplayTuningState(
     val availableHzOptions: List<Int> = listOf(60),
+    val hardwareMaxHz: Int = 60,
+    val overdriveTargetHzOptions: List<Int> = listOf(60, 90, 120, 144, 165, 240),
     val currentMaxHzLimit: Int = 0,
     val animationScale: Float = 1.0f,
     val disableWindowBlurs: Boolean = false
@@ -639,19 +641,17 @@ enum class RootFailureReason {
 }
 
 enum class DnsShieldMode(val labelAr: String, val labelEn: String) {
-    OFF("متوقف", "Off"),
-    LOCAL_VPN("VPN محلي للـ DNS", "Local DNS VPN"),
-    PRIVILEGED_PRIVATE_DNS("Private DNS بالنظام", "System Private DNS"),
-    HYBRID_VPN_AND_PRIVATE("VPN + Private DNS", "VPN + Private DNS")
+    OFF("تلقائي (المزود)", "Auto (ISP)"),
+    PRIVILEGED_PRIVATE_DNS("Private DNS مفعّل بالنظام", "System Private DNS Active"),
+    SYSTEM_PRIVATE_DNS_GUIDE("جاهز عبر إعدادات النظام", "Ready in System Private DNS")
 }
 
 data class DnsShieldState(
-    val isVpnActive: Boolean = false,
+    val isPrivateDnsApplied: Boolean = false,
     val activeMode: DnsShieldMode = DnsShieldMode.OFF,
     val selectedPreset: WifiDnsPreset = WifiDnsPreset.CLOUDFLARE,
     val activeDnsIp: String = "1.1.1.1",
     val activeDnsHostname: String = "one.one.one.one",
-    val resolvedQueriesCount: Long = 0L,
     val measuredDnsLatencyMs: Int? = null,
     val lastStatusMessage: String? = null
 )
@@ -714,12 +714,16 @@ data class BuiltInAdbState(
     val pairingPort: Int? = null,
     val connectHost: String? = null,
     val connectPort: Int? = null,
+    val autoDetectedCode: String = "",
+    val autoDetectedPort: Int? = null,
+    val activeEndpointLabel: String = "",
+    val lastClipboardMatchMs: Long = 0L,
     val isPairingInProgress: Boolean = false,
     val isConnectingInProgress: Boolean = false,
     val isConnected: Boolean = false,
     val keyFingerprint: String = "",
-    val lastStatusMessageAr: String = "المحرك اللاسلكي المدمج جاهز للبحث عن تصحيح Wi-Fi بدون Shizuku",
-    val lastStatusMessageEn: String = "Built-in Wireless ADB engine ready (no external Shizuku app required)"
+    val lastStatusMessageAr: String = "المحرك اللاسلكي المدمج جاهز للربط التلقائي بدون أي تطبيقات خارجية",
+    val lastStatusMessageEn: String = "Built-in Wireless ADB Engine ready for auto-pairing without external apps"
 )
 
 data class RootReadinessReport(
@@ -741,4 +745,26 @@ data class FstrimOutcome(
     val reclaimedCacheBytes: Long = 0L,
     val summaryAr: String = "",
     val summaryEn: String = ""
+)
+
+data class ThermalHistorySample(
+    val timestampMs: Long,
+    val batteryTempC: Float,
+    val cpuTempC: Float? = null,
+    val osThermalStatus: Int = 0,
+    val isThrottled: Boolean = false
+)
+
+data class Thermal24hSummary(
+    val samples: List<ThermalHistorySample> = emptyList(),
+    val peakBatteryTempC: Float = 0f,
+    val avgBatteryTempC: Float = 0f,
+    val minBatteryTempC: Float = 0f,
+    val peakCpuTempC: Float? = null,
+    val avgCpuTempC: Float? = null,
+    val throttlingEventCount: Int = 0,
+    val normalPercent: Int = 100,
+    val warmPercent: Int = 0,
+    val throttledPercent: Int = 0,
+    val spanHours: Float = 0f
 )

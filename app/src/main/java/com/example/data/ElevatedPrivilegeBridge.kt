@@ -4,35 +4,16 @@ import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.IBinder
-import android.os.Looper
-import android.os.Parcel
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import org.json.JSONObject
-import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuProvider
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 enum class PrivilegeTier(
     val titleAr: String,
@@ -40,7 +21,7 @@ enum class PrivilegeTier(
     val badge: String
 ) {
     ROOT_SU("صلاحية Root كاملة", "Full Root (su)", "ROOT"),
-    SHIZUKU_ADB("صلاحية Shizuku / لاسلكي", "Shizuku Shell", "SHIZUKU"),
+    ADB_ENGINE("المحرك اللاسلكي (ADB)", "Built-In ADB Shell", "ADB"),
     USAGE_WATCHER("مراقب الاستخدام والنوافذ", "Usage & Overlay", "WATCH"),
     STANDARD("الوضع القياسي للنظام", "Standard Mode", "STD")
 }
@@ -48,10 +29,8 @@ enum class PrivilegeTier(
 data class PrivilegeStatusSnapshot(
     val isRootAvailable: Boolean = false,
     val isRootGranted: Boolean = false,
-    val isShizukuInstalled: Boolean = false,
-    val isShizukuBinderAlive: Boolean = false,
-    val isShizukuPermissionGranted: Boolean = false,
-    val isShizukuUserServiceBound: Boolean = false,
+    val isAdbEngineAvailable: Boolean = true,
+    val isAdbEngineConnected: Boolean = false,
     val isUsageWatcherEnabled: Boolean = false,
     val isOverlaySupported: Boolean = true,
     val isLowRamDevice: Boolean = false,
@@ -72,135 +51,40 @@ data class ShellExecResult(
 )
 
 /**
- * Built-in Privilege Bridge:
- * 1) Automatically binds Root (`su` for Magisk/KernelSU/APatch) or Shizuku (`UID 2000`).
- * 2) Synchronously awaits UserService binder on background threads and transparently falls back
- *    to direct Shizuku process execution on strict OEM ROMs (HyperOS/MIUI/ColorOS).
- * 3) Auto-unlocks Android 13+ Restricted Settings (`ACCESS_RESTRICTED_SETTINGS`), Usage Access,
- *    Overlay, and Freeform Multi-Window whenever Shizuku or Root connects.
+ * Self-contained Privilege Bridge (Zero external Shizuku dependency):
+ * 1) Automatically routes privileged shell calls through Root (`su` for Magisk/KernelSU/APatch)
+ *    or the built-in Wireless ADB Engine (`UID 2000` over local TCP / Mutual-TLS).
+ * 2) Auto-unlocks Android 13+ Restricted Settings (`ACCESS_RESTRICTED_SETTINGS`), Usage Access,
+ *    Overlay, and Freeform Multi-Window whenever Root or Built-In ADB connects.
  */
 class ElevatedPrivilegeBridge(
     private val context: Context,
     private val rootManager: RootAccessManager
 ) {
-    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow(PrivilegeStatusSnapshot())
     val status: StateFlow<PrivilegeStatusSnapshot> = _status.asStateFlow()
 
-    private val bindLock = Any()
-
     @Volatile
-    private var shizukuShellBinder: IBinder? = null
+    private var builtInAdbEngine: BuiltInAdbEngine? = null
 
-    @Volatile
-    private var shizukuServiceBound = false
-
-    @Volatile
-    private var bindLatch: CountDownLatch? = null
-
-    @Volatile
-    private var listenersRegistered = false
-
-    @Volatile
-    private var hasAutoUnlocked = false
-
-    private val userServiceArgs by lazy {
-        Shizuku.UserServiceArgs(
-            ComponentName(context.packageName, PrivilegedShellUserService::class.java.name)
-        )
-            .daemon(false)
-            .processNameSuffix("privileged_shell")
-            .debuggable(false)
-            .version(2)
-    }
-
-    private val userServiceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            shizukuShellBinder = service
-            shizukuServiceBound = service != null && service.pingBinder()
-            bindLatch?.countDown()
-            refreshStatus()
-            if (shizukuServiceBound && !hasAutoUnlocked) {
-                bridgeScope.launch {
-                    unlockRestrictedSettingsPrivileged()
-                    enableFreeformSupport()
-                    refreshStatus()
-                }
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            shizukuShellBinder = null
-            shizukuServiceBound = false
-            refreshStatus()
-        }
-    }
-
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+    fun attachBuiltInAdbEngine(adb: BuiltInAdbEngine) {
+        builtInAdbEngine = adb
         refreshStatus()
-        if (isShizukuPermissionGrantedInternal() && !isBinderValid()) {
-            bindShizukuUserService()
-        }
-    }
-
-    private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        shizukuShellBinder = null
-        shizukuServiceBound = false
-        bindLatch?.countDown()
-        refreshStatus()
-    }
-
-    private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
-        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-            bindShizukuUserService()
-            bridgeScope.launch {
-                unlockRestrictedSettingsPrivileged()
-                enableFreeformSupport()
-                refreshStatus()
-            }
-        } else {
-            refreshStatus()
-        }
     }
 
     fun initialize() {
-        if (!listenersRegistered) {
-            listenersRegistered = true
-            runCatching {
-                Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-                Shizuku.addBinderDeadListener(binderDeadListener)
-                Shizuku.addRequestPermissionResultListener(permissionResultListener)
-            }
-        }
         refreshStatus()
-        if (isShizukuAliveInternal() && isShizukuPermissionGrantedInternal() && !isBinderValid()) {
-            bindShizukuUserService()
-        }
     }
 
     fun destroy() {
-        if (listenersRegistered) {
-            listenersRegistered = false
-            runCatching {
-                Shizuku.removeBinderReceivedListener(binderReceivedListener)
-                Shizuku.removeBinderDeadListener(binderDeadListener)
-                Shizuku.removeRequestPermissionResultListener(permissionResultListener)
-            }
-        }
-        if (shizukuServiceBound) {
-            runCatching { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) }
-            shizukuServiceBound = false
-            shizukuShellBinder = null
-        }
+        // Managed by SystemTelemetryEngine lifecycle
     }
 
     fun refreshStatus(): PrivilegeStatusSnapshot {
         val rootDiag = rootManager.probeRootDiagnostics(context)
         val rootAvailable = rootDiag.suBinaryPath != null || rootDiag.managerType != RootManagerType.NONE
         val rootGranted = rootManager.rootGranted
-        val shizukuInstalled = isShizukuAppInstalled()
-        val shizukuAlive = isShizukuAliveInternal()
-        val shizukuGranted = if (shizukuAlive) isShizukuPermissionGrantedInternal() else false
+        val adbConnected = builtInAdbEngine?.isConnected() == true
         val usageEnabled = hasUsageAccessInternal()
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = am?.isLowRamDevice == true
@@ -213,7 +97,7 @@ class ElevatedPrivilegeBridge(
 
         val tier = when {
             rootGranted -> PrivilegeTier.ROOT_SU
-            shizukuAlive && shizukuGranted -> PrivilegeTier.SHIZUKU_ADB
+            adbConnected -> PrivilegeTier.ADB_ENGINE
             usageEnabled -> PrivilegeTier.USAGE_WATCHER
             else -> PrivilegeTier.STANDARD
         }
@@ -221,10 +105,8 @@ class ElevatedPrivilegeBridge(
         val snap = PrivilegeStatusSnapshot(
             isRootAvailable = rootAvailable,
             isRootGranted = rootGranted,
-            isShizukuInstalled = shizukuInstalled,
-            isShizukuBinderAlive = shizukuAlive,
-            isShizukuPermissionGranted = shizukuGranted,
-            isShizukuUserServiceBound = isBinderValid(),
+            isAdbEngineAvailable = true,
+            isAdbEngineConnected = adbConnected,
             isUsageWatcherEnabled = usageEnabled,
             isOverlaySupported = overlaySupported,
             isLowRamDevice = isLowRam,
@@ -245,12 +127,12 @@ class ElevatedPrivilegeBridge(
 
     fun isShellPrivileged(): Boolean {
         val s = refreshStatus()
-        return s.isRootGranted || (s.isShizukuBinderAlive && s.isShizukuPermissionGranted)
+        return s.isRootGranted || s.isAdbEngineConnected
     }
 
     /**
      * Automatically unlocks Android 13+ Restricted Settings, Usage Access, Floating Overlay,
-     * and Freeform support whenever Root or Shizuku shell is active.
+     * and Freeform support whenever Root or Built-In Wireless ADB is active.
      */
     fun unlockRestrictedSettingsPrivileged(): Boolean {
         if (!isShellPrivileged()) return false
@@ -265,71 +147,8 @@ class ElevatedPrivilegeBridge(
             """.trimIndent(),
             timeoutMs = 3500L
         )
-        hasAutoUnlocked = res.success || res.output.contains("UNLOCK_OK")
         refreshStatus()
-        return hasAutoUnlocked
-    }
-
-    fun requestShizukuPermission(): Boolean {
-        if (!isShizukuAliveInternal()) return false
-        return runCatching {
-            if (Shizuku.isPreV11()) return@runCatching false
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                bindShizukuUserService()
-                bridgeScope.launch {
-                    unlockRestrictedSettingsPrivileged()
-                    enableFreeformSupport()
-                    refreshStatus()
-                }
-                true
-            } else {
-                Shizuku.requestPermission(SHIZUKU_REQ_CODE)
-                true
-            }
-        }.getOrDefault(false)
-    }
-
-    fun fetchLatestShizukuApkUrl(): String {
-        return runCatching {
-            val url = URL("https://api.github.com/repos/RikkaApps/Shizuku/releases/latest")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6000
-                readTimeout = 6000
-                setRequestProperty("Accept", "application/vnd.github+json")
-            }
-            if (conn.responseCode in 200..299) {
-                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            val dl = asset.optString("browser_download_url", "")
-                            if (dl.isNotBlank()) return@runCatching dl
-                        }
-                    }
-                }
-            }
-            "https://github.com/RikkaApps/Shizuku/releases/latest"
-        }.getOrDefault("https://github.com/RikkaApps/Shizuku/releases/latest")
-    }
-
-    fun openShizukuAppOrStore() {
-        val launch = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(launch) }
-            return
-        }
-        bridgeScope.launch {
-            val directUrl = fetchLatestShizukuApkUrl()
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(directUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(intent) }
-        }
+        return res.success || res.output.contains("UNLOCK_OK")
     }
 
     fun openDeveloperOptionsOrWirelessAdb() {
@@ -372,38 +191,6 @@ class ElevatedPrivilegeBridge(
         }
     }
 
-    private fun isBinderValid(): Boolean {
-        val b = shizukuShellBinder ?: return false
-        return runCatching { b.pingBinder() }.getOrDefault(false)
-    }
-
-    private fun bindShizukuUserService() {
-        runCatching {
-            Shizuku.bindUserService(userServiceArgs, userServiceConnection)
-        }
-    }
-
-    private fun ensureShizukuBinderSync(waitMs: Long = 1400L): IBinder? {
-        shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }?.let {
-            return it
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            bindShizukuUserService()
-            return null
-        }
-        synchronized(bindLock) {
-            shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }?.let {
-                return it
-            }
-            val latch = CountDownLatch(1)
-            bindLatch = latch
-            bindShizukuUserService()
-            runCatching { latch.await(waitMs, TimeUnit.MILLISECONDS) }
-            bindLatch = null
-            return shizukuShellBinder?.takeIf { runCatching { it.pingBinder() }.getOrDefault(false) }
-        }
-    }
-
     fun execPrivileged(command: String, timeoutMs: Long = 3500L): ShellExecResult {
         if (rootManager.rootGranted) {
             val out = rootManager.execRootCommand(command, timeoutMs)
@@ -414,85 +201,19 @@ class ElevatedPrivilegeBridge(
             )
         }
 
-        if (isShizukuAliveInternal() && isShizukuPermissionGrantedInternal()) {
-            val binder = ensureShizukuBinderSync()
-            if (binder != null) {
-                val (exit, out) = execViaBinder(binder, command, timeoutMs)
-                if (exit == 0) {
-                    return ShellExecResult(true, out, PrivilegeTier.SHIZUKU_ADB)
-                }
-            }
-            // Fallback: Direct Shizuku.newProcess for OEMs where UserService binding is blocked
-            val directRes = execViaShizukuNewProcess(command, timeoutMs)
-            if (directRes != null) {
-                return directRes
+        val adb = builtInAdbEngine
+        if (adb != null && adb.isConnected()) {
+            val (ok, out) = adb.execShellCommand(command, timeoutMs)
+            if (ok || out.isNotBlank()) {
+                return ShellExecResult(ok, out, PrivilegeTier.ADB_ENGINE)
             }
         }
 
         return ShellExecResult(false, "", PrivilegeTier.STANDARD)
     }
 
-    private fun execViaShizukuNewProcess(command: String, timeoutMs: Long): ShellExecResult? {
-        return runCatching {
-            val method = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            ).apply { isAccessible = true }
-            val proc = method.invoke(null, arrayOf("sh", "-c", command), null, null) as java.lang.Process
-            val outBuffer = StringBuilder()
-            val readerThread = kotlin.concurrent.thread(start = true, isDaemon = true, name = "shizuku-drain") {
-                runCatching {
-                    BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
-                        val chunk = CharArray(2048)
-                        var read: Int
-                        while (br.read(chunk).also { read = it } != -1) {
-                            if (outBuffer.length < 262_144) {
-                                outBuffer.append(chunk, 0, read)
-                            }
-                        }
-                    }
-                }
-            }
-            val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            } else {
-                proc.waitFor() == 0
-            }
-            if (!finished) {
-                proc.destroyForcibly()
-                readerThread.join(150L)
-                return@runCatching null
-            }
-            readerThread.join(350L)
-            val exit = proc.exitValue()
-            ShellExecResult(exit == 0, outBuffer.toString(), PrivilegeTier.SHIZUKU_ADB)
-        }.getOrNull()
-    }
-
-    private fun execViaBinder(binder: IBinder, command: String, timeoutMs: Long): Pair<Int, String> {
-        val data = Parcel.obtain()
-        val reply = Parcel.obtain()
-        return try {
-            data.writeInterfaceToken(PrivilegedShellUserService.DESCRIPTOR)
-            data.writeString(command)
-            data.writeLong(timeoutMs)
-            binder.transact(PrivilegedShellUserService.TRANSACT_EXEC, data, reply, 0)
-            reply.readException()
-            val exitCode = reply.readInt()
-            val output = reply.readString().orEmpty()
-            exitCode to output
-        } catch (t: Throwable) {
-            -3 to (t.message ?: "BINDER_ERR")
-        } finally {
-            data.recycle()
-            reply.recycle()
-        }
-    }
-
     /**
-     * Mem Reduct style deep system cache & kernel page reclamation via Root or Shizuku UID 2000.
+     * Mem Reduct style deep system cache & kernel page reclamation via Root or Built-In ADB UID 2000.
      * Note: avoids `am kill-all` so active foreground games and Google Play runtime providers stay alive.
      */
     fun trimAllAppCachesPrivileged(): Boolean {
@@ -527,8 +248,7 @@ class ElevatedPrivilegeBridge(
             "com.google.android.play.games",
             "com.google.android.webview",
             "com.android.webview",
-            "com.android.vending",
-            SHIZUKU_PACKAGE
+            "com.android.vending"
         ) + excludedPackages
 
         val targets = packages
@@ -577,8 +297,6 @@ class ElevatedPrivilegeBridge(
 
     fun buildSafeDisplayScalePlan(scalePercent: Int): SafeDisplayScalePlan {
         val clampedReq = scalePercent.coerceIn(100, 200)
-        // Strict safety ceiling (max 1.25x global framebuffer scaling) so SystemUI, nav gestures,
-        // and back buttons NEVER overflow or become unusable!
         val safeFactor = when {
             clampedReq <= 100 -> 1.0f
             clampedReq <= 150 -> 1.12f
@@ -599,7 +317,6 @@ class ElevatedPrivilegeBridge(
         val baseDensity = android.util.DisplayMetrics.DENSITY_DEVICE_STABLE.coerceIn(160, 480)
         val rawW = (physW * safeFactor).toInt()
         val rawH = (physH * safeFactor).toInt()
-        // Align to multiples of 8 pixels for GPU compositor compatibility
         val alignedW = (rawW - (rawW % 8)).coerceAtLeast(physW)
         val alignedH = (rawH - (rawH % 8)).coerceAtLeast(physH)
         val safeDensity = (baseDensity * safeFactor).toInt().coerceIn(160, 560)
@@ -614,13 +331,6 @@ class ElevatedPrivilegeBridge(
         )
     }
 
-    /**
-     * Applies REAL Android Gaming optimizations safely:
-     * - For renderScalePercent <= 100: ONLY configures per-game `cmd game` & `device_config game_overlay`
-     *   plus resets any lingering `wm size` override — NEVER distorts SystemUI or traps the user!
-     * - For renderScalePercent > 100 (global super resolution): ONLY runs if `allowGlobalDisplayScale == true`,
-     *   using `buildSafeDisplayScalePlan` capped at safe SystemUI limits (accompanied by a 10-second revert timer).
-     */
     fun applyRealGameIntervention(
         packageName: String?,
         renderScalePercent: Int,
@@ -643,7 +353,8 @@ class ElevatedPrivilegeBridge(
         }
 
         val refreshCmd = if (lockMaxRefresh && targetFps >= 60) {
-            "settings put system peak_refresh_rate $targetFps 2>/dev/null; settings put system min_refresh_rate $targetFps 2>/dev/null"
+            val safeHz = targetFps.coerceIn(60, 240)
+            "settings put system peak_refresh_rate $safeHz 2>/dev/null; settings put system min_refresh_rate $safeHz 2>/dev/null"
         } else {
             ""
         }
@@ -748,11 +459,6 @@ class ElevatedPrivilegeBridge(
         return res.success || res.output.contains("FREEFORM_OK")
     }
 
-    /**
-     * Launches any installed Android app inside a true floating Freeform window on top of the current app/game.
-     * Uses multiple-task flag (0x18000000 = NEW_TASK | MULTIPLE_TASK) + `--windowingMode 5` + task resize fallback
-     * so already-running apps like Instagram/WhatsApp/YouTube open in a real mini window instead of fullscreen.
-     */
     fun launchAppInFreeformViaShell(packageName: String, left: Int, top: Int, right: Int, bottom: Int): Boolean {
         if (!isShellPrivileged()) return false
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
@@ -810,32 +516,6 @@ class ElevatedPrivilegeBridge(
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun isShizukuAppInstalled(): Boolean {
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    SHIZUKU_PACKAGE,
-                    PackageManager.PackageInfoFlags.of(0L)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
-            }
-            true
-        }.getOrDefault(false)
-    }
-
-    private fun isShizukuAliveInternal(): Boolean {
-        return runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-    }
-
-    private fun isShizukuPermissionGrantedInternal(): Boolean {
-        return runCatching {
-            if (!Shizuku.pingBinder() || Shizuku.isPreV11()) false
-            else Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-    }
-
     data class PrivilegedTelemetrySample(
         val procStatLine: String? = null,
         val coreCurMhz: List<Int> = emptyList(),
@@ -856,7 +536,7 @@ class ElevatedPrivilegeBridge(
     )
 
     /**
-     * Unified single-IPC batch telemetry collector for Root (`su`) and Shizuku (`UID 2000`).
+     * Unified batch telemetry collector for Root (`su`) and Built-In Wireless ADB (`UID 2000`).
      * Never fabricates clock speeds, GPU loads, or temperatures.
      */
     fun collectPrivilegedTelemetrySample(cores: Int): PrivilegedTelemetrySample? {
@@ -1032,7 +712,7 @@ class ElevatedPrivilegeBridge(
 
     /**
      * Reads real compositor frame timestamps via `dumpsys SurfaceFlinger --latency` (with
-     * per-app `gfxinfo framestats` fallback) when Root or Shizuku is granted.
+     * per-app `gfxinfo framestats` fallback) when Root or Built-In Wireless ADB is active.
      */
     fun sampleRealForegroundFps(targetPackage: String?, targetHz: Int): PrivilegedFpsSample? {
         if (!isShellPrivileged()) return null
@@ -1052,7 +732,7 @@ class ElevatedPrivilegeBridge(
             }
         }
 
-        val sourcePrefix = if (rootManager.rootGranted) "SurfaceFlinger (Root)" else "SurfaceFlinger (Shizuku)"
+        val sourcePrefix = if (rootManager.rootGranted) "SurfaceFlinger (Root)" else "SurfaceFlinger (ADB Engine)"
 
         if (timestampsNs.size < 5 && safePkg != null) {
             val gfxRes = execPrivileged(
@@ -1061,7 +741,6 @@ class ElevatedPrivilegeBridge(
             )
             gfxRes.output.lineSequence().forEach { line ->
                 val cols = line.split(',')
-                // Column 1 (INTENDED_VSYNC) or 2 (VSYNC) / 13 (FRAME_COMPLETED) in framestats
                 val ts = cols.getOrNull(13)?.trim()?.toLongOrNull() ?: cols.getOrNull(2)?.trim()?.toLongOrNull()
                 if (ts != null && ts > 0L && ts < 9_000_000_000_000_000_000L) {
                     timestampsNs.add(ts)
@@ -1101,9 +780,4 @@ class ElevatedPrivilegeBridge(
     }
 
     private fun Float.roundToIntCompat(): Int = kotlin.math.round(this).toInt()
-
-    companion object {
-        const val SHIZUKU_PACKAGE = ShizukuProvider.MANAGER_APPLICATION_ID
-        private const val SHIZUKU_REQ_CODE = 8241
-    }
 }

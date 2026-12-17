@@ -36,6 +36,10 @@ class SystemTelemetryEngine(private val context: Context) {
     val powerTools = SystemPowerToolsEngine(context, privilegeBridge)
     private val hardwareInspector = DeviceHardwareInspector(context)
 
+    init {
+        privilegeBridge.attachBuiltInAdbEngine(builtInAdb)
+    }
+
     private var prevProcCpuTotal = 0L
     private var prevProcCpuIdle = 0L
     private var prevAppCpuMs = Process.getElapsedCpuTime()
@@ -201,7 +205,7 @@ class SystemTelemetryEngine(private val context: Context) {
                 skippedReason = "Shell game_overlay partially unsupported on ROM"
             }
         } else {
-            skippedReason = "يتطلب Shizuku أو Root لضبط game_overlay والدقة (${graphicsConfig.renderScalePercent}%)"
+            skippedReason = "يتطلب المحرك اللاسلكي (ADB) أو Root لضبط game_overlay والدقة (${graphicsConfig.renderScalePercent}%)"
         }
 
         var savedGov: String? = null
@@ -341,7 +345,7 @@ class SystemTelemetryEngine(private val context: Context) {
         prevTxBytes = curTx
         prevNetTimeMs = nowMs
 
-        // GPU utilization: REAL hardware telemetry from Root, Shizuku, or readable sysfs (null only when OS blocks all nodes)
+        // GPU utilization: REAL hardware telemetry from Root, Built-In ADB, or readable sysfs (null only when OS blocks all nodes)
         val directGpu = if (privSample?.gpuUsagePercent == null && cachedRootHardware.gpuUsagePercent == null) {
             rootManager.readDirectSysfsGpuMetrics()
         } else null
@@ -353,7 +357,7 @@ class SystemTelemetryEngine(private val context: Context) {
             gpuHistoryBuffer.clear()
         }
 
-        // Thermal sensor: STRICTLY real SoC thermal zone readings from Root/Shizuku/sysfs (null when locked)
+        // Thermal sensor: STRICTLY real SoC thermal zone readings from Root/ADB Engine/sysfs (null when locked)
         val combinedZones = when {
             privSample != null && privSample.thermalZones.isNotEmpty() -> privSample.thermalZones
             cachedRootHardware.thermalZones.isNotEmpty() -> cachedRootHardware.thermalZones
@@ -555,12 +559,12 @@ class SystemTelemetryEngine(private val context: Context) {
         if (cpuZone != null) {
             val source = when (usedTier) {
                 PrivilegeTier.ROOT_SU -> "حساس مباشر (Root: ${cpuZone.name})"
-                PrivilegeTier.SHIZUKU_ADB -> "حساس مباشر (Shizuku: ${cpuZone.name})"
+                PrivilegeTier.ADB_ENGINE -> "حساس مباشر (ADB: ${cpuZone.name})"
                 else -> "حساس النواة (${cpuZone.name})"
             }
             return cpuZone.tempCelsius to source
         }
-        return null to "يتطلب Shizuku أو Root"
+        return null to "يتطلب المحرك اللاسلكي أو Root"
     }
 
     private fun pushHistory(buffer: ArrayDeque<Float>, value: Float) {
@@ -620,7 +624,7 @@ class SystemTelemetryEngine(private val context: Context) {
         ramPercent: Float,
         privSample: ElevatedPrivilegeBridge.PrivilegedTelemetrySample?
     ): Float {
-        // 1. Try /proc/stat (via Shizuku/Root privileged sample or direct read)
+        // 1. Try /proc/stat (via ADB Engine/Root privileged sample or direct read)
         val procStatUsage = runCatching {
             val line = privSample?.procStatLine
                 ?: if (rootManager.rootGranted) rootManager.readProcStatLine()
@@ -985,7 +989,6 @@ class SystemTelemetryEngine(private val context: Context) {
             add("com.google.android.webview")
             add("com.android.webview")
             add("com.android.vending")
-            add(ElevatedPrivilegeBridge.SHIZUKU_PACKAGE)
             if (!detectedFg.isNullOrBlank()) {
                 add(detectedFg)
             }
@@ -1175,7 +1178,7 @@ class SystemTelemetryEngine(private val context: Context) {
 
     /**
      * Attempts to open an external app in a true Android Freeform mini-window (never fullscreen!).
-     * Tries Shizuku/Root shell Freeform first, then Android ActivityOptions Freeform when enabled.
+     * Tries ADB Engine/Root shell Freeform first, then Android ActivityOptions Freeform when enabled.
      * If Freeform is blocked at OS level, returns REQUIRES_IN_APP_POPUP instead of forcing fullscreen.
      */
     fun launchMiniAppFromOverlay(packageName: String): MiniLaunchOutcome {

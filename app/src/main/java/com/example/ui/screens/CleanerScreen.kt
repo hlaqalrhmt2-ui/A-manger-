@@ -110,7 +110,7 @@ fun CleanerScreen(
     onToggleItemSelection: (String) -> Unit,
     onApplySelectionPreset: (String) -> Unit,
     onRunGuidedCacheClean: () -> Unit,
-    onRequestShizuku: () -> Unit,
+    onAutoActivatePrivilegeEngine: () -> Unit,
     onScanUserFolder: (Uri) -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenAppSystemInfo: (String) -> Unit,
@@ -121,7 +121,7 @@ fun CleanerScreen(
     val t = uiState.telemetry
     val scan = uiState.cleanScan
     val priv = uiState.privilegeStatus
-    val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
+    val hasDeepShell = priv.isRootGranted || priv.isAdbEngineConnected
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -371,15 +371,16 @@ fun CleanerScreen(
                         }
                         if (!hasDeepShell) {
                             OutlinedButton(
-                                onClick = onRequestShizuku,
+                                onClick = onAutoActivatePrivilegeEngine,
                                 enabled = !isBusy,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .testTag("cleaner_connect_adb_button")
                             ) {
                                 Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(appText("ربط Shizuku", "Connect Shizuku"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(appText("تفعيل المحرك اللاسلكي", "Auto-Pair ADB"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         } else {
                             OutlinedButton(

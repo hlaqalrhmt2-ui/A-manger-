@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Search
@@ -46,13 +47,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.VpnKey
 import com.example.data.DnsShieldMode
 import com.example.data.DnsShieldState
 import com.example.data.WifiDnsPreset
 import com.example.data.WifiHealthState
 import com.example.data.WifiIssueSeverity
+import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
@@ -67,10 +67,10 @@ fun WifiOptimizerCard(
     onResetWifiChannels: () -> Unit,
     onToggleLowLatencyLock: (Boolean) -> Unit,
     onSelectDnsPreset: (WifiDnsPreset) -> Unit,
-    onToggleLocalDnsVpn: () -> Unit = {},
+    onApplyPrivateDnsPure: () -> Unit = {},
+    onResetDnsToAuto: () -> Unit = {},
     onConnectFastestDnsAuto: () -> Unit = {},
     onOpenWifiPanel: () -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -121,13 +121,13 @@ fun WifiOptimizerCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Wifi,
-                            contentDescription = "معالج ومسرّع الواي فاي",
+                            contentDescription = appText("معالج ومسرّع الواي فاي", "Wi-Fi Optimizer"),
                             tint = healthColor
                         )
                     }
                     Column {
                         Text(
-                            text = "معالج ومسرّع الواي فاي",
+                            text = appText("معالج ومسرّع الواي فاي", "Wi-Fi Optimizer & Doctor"),
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
@@ -135,7 +135,7 @@ fun WifiOptimizerCard(
                                 val chText = if (wifiState.channelNumber > 0) " • قناة ${wifiState.channelNumber}" else ""
                                 "${wifiState.wifiStandardLabel} • ${wifiState.bandLabel}$chText • ${wifiState.linkSpeedMbps} Mbps"
                             } else {
-                                "الواي فاي غير متصل حالياً"
+                                appText("الواي فاي غير متصل حالياً", "Wi-Fi disconnected")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText,
@@ -164,16 +164,16 @@ fun WifiOptimizerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 WifiMetricTile(
-                    label = "قوة الإشارة",
+                    label = appText("قوة الإشارة", "Signal Strength"),
                     value = if (wifiState.isWifiConnected) {
                         "${wifiState.signalPercent}% (${wifiState.signalRssiDbm} dBm)"
-                    } else "غير متصل",
+                    } else appText("غير متصل", "Offline"),
                     accent = if (wifiState.signalPercent >= 55) tc.ramAccent else tc.batteryAccent,
                     modifier = Modifier.weight(1f)
                 )
                 WifiMetricTile(
-                    label = "زمن الاستجابة (Ping)",
-                    value = wifiState.pingMs?.let { "$it ms" } ?: "اضغط فحص",
+                    label = appText("زمن الاستجابة (Ping)", "Latency (Ping)"),
+                    value = wifiState.pingMs?.let { "$it ms" } ?: appText("اضغط فحص", "Tap Scan"),
                     accent = when {
                         wifiState.pingMs == null -> tc.mutedText
                         wifiState.pingMs < 70 -> tc.ramAccent
@@ -189,7 +189,7 @@ fun WifiOptimizerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 WifiMetricTile(
-                    label = "التذبذب والفقد",
+                    label = appText("التذبذب والفقد", "Jitter & Loss"),
                     value = if (wifiState.jitterMs != null) {
                         "${wifiState.jitterMs}ms • فقد ${wifiState.packetLossPercent}%"
                     } else "—",
@@ -197,9 +197,9 @@ fun WifiOptimizerCard(
                     modifier = Modifier.weight(1f)
                 )
                 WifiMetricTile(
-                    label = "استجابة DNS",
-                    value = wifiState.dnsLookupMs?.let { "$it ms" } ?: "—",
-                    accent = if ((wifiState.dnsLookupMs ?: 0) > 80) tc.batteryAccent else tc.ramAccent,
+                    label = appText("استجابة DNS", "DNS Lookup"),
+                    value = (dnsShieldState.measuredDnsLatencyMs ?: wifiState.dnsLookupMs)?.let { "$it ms" } ?: "—",
+                    accent = if (((dnsShieldState.measuredDnsLatencyMs ?: wifiState.dnsLookupMs) ?: 0) > 80) tc.batteryAccent else tc.ramAccent,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -230,11 +230,11 @@ fun WifiOptimizerCard(
                         )
                         Column {
                             Text(
-                                text = "قفل زمن الاستجابة المنخفض (Low-Latency)",
+                                text = appText("قفل زمن الاستجابة المنخفض (Low-Latency)", "Low-Latency Wi-Fi Lock"),
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "يمنع وضع خمول الواي فاي ويقلل اللاج في الألعاب والبث",
+                                text = appText("يمنع وضع خمول الواي فاي ويقلل اللاج في الألعاب والبث", "Prevents Wi-Fi sleep and stabilizes gaming latency"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
@@ -248,14 +248,16 @@ fun WifiOptimizerCard(
                 }
             }
 
-            // Active DNS VPN Accelerator + System Private DNS
-            val dnsActive = dnsShieldState.activeMode != DnsShieldMode.OFF
-            val dnsAccent = if (dnsShieldState.isVpnActive) tc.ramAccent else if (dnsActive) tc.cpuAccent else tc.mutedText
+            // Pure Direct Private DNS Accelerator (No VPN, Zero Packet Interruption)
+            val dnsActive = dnsShieldState.isPrivateDnsApplied || dnsShieldState.activeMode == DnsShieldMode.PRIVILEGED_PRIVATE_DNS
+            val dnsAccent = if (dnsActive) tc.ramAccent else tc.cpuAccent
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-                border = if (dnsShieldState.isVpnActive) BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.55f)) else null,
-                modifier = Modifier.fillMaxWidth()
+                border = if (dnsActive) BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.55f)) else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pure_dns_panel")
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -272,23 +274,33 @@ fun WifiOptimizerCard(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = if (dnsShieldState.isVpnActive) Icons.Rounded.VpnKey else Icons.Rounded.Dns,
+                                imageVector = Icons.Rounded.Dns,
                                 contentDescription = null,
-                                tint = if (dnsActive) dnsAccent else tc.cpuAccent,
+                                tint = dnsAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                             Column {
-                                Text("مسرّع DNS والألعاب (VPN محلي بدون روت)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = appText("مسرّع DNS المباشر للألعاب (بدون VPN)", "Direct Private DNS Optimizer (No VPN)"),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
                                 Text(
                                     text = when (dnsShieldState.activeMode) {
-                                        DnsShieldMode.HYBRID_VPN_AND_PRIVATE ->
-                                            "نشط (VPN + Private DNS) • ${dnsShieldState.resolvedQueriesCount} استعلام"
-                                        DnsShieldMode.LOCAL_VPN ->
-                                            "VPN محلي نشط (${dnsShieldState.activeDnsIp}) • ${dnsShieldState.resolvedQueriesCount} استعلام"
                                         DnsShieldMode.PRIVILEGED_PRIVATE_DNS ->
-                                            "Private DNS نشط (${wifiState.privateDnsHost})"
+                                            appText(
+                                                "مطبّق مباشرة (${dnsShieldState.activeDnsHostname}) • لا يقطع الإنترنت",
+                                                "System Private DNS Active (${dnsShieldState.activeDnsHostname})"
+                                            )
+                                        DnsShieldMode.SYSTEM_PRIVATE_DNS_GUIDE ->
+                                            appText(
+                                                "منسوخ (${dnsShieldState.activeDnsHostname}) — الصقه في Private DNS بالنظام",
+                                                "Copied (${dnsShieldState.activeDnsHostname}) — paste in System Private DNS"
+                                            )
                                         DnsShieldMode.OFF ->
-                                            "اختر أسرع DNS للألعاب وشغّل مسرّع الـ VPN المحلي فوراً"
+                                            appText(
+                                                "اختر أسرع DNS ثم طبّقه مباشرة عبر Private DNS بدون شبكة VPN",
+                                                "Pick fastest DNS & apply via System Private DNS with zero VPN"
+                                            )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = dnsAccent,
@@ -304,7 +316,7 @@ fun WifiOptimizerCard(
                             Text(
                                 text = dnsShieldState.activeDnsIp,
                                 style = MonoMetricSmall,
-                                color = if (dnsActive) dnsAccent else tc.cpuAccent,
+                                color = dnsAccent,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
@@ -339,24 +351,24 @@ fun WifiOptimizerCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = onToggleLocalDnsVpn,
+                            onClick = onApplyPrivateDnsPure,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (dnsShieldState.isVpnActive) tc.dangerAccent else tc.ramAccent,
+                                containerColor = tc.ramAccent,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .weight(1.1f)
+                                .weight(1.15f)
                                 .height(48.dp)
-                                .testTag("wifi_dns_vpn_toggle_button")
+                                .testTag("wifi_dns_apply_direct_button")
                         ) {
-                            Icon(
-                                imageVector = if (dnsShieldState.isVpnActive) Icons.Rounded.Shield else Icons.Rounded.VpnKey,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (dnsShieldState.isVpnActive) "إيقاف DNS VPN" else "تفعيل DNS VPN",
+                                text = if (isRootGranted) {
+                                    appText("تطبيق DNS بالروت", "Apply Root DNS")
+                                } else {
+                                    appText("تطبيق Private DNS", "Apply Private DNS")
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -372,7 +384,7 @@ fun WifiOptimizerCard(
                         ) {
                             Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = tc.cpuAccent)
                             Spacer(Modifier.width(4.dp))
-                            Text("أسرع DNS تلقائياً", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(appText("أسرع DNS تلقائياً", "Fastest DNS"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -381,19 +393,15 @@ fun WifiOptimizerCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onOpenPrivateDnsSettings,
+                            onClick = onResetDnsToAuto,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("wifi_private_dns_button")
+                                .testTag("wifi_dns_reset_auto_button")
                         ) {
-                            Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isRootGranted) "تطبيق DNS بالروت" else "Private DNS بالنظام",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(appText("استعادة التلقائي", "Reset Auto"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = onOpenWifiPanel,
@@ -404,7 +412,7 @@ fun WifiOptimizerCard(
                         ) {
                             Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("لوحة الواي فاي", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(appText("لوحة الواي فاي", "Wi-Fi Panel"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -413,7 +421,7 @@ fun WifiOptimizerCard(
             // Detected Issues & Diagnostics
             if (wifiState.issues.isNotEmpty()) {
                 HorizontalDivider(color = tc.cardBorder)
-                Text("تشخيص حالة الشبكة والمشاكل", style = MaterialTheme.typography.titleSmall)
+                Text(appText("تشخيص حالة الشبكة والمشاكل", "Network Health Diagnostics"), style = MaterialTheme.typography.titleSmall)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     wifiState.issues.forEach { issue ->
                         val issueColor = when (issue.severity) {
@@ -513,7 +521,7 @@ fun WifiOptimizerCard(
                     } else {
                         Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("فحص عميق", maxLines = 1)
+                        Text(appText("فحص عميق", "Diagnose"), maxLines = 1)
                     }
                 }
 
@@ -536,11 +544,11 @@ fun WifiOptimizerCard(
                             color = MaterialTheme.colorScheme.onSecondary
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("جاري الإصلاح...", maxLines = 1)
+                        Text(appText("جاري الإصلاح...", "Fixing..."), maxLines = 1)
                     } else {
                         Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("إصلاح وتسريع الواي فاي", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(appText("إصلاح وتسريع الواي فاي", "Fix & Boost Wi-Fi"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -556,11 +564,11 @@ fun WifiOptimizerCard(
                 if (wifiState.isResettingChannels) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("جاري إعادة ضبط القنوات وتفريغ الكاش...")
+                    Text(appText("جاري إعادة ضبط القنوات وتفريغ الكاش...", "Resetting channels & cache..."))
                 } else {
                     Icon(Icons.Rounded.Router, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("إصلاح قنوات الواي فاي وتفريغ كاش الشبكة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("إصلاح قنوات الواي فاي وتفريغ كاش الشبكة", "Reset Wi-Fi Channels & Flush DNS Cache"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

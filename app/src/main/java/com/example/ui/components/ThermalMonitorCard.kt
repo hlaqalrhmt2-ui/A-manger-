@@ -268,7 +268,7 @@ fun ThermalMonitorCard(
                     }
                 }
 
-                // Dual live temperature tiles (CPU unlocked via Shizuku/Root + Battery real API)
+                // Dual live temperature tiles (CPU unlocked via Built-In ADB Engine/Root + Battery real API)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -286,7 +286,7 @@ fun ThermalMonitorCard(
                     } else {
                         LockedTempTile(
                             label = "المعالج CPU",
-                            reason = "مقفل • يتطلب Shizuku أو Root",
+                            reason = "مقفل • يتطلب المحرك اللاسلكي أو Root",
                             accent = tc.cpuAccent,
                             modifier = Modifier.weight(1f)
                         )

@@ -409,7 +409,7 @@ fun FloatingHudOverlayContent(
                     }
                 }
 
-                // Honest Hardware Stats Row (hides GPU % when locked without Shizuku/Root)
+                // Honest Hardware Stats Row (hides GPU % when locked without Built-In ADB / Root)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

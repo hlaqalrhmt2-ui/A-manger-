@@ -832,7 +832,7 @@ class FloatingGameHudService : Service() {
                                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
                                         runCatching { startActivity(openHub) }
-                                        showTransientNote("فعّل Shizuku بدون كمبيوتر لفتح النوافذ الحرة")
+                                        showTransientNote("فعّل المحرك اللاسلكي المدمج لفتح النوافذ الحرة")
                                     }
                                 }
                             },
@@ -878,10 +878,10 @@ class FloatingGameHudService : Service() {
             showTransientNote("تم فتح ${app.appName} بنافذة منبثقة مصغرة")
             return
         }
-        // OS blocked Freeform (Shizuku/Root/Enable Freeform needed): keep user inside their game
+        // OS blocked Freeform (Built-In ADB/Root/Freeform needed): keep user inside their game
         // and show the inline Split-Screen / Enable Freeform / Direct card instead of leaving the game.
         pendingPopupAppFlow.value = app
-        showTransientNote("فعّل Shizuku/Freeform لفتح ${app.appName} بنافذة مصغرة فوق اللعبة")
+        showTransientNote("فعّل المحرك اللاسلكي المدمج أو Freeform لفتح ${app.appName} بنافذة مصغرة")
     }
 
     private fun openDeviceStatusMiniPopup() {

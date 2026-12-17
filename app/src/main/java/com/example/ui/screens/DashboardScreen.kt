@@ -89,8 +89,6 @@ fun DashboardScreen(
     onRequestRoot: () -> Unit,
     onForceEscalatePrivileges: () -> Unit = onRequestRoot,
     onOpenRootManager: () -> Unit = {},
-    onRequestShizuku: () -> Unit,
-    onOpenShizukuApp: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenRestrictedAppInfo: () -> Unit,
@@ -101,6 +99,8 @@ fun DashboardScreen(
     onStartBuiltInAdbDiscovery: () -> Unit = {},
     onStopBuiltInAdbDiscovery: () -> Unit = {},
     onPairBuiltInAdb: (String, Int?) -> Unit = { _, _ -> },
+    onSyncClipboardPairing: () -> Unit = {},
+    onDisconnectBuiltInAdb: () -> Unit = {},
     onToggleFastAnimations: () -> Unit = {},
     onRunThermalCooler: () -> Unit = {},
     onTestNetworkLatency: () -> Unit = {},
@@ -451,7 +451,7 @@ fun DashboardScreen(
             }
         }
 
-        // Elevated Permissions & No-Root Super Access Hub (Shizuku + All Permissions + Without-PC Wizard)
+        // Elevated Permissions & Built-In Auto-Pairing Wireless ADB Hub
         item {
             ElevatedPermissionsCard(
                 status = uiState.privilegeStatus,
@@ -466,11 +466,11 @@ fun DashboardScreen(
                 onStartBuiltInAdbDiscovery = onStartBuiltInAdbDiscovery,
                 onStopBuiltInAdbDiscovery = onStopBuiltInAdbDiscovery,
                 onPairBuiltInAdb = onPairBuiltInAdb,
+                onSyncClipboardPairing = onSyncClipboardPairing,
+                onDisconnectBuiltInAdb = onDisconnectBuiltInAdb,
                 onRequestRoot = onRequestRoot,
                 onForceEscalatePrivileges = onForceEscalatePrivileges,
                 onOpenRootManager = onOpenRootManager,
-                onRequestShizuku = onRequestShizuku,
-                onOpenShizukuApp = onOpenShizukuApp,
                 onOpenDeveloperSettings = onOpenDeveloperSettings,
                 onOpenUsageSettings = onOpenUsageSettings,
                 onOpenRestrictedAppInfo = onOpenRestrictedAppInfo,
@@ -619,7 +619,7 @@ fun DashboardScreen(
                     val gpuPercent = telemetry.gpuUsagePercent
                     TelemetryBentoCard(
                         title = "الرسوميات GPU",
-                        primaryMetric = gpuPercent?.let { formatPercent(it) } ?: appText("مقفل • Shizuku/Root", "Locked"),
+                        primaryMetric = gpuPercent?.let { formatPercent(it) } ?: appText("مقفل • ADB/Root", "Locked"),
                         subtitle = specs.gpuRenderer.take(18),
                         icon = Icons.Rounded.VideogameAsset,
                         accentColor = tc.storageAccent,

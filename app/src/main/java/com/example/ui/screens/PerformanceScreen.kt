@@ -65,6 +65,7 @@ import com.example.data.WifiDnsPreset
 import com.example.ui.components.ChargerGuardCard
 import com.example.ui.components.CpuSpeedBoosterCard
 import com.example.ui.components.PerformanceChartPanel
+import com.example.ui.components.Thermal24hHistoryCard
 import com.example.ui.components.ThermalMonitorCard
 import com.example.ui.components.WifiOptimizerCard
 import com.example.ui.components.WifiSpeedTestCard
@@ -106,10 +107,11 @@ fun PerformanceScreen(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
-    onToggleLocalDnsVpn: () -> Unit = {},
+    onApplyPrivateDnsPure: () -> Unit = {},
+    onResetDnsToAuto: () -> Unit = {},
     onConnectFastestDnsAuto: () -> Unit = {},
     onOpenWifiPanel: () -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit,
+    onClearThermalHistory: () -> Unit = {},
     onRunResidualDischarge: () -> Unit,
     onToggleChargeBooster: (Boolean) -> Unit,
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
@@ -311,6 +313,12 @@ fun PerformanceScreen(
                             onNotificationPermissionChanged = onNotificationPermissionChanged
                         )
                     }
+                    item {
+                        Thermal24hHistoryCard(
+                            summary = uiState.thermalHistory24h,
+                            onClearHistory = onClearThermalHistory
+                        )
+                    }
                 }
                 PerformanceComponent.STORAGE -> {
                     item {
@@ -345,10 +353,10 @@ fun PerformanceScreen(
                             onResetWifiChannels = onResetWifiChannels,
                             onToggleLowLatencyLock = onToggleWifiLowLatency,
                             onSelectDnsPreset = onSelectWifiDns,
-                            onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                            onApplyPrivateDnsPure = onApplyPrivateDnsPure,
+                            onResetDnsToAuto = onResetDnsToAuto,
                             onConnectFastestDnsAuto = onConnectFastestDnsAuto,
-                            onOpenWifiPanel = onOpenWifiPanel,
-                            onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
+                            onOpenWifiPanel = onOpenWifiPanel
                         )
                     }
                 }
@@ -436,7 +444,7 @@ private fun CpuPerformanceCard(
                             text = if (hasRealClocks) {
                                 "السرعة ${formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz)}"
                             } else {
-                                "تردد الأنوية مقفل (Shizuku/Root)"
+                                "تردد الأنوية مقفل (المحرك اللاسلكي / Root)"
                             },
                             style = MonoMetricSmall,
                             color = if (hasRealClocks) tc.ramAccent else tc.mutedText
@@ -559,7 +567,7 @@ private fun CpuPerformanceCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "تردد كل نواة (cpufreq) وحساس حرارة المعالج محجوبة بدون Shizuku أو Root.",
+                                text = "تردد كل نواة (cpufreq) وحساس حرارة المعالج مقيدة بدون المحرك اللاسلكي المدمج أو Root.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText,
                                 modifier = Modifier.padding(10.dp)
@@ -813,7 +821,7 @@ private fun GpuPerformanceCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "استهلاك وتردد GPU (Adreno / Mali / MediaTek) مقيد بنظام أندرويد — فعّل Shizuku أو Root لقراءة النسبة الحقيقية لحظياً.",
+                        text = "استهلاك وتردد GPU (Adreno / Mali / MediaTek) مقيد بنظام أندرويد — فعّل المحرك اللاسلكي المدمج أو Root لقراءة النسبة الحقيقية لحظياً.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tc.mutedText,
                         modifier = Modifier.padding(12.dp)

@@ -123,7 +123,7 @@ class DeepStorageCleaner(
                         id = "appcache_${app.packageName}",
                         category = JunkCategoryType.INSTALLED_APP_CACHES,
                         title = app.appName,
-                        subtitle = "يتطلب Shizuku/Root أو مسح يدوي من الإعدادات",
+                        subtitle = "يتطلب المحرك اللاسلكي/Root أو مسح يدوي من الإعدادات",
                         sizeBytes = app.cacheBytes,
                         isSelected = false,
                         packageName = app.packageName
@@ -133,7 +133,7 @@ class DeepStorageCleaner(
             groups.add(JunkCategoryGroup(JunkCategoryType.INSTALLED_APP_CACHES, cacheItems))
         }
 
-        // 3. Privileged safe shell caches & thumbnails (strictly safe cache/thumb dirs when Shizuku/Root active)
+        // 3. Privileged safe shell caches & thumbnails (strictly safe cache/thumb dirs when ADB Engine/Root active)
         val privJunkItems = if (includePrivilegedDiskProbe && hasShell) {
             scanPrivilegedSafeCacheDirectories()
         } else {

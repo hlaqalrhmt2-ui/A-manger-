@@ -3,12 +3,15 @@ package com.example
 import android.content.Context
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AdbProtocolClient
 import com.example.data.AntiLagConfig
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
 import com.example.data.BatteryDiagnosisGrade
 import com.example.data.BuiltInAdbEngine
 import com.example.data.DeepStorageCleaner
+import com.example.data.DnsShieldMode
+import com.example.data.DnsShieldState
 import com.example.data.ElevatedPrivilegeBridge
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
@@ -27,12 +30,14 @@ import com.example.data.RootManagerType
 import com.example.data.SystemPowerToolsEngine
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
+import com.example.data.ThermalHistorySample
+import com.example.data.ThermalHistoryStore
 import com.example.data.ThermalSeverity
 import com.example.data.UpscaleTechMode
-import com.example.net.LocalDnsVpnService
 import com.example.overlay.resolveActiveModeHeadline
 import com.example.ui.components.normalizeGitHubRepoSlug
 import java.io.File
+import java.security.KeyPairGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -197,7 +202,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = SystemTelemetryEngine(context)
         val snap = engine.readTelemetrySnapshot()
-        // Without Shizuku or Root in unit test JVM, blocked metrics must NOT be fabricated
+        // Without Built-In ADB Engine or Root in unit test JVM, blocked metrics must NOT be fabricated
         assertNull(snap.gpuUsagePercent)
         assertTrue(snap.gpuHistory.isEmpty())
         assertFalse(snap.hasRealCpuClocks)
@@ -380,36 +385,102 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `local dns vpn service constructs valid ipv4 udp dns response packet`() {
-        // Minimal 20-byte IPv4 + 8-byte UDP header + 4-byte query payload (total 32 bytes)
-        val req = ByteArray(32)
-        req[0] = 0x45.toByte()
-        req[9] = 17 // UDP
-        // Src IP: 10.111.222.1 -> Dst IP: 10.111.222.2
-        req[12] = 10; req[13] = 111; req[14] = 222.toByte(); req[15] = 1
-        req[16] = 10; req[17] = 111; req[18] = 222.toByte(); req[19] = 2
-        // UDP srcPort = 51234 (0xC822), dstPort = 53 (0x0035)
-        req[20] = 0xC8.toByte(); req[21] = 0x22
-        req[22] = 0x00; req[23] = 0x35
+    fun `thermal 24h history store persists samples, prunes old entries, and breaks down throttling events`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = ThermalHistoryStore(context)
+        store.clearHistory()
 
-        val dnsAnswerPayload = byteArrayOf(0x12, 0x34, 0x81.toByte(), 0x80.toByte(), 0x00, 0x01)
-        val resp = LocalDnsVpnService.buildIpv4UdpResponse(req, 20, dnsAnswerPayload)!!
+        val baseTime = 1_700_000_000_000L
+        // Sample older than 24h should be pruned
+        store.appendSample(
+            ThermalHistorySample(
+                timestampMs = baseTime - ThermalHistoryStore.WINDOW_24H_MS - 10_000L,
+                batteryTempC = 50.0f,
+                cpuTempC = 80.0f,
+                osThermalStatus = 3,
+                isThrottled = true
+            ),
+            nowMs = baseTime
+        )
+        // Normal, Warm, Throttled #1, Cool, Throttled #2
+        store.appendSample(ThermalHistorySample(baseTime - 400_000L, 32.0f, 45.0f, 0, false), nowMs = baseTime)
+        store.appendSample(ThermalHistorySample(baseTime - 300_000L, 38.5f, 60.0f, 1, false), nowMs = baseTime)
+        store.appendSample(ThermalHistorySample(baseTime - 200_000L, 42.5f, 70.0f, 2, true), nowMs = baseTime)
+        store.appendSample(ThermalHistorySample(baseTime - 100_000L, 35.0f, 52.0f, 0, false), nowMs = baseTime)
+        val summary = store.appendSample(ThermalHistorySample(baseTime, 43.0f, 72.0f, 3, true), nowMs = baseTime)
 
-        assertEquals(28 + dnsAnswerPayload.size, resp.size)
-        // Swapped src IP (now 10.111.222.2) & dst IP (now 10.111.222.1)
-        assertEquals(2.toByte(), resp[15])
-        assertEquals(1.toByte(), resp[19])
-        // Swapped UDP srcPort = 53, dstPort = 51234
-        assertEquals(0x00.toByte(), resp[20])
-        assertEquals(0x35.toByte(), resp[21])
-        assertEquals(0xC8.toByte(), resp[22])
-        assertEquals(0x22.toByte(), resp[23])
-        // Non-zero IPv4 and UDP checksums
-        assertTrue((resp[10].toInt() != 0) || (resp[11].toInt() != 0))
-        assertTrue((resp[26].toInt() != 0) || (resp[27].toInt() != 0))
-        // Preserved DNS payload bytes
-        assertEquals(0x12.toByte(), resp[28])
-        assertEquals(0x34.toByte(), resp[29])
+        assertEquals(5, summary.samples.size)
+        assertEquals(43.0f, summary.peakBatteryTempC, 0.01f)
+        assertEquals(32.0f, summary.minBatteryTempC, 0.01f)
+        assertEquals(72.0f, summary.peakCpuTempC ?: 0f, 0.01f)
+        assertEquals(2, summary.throttlingEventCount)
+        assertEquals(100, summary.normalPercent + summary.warmPercent + summary.throttledPercent)
+        assertTrue(summary.throttledPercent > 0)
+
+        // Fresh store instance reads persisted disk snapshot
+        val reloaded = ThermalHistoryStore(context).readSummary(nowMs = baseTime)
+        assertEquals(5, reloaded.samples.size)
+        assertEquals(2, reloaded.throttlingEventCount)
+
+        val cleared = store.clearHistory()
+        assertTrue(cleared.samples.isEmpty())
+    }
+
+    @Test
+    fun `adb protocol client signs tokens, encodes 524-byte rsa struct, and creates x509 cert`() {
+        val kpg = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val keyPair = kpg.generateKeyPair()
+
+        val pubPayload = AdbProtocolClient.encodeAdbPublicKeyBase64(keyPair.public, "AManagerTest")
+        val pubStr = String(pubPayload, Charsets.UTF_8)
+        assertTrue(pubStr.endsWith(" AManagerTest\u0000"))
+        val b64Part = pubStr.substringBefore(" AManagerTest")
+        val decodedStruct = android.util.Base64.decode(b64Part, android.util.Base64.NO_WRAP)
+        assertEquals(524, decodedStruct.size)
+
+        val token = ByteArray(20) { it.toByte() }
+        val sig = AdbProtocolClient.signAdbToken(token, keyPair.private)
+        assertEquals(256, sig.size)
+
+        val cert = AdbProtocolClient.buildSelfSignedX509Cert(keyPair)
+        assertTrue(cert.subjectX500Principal.name.contains("AManagerADB"))
+        assertEquals(6 + 2 + 12, AdbProtocolClient.checksumBytes(byteArrayOf(6, 2, 12)))
+    }
+
+    @Test
+    fun `built in adb pairing parser auto-extracts 6-digit code and port from notifications and clipboard`() {
+        val (c1, p1) = BuiltInAdbEngine.extractPairingInfoFromText("123456:37891")
+        assertEquals("123456", c1)
+        assertEquals(37891, p1)
+
+        val (c2, p2) = BuiltInAdbEngine.extractPairingInfoFromText("رمز الاقتران 654321 المنفذ 192.168.1.15:41234")
+        assertEquals("654321", c2)
+        assertEquals(41234, p2)
+
+        val (c3, p3) = BuiltInAdbEngine.extractPairingInfoFromText("849201")
+        assertEquals("849201", c3)
+        assertNull(p3)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = BuiltInAdbEngine(context)
+        engine.applyQuickPairCodeAndPort("445566", 39012)
+        assertEquals("445566", engine.state.value.autoDetectedCode)
+        assertEquals(39012, engine.state.value.autoDetectedPort)
+    }
+
+    @Test
+    fun `display overdrive engine exposes up to 240hz targets and dns shield excludes vpn`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
+        val powerTools = SystemPowerToolsEngine(context, bridge)
+        val displayState = powerTools.readSystemDisplayTuningState()
+        assertTrue(displayState.hardwareMaxHz >= 60)
+        assertTrue(displayState.overdriveTargetHzOptions.containsAll(listOf(60, 90, 120, 144, 165, 240)))
+
+        val dnsState = DnsShieldState()
+        assertEquals(DnsShieldMode.OFF, dnsState.activeMode)
+        assertFalse(DnsShieldMode.entries.any { it.name.contains("VPN") })
+        bridge.destroy()
     }
 
     @Test

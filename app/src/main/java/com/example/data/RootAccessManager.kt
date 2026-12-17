@@ -181,8 +181,8 @@ class RootAccessManager {
         val (reasonAr, reasonEn) = when {
             granted -> "صلاحية الروت مفعّلة وتعمل بالكامل" to "Root (uid=0) granted and active"
             !hasRootInfrastructure ->
-                "جهازك غير مروت (لا يوجد ملف su أو Magisk/KernelSU بالنظام) — وحجم التطبيق لا يمنح الروت. استخدم Shizuku و DNS المحلي بدون كمبيوتر" to
-                    "Device is not rooted (no su binary or Magisk/KernelSU found; APK size cannot grant OS root). Use No-PC Shizuku & Local DNS VPN instead"
+                "جهازك غير مروت (لا يوجد ملف su أو Magisk/KernelSU بالنظام) — وحجم التطبيق لا يمنح الروت. استخدم المحرك اللاسلكي المدمج و DNS المباشر بدون كمبيوتر" to
+                    "Device is not rooted (no su binary or Magisk/KernelSU found; APK size cannot grant OS root). Use Built-In Wireless ADB & Direct DNS instead"
             lastFailureReasonAr.isNotBlank() && lastFailureCode != RootFailureReason.NO_SU_BINARY ->
                 lastFailureReasonAr to lastFailureReasonEn
             mgrType == RootManagerType.KERNELSU || mgrType == RootManagerType.KERNELSU_NEXT || mgrType == RootManagerType.APATCH ->
@@ -226,8 +226,8 @@ class RootAccessManager {
             val mgr = context?.let { detectInstalledRootManager(it).first } ?: RootManagerType.NONE
             if (!suFound && mgr == RootManagerType.NONE) {
                 lastFailureCode = RootFailureReason.NO_SU_BINARY
-                lastFailureReasonAr = "لا يوجد روت على النظام (ملف su غير موجود بنظام أندرويد، وزيادة حجم التطبيق لا تمنح روت). فعّل Shizuku بدون كمبيوتر!"
-                lastFailureReasonEn = "No su binary or Root manager on this ROM (APK size cannot create OS root). Use No-PC Shizuku instead!"
+                lastFailureReasonAr = "لا يوجد روت على النظام (ملف su غير موجود بنظام أندرويد، وزيادة حجم التطبيق لا تمنح روت). فعّل المحرك اللاسلكي المدمج!"
+                lastFailureReasonEn = "No su binary or Root manager on this ROM (APK size cannot create OS root). Use Built-In Wireless ADB instead!"
             } else if (mgr == RootManagerType.KERNELSU || mgr == RootManagerType.KERNELSU_NEXT || mgr == RootManagerType.APATCH) {
                 lastFailureCode = RootFailureReason.MANAGER_ALLOWLIST_REQUIRED
                 if (lastFailureReasonAr.isBlank()) {
@@ -791,7 +791,7 @@ class RootAccessManager {
             }
         }
 
-        return if (useRoot) "GPU نشط (مستشعر الحمل غير مكشوف)" to null else "يتطلب Shizuku أو Root لقراءة GPU" to null
+        return if (useRoot) "GPU نشط (مستشعر الحمل غير مكشوف)" to null else "يتطلب المحرك اللاسلكي أو Root لقراءة GPU" to null
     }
 
     private fun readTextSmart(path: String, allowRoot: Boolean): String? {

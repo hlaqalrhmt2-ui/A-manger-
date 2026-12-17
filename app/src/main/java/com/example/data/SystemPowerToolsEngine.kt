@@ -114,8 +114,13 @@ class SystemPowerToolsEngine(
             Settings.Global.getInt(context.contentResolver, "disable_window_blurs", 0) == 1
         }.getOrDefault(false)
 
+        val hardwareMaxHz = hzSet.maxOrNull() ?: 60
+        val overdriveTargets = (hzSet + listOf(60, 90, 120, 144, 165, 240)).distinct().sorted()
+
         return SystemDisplayTuningState(
             availableHzOptions = hzSet.toList(),
+            hardwareMaxHz = hardwareMaxHz,
+            overdriveTargetHzOptions = overdriveTargets,
             currentMaxHzLimit = peakHz,
             animationScale = animScale,
             disableWindowBlurs = blursOff
@@ -125,10 +130,16 @@ class SystemPowerToolsEngine(
     fun applyDisplayRefreshRate(targetHz: Int): Boolean {
         if (!privilegeBridge.isShellPrivileged()) return false
         val cmd = if (targetHz <= 0) {
-            "settings delete system peak_refresh_rate 2>/dev/null; settings delete system min_refresh_rate 2>/dev/null; echo HZ_OK"
+            "settings delete system peak_refresh_rate 2>/dev/null; settings delete system min_refresh_rate 2>/dev/null; settings delete system user_refresh_rate 2>/dev/null; echo HZ_OK"
         } else {
             val safeHz = targetHz.coerceIn(48, 240)
-            "settings put system peak_refresh_rate $safeHz 2>/dev/null; settings put system min_refresh_rate $safeHz 2>/dev/null; echo HZ_OK"
+            """
+            settings put system peak_refresh_rate $safeHz 2>/dev/null
+            settings put system min_refresh_rate $safeHz 2>/dev/null
+            settings put system user_refresh_rate $safeHz 2>/dev/null
+            settings put secure user_refresh_rate $safeHz 2>/dev/null
+            echo HZ_OK
+            """.trimIndent()
         }
         val res = privilegeBridge.execPrivileged(cmd, timeoutMs = 2500L)
         return res.success || res.output.contains("HZ_OK")
@@ -233,7 +244,7 @@ class SystemPowerToolsEngine(
     }
 
     /**
-     * Real Flash Storage TRIM (`sm fstrim` + `pm trim-caches` via Shizuku/Root) and safe
+     * Real Flash Storage TRIM (`sm fstrim` + `pm trim-caches` via ADB Engine/Root) and safe
      * internal app temporary/code cache purge for instant I/O responsiveness.
      */
     fun runStorageTrimAndCacheFlush(): FstrimOutcome {
@@ -264,12 +275,12 @@ class SystemPowerToolsEngine(
         val summaryAr = if (trimOk) {
             "تم تنفيذ فحص وتحسين قطاعات التخزين (fstrim + trim-caches) ومسح $kbOrMb ملفات مؤقتة"
         } else {
-            "تم تنظيف $kbOrMb من الكاش المؤقت بنجاح (لتفعيل sm fstrim على كامل الذاكرة فعّل المحرك اللاسلكي أو Shizuku)"
+            "تم تنظيف $kbOrMb من الكاش المؤقت بنجاح (لتفعيل sm fstrim على كامل الذاكرة فعّل المحرك اللاسلكي المدمج)"
         }
         val summaryEn = if (trimOk) {
             "Executed flash TRIM (sm fstrim + pm trim-caches) and cleared $kbOrMb of temp caches"
         } else {
-            "Cleared $kbOrMb local temp caches (enable Wireless ADB/Shizuku for full flash TRIM)"
+            "Cleared $kbOrMb local temp caches (enable Built-In Wireless ADB for full flash TRIM)"
         }
         return FstrimOutcome(
             usedPrivilegedTrim = trimOk,
@@ -304,8 +315,7 @@ class SystemPowerToolsEngine(
             "com.android.phone",
             "com.google.android.gms",
             "com.google.android.gsf",
-            "com.android.vending",
-            ElevatedPrivilegeBridge.SHIZUKU_PACKAGE
+            "com.android.vending"
         )
     }
 }

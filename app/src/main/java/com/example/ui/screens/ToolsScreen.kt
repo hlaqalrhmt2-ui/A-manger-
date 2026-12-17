@@ -116,10 +116,10 @@ fun ToolsScreen(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
-    onToggleLocalDnsVpn: () -> Unit = {},
+    onApplyPrivateDnsPure: () -> Unit = {},
+    onResetDnsToAuto: () -> Unit = {},
     onConnectFastestDnsAuto: () -> Unit = {},
     onOpenWifiPanel: () -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit,
     onRunResidualDischarge: () -> Unit,
     onToggleChargeBooster: (Boolean) -> Unit,
     onSelectCpuBoostProfile: (CpuBoostProfile) -> Unit,
@@ -212,10 +212,10 @@ fun ToolsScreen(
                 onRunSpeedTest = onRunSpeedTest,
                 onToggleWifiLowLatency = onToggleWifiLowLatency,
                 onSelectWifiDns = onSelectWifiDns,
-                onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                onApplyPrivateDnsPure = onApplyPrivateDnsPure,
+                onResetDnsToAuto = onResetDnsToAuto,
                 onConnectFastestDnsAuto = onConnectFastestDnsAuto,
-                onOpenWifiPanel = onOpenWifiPanel,
-                onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
+                onOpenWifiPanel = onOpenWifiPanel
             )
             else -> ChargerToolsSection(
                 uiState = uiState,
@@ -235,10 +235,10 @@ private fun WifiDoctorSection(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
-    onToggleLocalDnsVpn: () -> Unit,
+    onApplyPrivateDnsPure: () -> Unit,
+    onResetDnsToAuto: () -> Unit,
     onConnectFastestDnsAuto: () -> Unit,
-    onOpenWifiPanel: () -> Unit,
-    onOpenPrivateDnsSettings: () -> Unit
+    onOpenWifiPanel: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -262,10 +262,10 @@ private fun WifiDoctorSection(
                 onResetWifiChannels = onResetWifiChannels,
                 onToggleLowLatencyLock = onToggleWifiLowLatency,
                 onSelectDnsPreset = onSelectWifiDns,
-                onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                onApplyPrivateDnsPure = onApplyPrivateDnsPure,
+                onResetDnsToAuto = onResetDnsToAuto,
                 onConnectFastestDnsAuto = onConnectFastestDnsAuto,
-                onOpenWifiPanel = onOpenWifiPanel,
-                onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
+                onOpenWifiPanel = onOpenWifiPanel
             )
         }
     }
@@ -525,7 +525,7 @@ private fun AdvancedToolboxSection(
                         colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("tools_mem_reduct_button")
                     ) {
                         Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -619,10 +619,15 @@ private fun AdvancedToolboxSection(
             }
         }
 
-        // Interactive 120Hz Refresh Rate & Touch Response Latency Tester
+        // Interactive 60Hz–240Hz Refresh Rate & Touch Response Latency Tester
         item {
+            val testerHz = maxOf(
+                uiState.displayTuningState.hardwareMaxHz,
+                uiState.displayTuningState.currentMaxHzLimit,
+                60
+            )
             TouchAndRefreshTesterCard(
-                maxSupportedHz = uiState.displayTuningState.availableHzOptions.maxOrNull() ?: 60
+                maxSupportedHz = testerHz
             )
         }
 
@@ -893,11 +898,14 @@ private fun AdvancedToolboxSection(
             }
         }
 
-        // 2C. Display Refresh Rate (Hz) & Animation Scale Studio
+        // 2C. Display Refresh Rate Overdrive (60Hz–240Hz) & Animation Scale Studio
         item {
             val priv = uiState.privilegeStatus
-            val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
+            val hasDeepShell = priv.isRootGranted || priv.isAdbEngineConnected
             val tuning = uiState.displayTuningState
+            val allHzOptions = remember(tuning.availableHzOptions, tuning.overdriveTargetHzOptions) {
+                (tuning.availableHzOptions + tuning.overdriveTargetHzOptions).distinct().sorted()
+            }
 
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -918,16 +926,16 @@ private fun AdvancedToolboxSection(
                         Icon(Icons.Rounded.Tune, contentDescription = null, tint = tc.cpuAccent)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = appText("ستوديو التردد (Hz) وسرعة الحركات", "Display Hz & Animation Studio"),
+                                text = appText("ستوديو كسر التردد (حتى 240Hz) وسرعة الحركات", "240Hz Overdrive & Animation Studio"),
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
                                 text = if (hasDeepShell) appText(
-                                    "تحكم حقيقي عبر ${priv.activeTier.badge} في أقصى تردد ومقياس النظام",
-                                    "Live system tuning via ${priv.activeTier.badge}"
+                                    "تحكم مباشر عبر ${priv.activeTier.badge} • الحد الأصلي للشاشة: ${tuning.hardwareMaxHz}Hz",
+                                    "Live via ${priv.activeTier.badge} • Native Panel Max: ${tuning.hardwareMaxHz}Hz"
                                 ) else appText(
-                                    "يتطلب Shizuku أو Root لتعديل تردد الشاشة ومقياس الحركات",
-                                    "Requires Shizuku or Root to apply system Hz & animation scale"
+                                    "يضبط تردد نافذة التطبيق فوراً ويفعّل Overdrive النظام عبر المحرك اللاسلكي أو Root (عتاد الشاشة: ${tuning.hardwareMaxHz}Hz)",
+                                    "Applies app window Hz & system Overdrive via Built-In ADB Engine or Root (Panel Max: ${tuning.hardwareMaxHz}Hz)"
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
@@ -936,7 +944,7 @@ private fun AdvancedToolboxSection(
                     }
 
                     Text(
-                        text = appText("معدل تحديث الشاشة (Hz)", "Display Refresh Rate (Hz)"),
+                        text = appText("معدل التحديث المستهدف (60–240Hz Overdrive)", "Target Refresh Rate (60–240Hz Overdrive)"),
                         style = MaterialTheme.typography.labelLarge
                     )
                     Row(
@@ -951,14 +959,27 @@ private fun AdvancedToolboxSection(
                             label = { Text(appText("تلقائي", "Auto")) },
                             modifier = Modifier.testTag("hz_option_auto")
                         )
-                        tuning.availableHzOptions.forEach { hz ->
+                        allHzOptions.forEach { hz ->
+                            val isOverdrive = hz > tuning.hardwareMaxHz
                             FilterChip(
                                 selected = tuning.currentMaxHzLimit == hz,
                                 onClick = { onSelectSystemRefreshRate(hz) },
-                                label = { Text("${hz}Hz") },
+                                label = {
+                                    Text(if (isOverdrive) "${hz}Hz ★" else "${hz}Hz")
+                                },
                                 modifier = Modifier.testTag("hz_option_$hz")
                             )
                         }
+                    }
+                    if (tuning.currentMaxHzLimit > tuning.hardwareMaxHz) {
+                        Text(
+                            text = appText(
+                                "وضع Overdrive (${tuning.currentMaxHzLimit}Hz): يرفع طلب نظام SurfaceFlinger للحد الأقصى وتستجيب الشاشة لأعلى وضع فيزيائي مدعوم (${tuning.hardwareMaxHz}Hz).",
+                                "Overdrive (${tuning.currentMaxHzLimit}Hz): elevates system refresh limit while panel physics clamp safely at ${tuning.hardwareMaxHz}Hz."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tc.ramAccent
+                        )
                     }
 
                     Text(

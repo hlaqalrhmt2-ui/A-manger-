@@ -1,10 +1,21 @@
 package com.example.data
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
+import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,43 +38,218 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
- * Self-contained Built-In Wireless Debugging (NsdManager mDNS) + RSA-2048 ADB identity +
- * Bootloader & Root Readiness Inspector that operates without requiring external Shizuku.
+ * Self-contained Built-In Wireless Debugging (NsdManager mDNS) + RSA-2048 ADB Wire Client +
+ * Auto-Fill Clipboard/Notification Helper + Bootloader & Root Readiness Inspector.
+ * Operates completely stand-alone with zero external Shizuku app dependency.
  */
 class BuiltInAdbEngine(private val context: Context) {
 
     private val nsdManager: NsdManager? =
         runCatching { context.getSystemService(Context.NSD_SERVICE) as? NsdManager }.getOrNull()
 
-    private val _state = MutableStateFlow(
-        BuiltInAdbState(
-            keyFingerprint = computeOrLoadFingerprint()
-        )
-    )
-    val state: StateFlow<BuiltInAdbState> = _state.asStateFlow()
+    private val clipboardManager: ClipboardManager? =
+        runCatching { context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager }.getOrNull()
+
+    val state: StateFlow<BuiltInAdbState> = sharedState.asStateFlow()
 
     private val resolveExecutor by lazy { Executors.newSingleThreadExecutor() }
 
     private var pairingDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var connectDiscoveryListener: NsdManager.DiscoveryListener? = null
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+
+    init {
+        if (sharedState.value.keyFingerprint.isBlank()) {
+            val fp = computeOrLoadFingerprint()
+            sharedState.update { it.copy(keyFingerprint = fp) }
+        }
+        if (sharedClient == null) {
+            getOrCreateRsaKeyPair()?.let { kp ->
+                sharedClient = AdbProtocolClient(kp)
+            }
+        }
+    }
+
+    fun isConnected(): Boolean = sharedClient?.isConnected == true || sharedState.value.isConnected
+
+    fun execShellCommand(command: String, timeoutMs: Long = 3500L): Pair<Boolean, String> {
+        val client = sharedClient ?: getOrCreateRsaKeyPair()?.let { kp ->
+            AdbProtocolClient(kp).also { sharedClient = it }
+        } ?: return false to ""
+
+        if (!client.isConnected) {
+            val cur = sharedState.value
+            val endpointHost = cur.connectHost ?: "127.0.0.1"
+            val endpointPort = cur.connectPort ?: cur.autoDetectedPort
+            if (endpointPort != null) {
+                val useTls = endpointPort != 5555
+                client.connectAndAuthenticate(endpointHost, endpointPort, useTls = useTls, timeoutMs = 1500)
+            } else {
+                client.connectAndAuthenticate("127.0.0.1", 5555, useTls = false, timeoutMs = 900)
+            }
+        }
+
+        if (!client.isConnected) {
+            if (sharedState.value.isConnected) {
+                sharedState.update { it.copy(isConnected = false, activeEndpointLabel = "") }
+            }
+            return false to ""
+        }
+        return client.execShell(command, timeoutMs)
+    }
+
+    fun disconnect() {
+        sharedClient?.close()
+        sharedState.update {
+            it.copy(
+                isConnected = false,
+                activeEndpointLabel = "",
+                lastStatusMessageAr = "تم فصل جلسة المحرك اللاسلكي",
+                lastStatusMessageEn = "Wireless ADB Engine disconnected"
+            )
+        }
+    }
+
+    fun startAutoClipboardMonitor() {
+        val cm = clipboardManager ?: return
+        syncFromClipboard()
+        if (clipListener != null) return
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            syncFromClipboard()
+        }
+        clipListener = listener
+        runCatching { cm.addPrimaryClipChangedListener(listener) }
+    }
+
+    fun stopAutoClipboardMonitor() {
+        val cm = clipboardManager ?: return
+        clipListener?.let { listener ->
+            runCatching { cm.removePrimaryClipChangedListener(listener) }
+        }
+        clipListener = null
+    }
+
+    fun syncFromClipboard(): Pair<String, Int?> {
+        val text = runCatching {
+            val clip = clipboardManager?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+            } else ""
+        }.getOrDefault("")
+        if (text.isBlank()) return "" to null
+        val (code, port) = extractPairingInfoFromText(text)
+        if (code.length == 6 || port != null) {
+            sharedState.update { cur ->
+                cur.copy(
+                    autoDetectedCode = if (code.length == 6) code else cur.autoDetectedCode,
+                    autoDetectedPort = port ?: cur.autoDetectedPort,
+                    pairingPort = port ?: cur.pairingPort,
+                    lastClipboardMatchMs = System.currentTimeMillis(),
+                    lastStatusMessageAr = buildString {
+                        append("تم التعبئة التلقائية من الحافظة")
+                        if (code.length == 6) append(" • الرمز: $code")
+                        if (port != null) append(" • المنفذ: $port")
+                    },
+                    lastStatusMessageEn = buildString {
+                        append("Auto-filled from clipboard")
+                        if (code.length == 6) append(" • Code: $code")
+                        if (port != null) append(" • Port: $port")
+                    }
+                )
+            }
+        }
+        return code to port
+    }
+
+    fun applyQuickPairCodeAndPort(code: String, port: Int?) {
+        val clean = code.filter { it.isDigit() }.take(6)
+        sharedState.update { cur ->
+            cur.copy(
+                autoDetectedCode = if (clean.length == 6) clean else cur.autoDetectedCode,
+                autoDetectedPort = port ?: cur.autoDetectedPort,
+                pairingPort = port ?: cur.pairingPort,
+                lastClipboardMatchMs = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun showAutoPairNotificationHelper() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                ADB_HELPER_CHANNEL_ID,
+                "مساعد التصحيح اللاسلكي التلقائي",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إدخال رمز الاقتران من خيارات المطور مباشرة بدون مغادرة الشاشة"
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        val remoteInput = RemoteInput.Builder(AdbQuickPairReceiver.KEY_PAIRING_INPUT)
+            .setLabel("أدخل رمز 6 أرقام (أو رمز:منفذ)")
+            .build()
+
+        val receiverIntent = Intent(context, AdbQuickPairReceiver::class.java).apply {
+            action = AdbQuickPairReceiver.ACTION_SUBMIT_PAIR_CODE
+        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val replyPendingIntent = PendingIntent.getBroadcast(
+            context,
+            4021,
+            receiverIntent,
+            pendingFlags
+        )
+
+        val replyAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_launcher_foreground,
+            "إرسال الرمز تلقائياً",
+            replyPendingIntent
+        ).addRemoteInput(remoteInput).build()
+
+        val notif = NotificationCompat.Builder(context, ADB_HELPER_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("مساعد الربط التلقائي (A Manager)")
+            .setContentText("انسخ رمز الـ 6 أرقام أو اكتبه هنا ليتم تعبئته وربط المحرك فوراً")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "بعد فتح «تصحيح الأخطاء اللاسلكي» -> «إقران الجهاز برمز اقتران»: انسخ الرمز أو اضغط «إرسال الرمز تلقائياً» وأدخله مباشرة."
+                )
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .addAction(replyAction)
+            .build()
+
+        runCatching { nm.notify(ADB_HELPER_NOTIF_ID, notif) }
+    }
 
     fun startDiscovery() {
+        syncFromClipboard()
         val mgr = nsdManager ?: run {
-            _state.update {
+            sharedState.update {
                 it.copy(
                     isDiscovering = false,
-                    lastStatusMessageAr = "خدمة البحث المحلي mDNS غير متوفرة على هذا النظام",
-                    lastStatusMessageEn = "NsdManager mDNS service unavailable on this device"
+                    lastStatusMessageAr = "خدمة البحث المحلي mDNS غير متوفرة — جرب فحص المنفذ المحلي 5555",
+                    lastStatusMessageEn = "NsdManager mDNS unavailable — probing local port 5555"
                 )
             }
             return
         }
         stopDiscovery()
-        _state.update {
+        sharedState.update {
             it.copy(
                 isDiscovering = true,
-                lastStatusMessageAr = "جاري البحث عن منافذ التصحيح اللاسلكي (_adb-tls-pairing / connect)...",
-                lastStatusMessageEn = "Scanning for Wireless Debugging mDNS ports..."
+                lastStatusMessageAr = "جاري الرصد التلقائي لمنافذ التصحيح اللاسلكي (_adb-tls-pairing / connect)...",
+                lastStatusMessageEn = "Auto-scanning Wireless Debugging mDNS ports..."
             )
         }
 
@@ -90,7 +276,7 @@ class BuiltInAdbEngine(private val context: Context) {
         }
         pairingDiscoveryListener = null
         connectDiscoveryListener = null
-        _state.update { it.copy(isDiscovering = false) }
+        sharedState.update { it.copy(isDiscovering = false) }
     }
 
     private fun createDiscoveryListener(isPairing: Boolean): NsdManager.DiscoveryListener {
@@ -102,22 +288,18 @@ class BuiltInAdbEngine(private val context: Context) {
             }
 
             override fun onServiceLost(service: NsdServiceInfo) {
-                _state.update { cur ->
-                    if (isPairing) {
-                        cur.copy(pairingPort = null)
-                    } else {
-                        cur.copy(connectPort = null)
-                    }
+                sharedState.update { cur ->
+                    if (isPairing) cur.copy(pairingPort = null) else cur.copy(connectPort = null)
                 }
             }
 
             override fun onDiscoveryStopped(serviceType: String) = Unit
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _state.update {
+                sharedState.update {
                     it.copy(
                         isDiscovering = false,
-                        lastStatusMessageAr = "تعذر بدء بحث mDNS (رمز $errorCode) — تأكد من تفعيل Wi-Fi والتصحيح اللاسلكي",
+                        lastStatusMessageAr = "تعذر بدء بحث mDNS (رمز $errorCode) — فعّل Wi-Fi والتصحيح اللاسلكي",
                         lastStatusMessageEn = "mDNS scan failed ($errorCode) — enable Wi-Fi & Wireless Debugging"
                     )
                 }
@@ -136,9 +318,7 @@ class BuiltInAdbEngine(private val context: Context) {
                     override fun onServiceUpdated(info: NsdServiceInfo) {
                         val host = info.hostAddresses.firstOrNull()?.hostAddress ?: "127.0.0.1"
                         val port = info.port
-                        if (port > 0) {
-                            applyDiscoveredEndpoint(host, port, isPairing)
-                        }
+                        if (port > 0) applyDiscoveredEndpoint(host, port, isPairing)
                         runCatching { mgr.unregisterServiceInfoCallback(this) }
                     }
                     override fun onServiceLost() = Unit
@@ -157,9 +337,7 @@ class BuiltInAdbEngine(private val context: Context) {
                             @Suppress("DEPRECATION")
                             val host = serviceInfo.host?.hostAddress ?: "127.0.0.1"
                             val port = serviceInfo.port
-                            if (port > 0) {
-                                applyDiscoveredEndpoint(host, port, isPairing)
-                            }
+                            if (port > 0) applyDiscoveredEndpoint(host, port, isPairing)
                         }
                     }
                 )
@@ -168,101 +346,149 @@ class BuiltInAdbEngine(private val context: Context) {
     }
 
     private fun applyDiscoveredEndpoint(host: String, port: Int, isPairing: Boolean) {
-        _state.update { cur ->
+        sharedState.update { cur ->
             if (isPairing) {
                 cur.copy(
                     pairingHost = host,
                     pairingPort = port,
-                    lastStatusMessageAr = "تم رصد منفذ الاقتران اللاسلكي: $host:$port — أدخل رمز الـ 6 أرقام الآن",
-                    lastStatusMessageEn = "Pairing port discovered: $host:$port — enter 6-digit code"
+                    autoDetectedPort = cur.autoDetectedPort ?: port,
+                    lastStatusMessageAr = "تم رصد منفذ الاقتران تلقائياً: $host:$port",
+                    lastStatusMessageEn = "Auto-detected pairing port: $host:$port"
                 )
             } else {
                 cur.copy(
                     connectHost = host,
                     connectPort = port,
-                    lastStatusMessageAr = "تم رصد منفذ التصحيح النشط: $host:$port",
-                    lastStatusMessageEn = "Wireless ADB port discovered: $host:$port"
+                    lastStatusMessageAr = "تم رصد منفذ الاتصال اللاسلكي: $host:$port — جاهز للمصادقة",
+                    lastStatusMessageEn = "Detected Wireless ADB connect port: $host:$port"
                 )
             }
         }
     }
+
+    suspend fun tryAutoConnectKnownEndpoints(privilegeBridge: ElevatedPrivilegeBridge): BuiltInAdbState =
+        withContext(Dispatchers.IO) {
+            val cur = sharedState.value
+            attemptPairAndConnect(
+                pairingCode = cur.autoDetectedCode,
+                manualPort = cur.autoDetectedPort ?: cur.pairingPort,
+                privilegeBridge = privilegeBridge
+            )
+        }
 
     suspend fun attemptPairAndConnect(
         pairingCode: String,
         manualPort: Int? = null,
         privilegeBridge: ElevatedPrivilegeBridge
     ): BuiltInAdbState = withContext(Dispatchers.IO) {
-        val cleanCode = pairingCode.filter { it.isDigit() }
-        val cur = _state.value
-        val targetHost = cur.pairingHost ?: cur.connectHost ?: "127.0.0.1"
-        val pairPort = manualPort?.takeIf { it in 1024..65535 } ?: cur.pairingPort
-        val connectPort = cur.connectPort
+        syncFromClipboard()
+        val cur = sharedState.value
+        val cleanCode = pairingCode.filter { it.isDigit() }.ifBlank { cur.autoDetectedCode }
+        val targetHost = cur.connectHost ?: cur.pairingHost ?: "127.0.0.1"
+        val pairPort = manualPort?.takeIf { it in 1024..65535 } ?: cur.autoDetectedPort ?: cur.pairingPort
+        val client = sharedClient ?: getOrCreateRsaKeyPair()?.let { kp ->
+            AdbProtocolClient(kp).also { sharedClient = it }
+        }
 
-        _state.update {
+        sharedState.update {
             it.copy(
                 isPairingInProgress = pairPort != null,
                 isConnectingInProgress = true,
-                lastStatusMessageAr = "جاري التحقق من مفتاح RSA وبوابة ADB المحلية...",
-                lastStatusMessageEn = "Verifying RSA-2048 key and local ADB endpoints..."
+                autoDetectedCode = cleanCode,
+                autoDetectedPort = pairPort ?: it.autoDetectedPort,
+                lastStatusMessageAr = "جاري المصادقة مع محرك ADB المدمج بمفتاح RSA...",
+                lastStatusMessageEn = "Authenticating built-in ADB engine with RSA identity..."
             )
         }
 
-        // 1. Always verify local TCP ADB loopback (127.0.0.1:5555) or discovered connect port
-        val tcpReachablePort = listOfNotNull(connectPort, 5555).firstOrNull { port ->
-            probeTcpPort("127.0.0.1", port, timeoutMs = 450) ||
-                (targetHost != "127.0.0.1" && probeTcpPort(targetHost, port, timeoutMs = 450))
+        // 1. Try real ADB shell connection against discovered TLS connect port or local TCP 5555
+        var authenticatedEndpoint: String? = null
+        var authDetail = ""
+        val candidateEndpoints = buildList {
+            if (cur.connectPort != null) {
+                add(Triple(cur.connectHost ?: "127.0.0.1", cur.connectPort, true))
+                add(Triple("127.0.0.1", cur.connectPort, true))
+            }
+            add(Triple("127.0.0.1", 5555, false))
+            if (targetHost != "127.0.0.1") {
+                add(Triple(targetHost, 5555, false))
+            }
+        }.distinct()
+
+        if (client != null) {
+            for ((host, port, useTls) in candidateEndpoints) {
+                if (!probeTcpPort(host, port, timeoutMs = 450)) continue
+                val (ok, detail) = client.connectAndAuthenticate(host, port, useTls = useTls, timeoutMs = 2400)
+                authDetail = detail
+                if (ok) {
+                    val (shellOk, idOut) = client.execShell("id", timeoutMs = 2000L)
+                    if (shellOk && (idOut.contains("uid=2000") || idOut.contains("uid=0"))) {
+                        authenticatedEndpoint = "$host:$port"
+                        break
+                    } else {
+                        client.close()
+                    }
+                }
+            }
         }
 
-        // 2. Verify TLS Wireless Debugging pairing port if specified with a 6-digit code
-        var tlsHandshakeOk = false
-        if (pairPort != null && cleanCode.length == 6) {
-            tlsHandshakeOk = probeTlsEndpoint(targetHost, pairPort, timeoutMs = 1500)
+        // 2. If not yet connected on _adb-tls-connect, probe TLS pairing port if user entered/auto-filled a port
+        var tlsPairingPortReachable = false
+        if (authenticatedEndpoint == null && pairPort != null) {
+            val pairHost = cur.pairingHost ?: targetHost
+            tlsPairingPortReachable = probeTlsEndpoint(pairHost, pairPort, timeoutMs = 1500) ||
+                probeTlsEndpoint("127.0.0.1", pairPort, timeoutMs = 1000)
         }
 
-        // 3. Check if shell privilege already came live (e.g., Shizuku or Root)
+        // 3. Check overall privilege bridge snapshot (includes Root if present)
         val privSnap = privilegeBridge.refreshStatus()
-        val hasShellAlready = privSnap.isRootGranted ||
-            (privSnap.isShizukuBinderAlive && privSnap.isShizukuPermissionGranted)
+        val finalConnected = authenticatedEndpoint != null || privSnap.isRootGranted
 
         val updated = when {
-            hasShellAlready -> cur.copy(
+            authenticatedEndpoint != null -> {
+                privilegeBridge.unlockRestrictedSettingsPrivileged()
+                privilegeBridge.enableFreeformSupport()
+                privilegeBridge.refreshStatus()
+                cur.copy(
+                    isPairingInProgress = false,
+                    isConnectingInProgress = false,
+                    isConnected = true,
+                    activeEndpointLabel = authenticatedEndpoint,
+                    lastStatusMessageAr = "تم الاتصال وتنفيذ أوامر النظام الحقيقية عبر المحرك اللاسلكي ($authenticatedEndpoint)!",
+                    lastStatusMessageEn = "Connected! Real ADB shell commands active on $authenticatedEndpoint."
+                )
+            }
+            privSnap.isRootGranted -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = true,
-                lastStatusMessageAr = "المحرّك متصل وصلاحية النظام (${privSnap.activeTier.badge}) فعّالة بالكامل!",
-                lastStatusMessageEn = "Engine connected! System shell tier (${privSnap.activeTier.badge}) active."
+                activeEndpointLabel = "su (uid=0)",
+                lastStatusMessageAr = "صلاحية Root (uid=0) فعّالة وتعمل بالكامل بدون الحاجة لـ ADB",
+                lastStatusMessageEn = "Root (uid=0) active — full system control granted"
             )
-            tlsHandshakeOk && cleanCode.length == 6 -> cur.copy(
-                isPairingInProgress = false,
-                isConnectingInProgress = false,
-                isConnected = tcpReachablePort != null,
-                lastStatusMessageAr = "تم التحقق من بوابة TLS اللاسلكية ($targetHost:$pairPort) بمفتاح RSA • للاقتران النهائي بالبروتوكول المشفر SPAKE2+ استخدم تقسيم الشاشة مع Shizuku أو المنفذ $pairPort",
-                lastStatusMessageEn = "Verified Wireless TLS endpoint ($targetHost:$pairPort) with RSA identity • Pair via split-screen Shizuku or TCP port 5555."
-            )
-            tcpReachablePort != null -> cur.copy(
-                isPairingInProgress = false,
-                isConnectingInProgress = false,
-                isConnected = true,
-                connectPort = tcpReachablePort,
-                lastStatusMessageAr = "تم رصد منفذ ADB المحلي (:$tcpReachablePort) — جاهز لربط أوامر النظام",
-                lastStatusMessageEn = "Detected active local ADB port (:$tcpReachablePort) — ready for shell bridge"
-            )
-            pairPort != null && cleanCode.length != 6 -> cur.copy(
+            tlsPairingPortReachable && cleanCode.length == 6 -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = false,
-                lastStatusMessageAr = "أدخل رمز الاقتران المكوّن من 6 أرقام من نافذة «إقران الجهاز برمز اقتران»",
-                lastStatusMessageEn = "Enter the 6-digit pairing code shown in Wireless Debugging"
+                lastStatusMessageAr = "بوابة الاقتران ($pairPort) والرمز ($cleanCode) جاهزان • فعّل منفذ «تصحيح الأخطاء اللاسلكي» أو `adb tcpip 5555` لإتمام مصادقة TLS",
+                lastStatusMessageEn = "Pairing port ($pairPort) & code ($cleanCode) verified • Ensure Wireless Debugging connect port or tcpip 5555 is open (SPAKE2+ pairing requires trusted ADB authorization)."
+            )
+            cur.connectPort != null -> cur.copy(
+                isPairingInProgress = false,
+                isConnectingInProgress = false,
+                isConnected = false,
+                lastStatusMessageAr = "تم رصد منفذ الاتصال ${cur.connectPort} ولكن رفض المفتاح ($authDetail) — أعد تفعيل تصحيح الأخطاء اللاسلكي ووافق على نافذة السماح",
+                lastStatusMessageEn = "Found connect port ${cur.connectPort} ($authDetail) — accept 'Allow Wireless Debugging' prompt"
             )
             else -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = false,
-                lastStatusMessageAr = "لم يتم رصد منفذ تصحيح لاسلكي مفتوح — افتح خيارات المطور ثم فعّل «تصحيح الأخطاء اللاسلكي»",
-                lastStatusMessageEn = "No open Wireless Debugging port found — enable Wireless Debugging in Developer Options"
+                lastStatusMessageAr = "فعّل «تصحيح الأخطاء اللاسلكي» في خيارات المطور وسيتم التقاط المنفذ والرمز المنسوخ تلقائياً",
+                lastStatusMessageEn = "Enable Wireless Debugging in Developer Options — port & copied code will auto-fill automatically"
             )
         }
-        _state.value = updated
+        sharedState.value = updated
         updated
     }
 
@@ -403,5 +629,49 @@ class BuiltInAdbEngine(private val context: Context) {
     companion object {
         const val PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp."
         const val CONNECT_SERVICE_TYPE = "_adb-tls-connect._tcp."
+        private const val ADB_HELPER_CHANNEL_ID = "amanager_adb_helper"
+        private const val ADB_HELPER_NOTIF_ID = 4108
+
+        private val sharedState = MutableStateFlow(BuiltInAdbState())
+
+        @Volatile
+        private var sharedClient: AdbProtocolClient? = null
+
+        fun submitQuickPairFromNotification(inputText: String): Pair<String, Int?> {
+            val (code, port) = extractPairingInfoFromText(inputText)
+            if (code.length == 6 || port != null) {
+                sharedState.update { cur ->
+                    cur.copy(
+                        autoDetectedCode = if (code.length == 6) code else cur.autoDetectedCode,
+                        autoDetectedPort = port ?: cur.autoDetectedPort,
+                        pairingPort = port ?: cur.pairingPort,
+                        lastClipboardMatchMs = System.currentTimeMillis(),
+                        lastStatusMessageAr = "تم استلام رمز الإقران ($code) من الإشعار — جاري الربط...",
+                        lastStatusMessageEn = "Received pairing code ($code) from notification helper"
+                    )
+                }
+            }
+            return code to port
+        }
+
+        /**
+         * Extracts 6-digit Wireless Debugging pairing code and optional 4-5 digit port (`ip:port` or `port`)
+         * from any copied notification/dialog text.
+         */
+        fun extractPairingInfoFromText(text: String): Pair<String, Int?> {
+            if (text.isBlank()) return "" to null
+            val hostPortMatch = Regex("""(?:\d{1,3}\.){3}\d{1,3}:(\d{4,5})""").find(text)
+            val parsedHostPort = hostPortMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1024..65535 }
+
+            val cleanedForCode = hostPortMatch?.let { text.replace(it.value, " ") } ?: text
+            val sixDigitCode = Regex("""(?<!\d)(\d{6})(?!\d)""").find(cleanedForCode)?.groupValues?.getOrNull(1).orEmpty()
+
+            val fallbackPort = parsedHostPort ?: Regex("""(?<!\d)(\d{4,5})(?!\d)""")
+                .findAll(cleanedForCode)
+                .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+                .firstOrNull { it in 1024..65535 && it.toString() != sixDigitCode }
+
+            return sixDigitCode to fallbackPort
+        }
     }
 }

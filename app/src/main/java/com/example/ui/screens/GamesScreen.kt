@@ -285,6 +285,25 @@ fun GamesScreen(
                         Text("RAM حر: ${formatBytes(uiState.telemetry.ramAvailableBytes)}", style = MonoMetricSmall, color = tc.ramAccent)
                         Text("${uiState.telemetry.refreshRateHz.toInt()} Hz", style = MonoMetricSmall, color = tc.batteryAccent)
                     }
+
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = {
+                            onCleanRam()
+                            onApplyProGraphicsNow()
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = tc.ramAccent.copy(alpha = 0.16f),
+                            contentColor = tc.ramAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("games_one_tap_turbo_button")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تهيئة وتسريع الألعاب فوراً (RAM + جرافيكس)")
+                    }
                 }
             }
         }

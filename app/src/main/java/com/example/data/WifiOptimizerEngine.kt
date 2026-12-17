@@ -673,6 +673,16 @@ class WifiOptimizerEngine(
         }
     }
 
+    fun resetPrivateDnsToAuto(): Boolean {
+        val viaBridge = privilegeBridge?.applyPrivilegedPrivateDns(null) == true
+        if (viaBridge) return true
+        return if (rootManager.rootGranted) {
+            rootManager.optimizeWifiKernelRoot(null)
+        } else {
+            false
+        }
+    }
+
     private fun tcpProbeMs(host: String, port: Int, timeoutMs: Int): Int? {
         return runCatching {
             val start = System.nanoTime()

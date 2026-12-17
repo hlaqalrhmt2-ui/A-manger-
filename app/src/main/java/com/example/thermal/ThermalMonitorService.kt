@@ -16,6 +16,7 @@ import com.example.data.GameModeConfig
 import com.example.data.ManagedAppInfo
 import com.example.data.SystemTelemetryEngine
 import com.example.data.ThermalAlertConfig
+import com.example.data.ThermalHistoryStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +34,7 @@ class ThermalMonitorService : Service() {
     private var monitorJob: Job? = null
     private lateinit var engine: SystemTelemetryEngine
     private lateinit var prefs: AppPreferencesRepository
+    private lateinit var thermalHistoryStore: ThermalHistoryStore
 
     @Volatile
     private var latestThermalConfig = ThermalAlertConfig()
@@ -58,6 +60,7 @@ class ThermalMonitorService : Service() {
         engine = SystemTelemetryEngine(applicationContext)
         engine.privilegeBridge.initialize()
         prefs = AppPreferencesRepository(applicationContext)
+        thermalHistoryStore = ThermalHistoryStore(applicationContext)
 
         serviceScope.launch {
             prefs.thermalAlertConfig.collectLatest { cfg -> latestThermalConfig = cfg }
@@ -109,6 +112,15 @@ class ThermalMonitorService : Service() {
                 val gameCfg = latestGameModeConfig
                 val gfxCfg = latestGraphicsConfig
                 val now = System.currentTimeMillis()
+                val isThrottled = snap.thermalLevel >= 2 ||
+                    snap.batteryTempCelsius >= cfg.batteryThresholdC ||
+                    (snap.realCpuTempCelsius != null && snap.realCpuTempCelsius >= cfg.cpuThresholdC)
+                thermalHistoryStore.recordIfDue(
+                    batteryTempC = snap.batteryTempCelsius,
+                    cpuTempC = snap.realCpuTempCelsius,
+                    osThermalStatus = snap.thermalLevel,
+                    isThrottled = isThrottled
+                )
 
                 // Refresh cached app map sparsely (every 3 minutes) to keep CPU overhead near 0%
                 if (cachedApps.isEmpty() || (now - lastAppsRefreshMs) >= 180_000L) {

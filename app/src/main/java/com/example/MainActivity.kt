@@ -1,7 +1,6 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -137,27 +136,14 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshNotificationPermissionState()
             }
 
-            val pendingVpnIntent by viewModel.pendingVpnConsentIntent.collectAsStateWithLifecycle()
-            val vpnConsentLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.StartActivityForResult()
-            ) { result ->
-                viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
-            }
-            LaunchedEffect(pendingVpnIntent) {
-                val intent = pendingVpnIntent
-                if (intent != null) {
-                    viewModel.clearPendingVpnConsentIntent()
-                    vpnConsentLauncher.launch(intent)
-                }
-            }
-
-            // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate (120Hz+) optimizations
+            // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate / 240Hz Overdrive optimizations
             LaunchedEffect(
                 gameModeConfig.isActive,
                 gameModeConfig.keepScreenOn,
                 gameModeConfig.boostBrightness,
                 gameGraphicsConfig.motionTraceBoostEnabled,
                 fpsStats.maxSupportedHz,
+                uiState.displayTuningState.currentMaxHzLimit,
                 uiState.batteryChargerState.chargeBoosterActive,
                 uiState.batteryChargerState.isCharging
             ) {
@@ -174,11 +160,17 @@ class MainActivity : ComponentActivity() {
                         uiState.batteryChargerState.isCharging -> 0.25f
                     else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
+                val overdriveTarget = uiState.displayTuningState.currentMaxHzLimit
+                val wantMaxRefresh = gameGraphicsConfig.motionTraceBoostEnabled || overdriveTarget >= 90
+                val effectiveHz = maxOf(
+                    if (gameGraphicsConfig.motionTraceBoostEnabled) fpsStats.maxSupportedHz else 0,
+                    overdriveTarget
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && bestRefreshModeId != null) {
-                    lp.preferredDisplayModeId = if (gameGraphicsConfig.motionTraceBoostEnabled) bestRefreshModeId else 0
+                    lp.preferredDisplayModeId = if (wantMaxRefresh) bestRefreshModeId else 0
                 }
-                lp.preferredRefreshRate = if (gameGraphicsConfig.motionTraceBoostEnabled && fpsStats.maxSupportedHz >= 60) {
-                    fpsStats.maxSupportedHz.toFloat()
+                lp.preferredRefreshRate = if (effectiveHz >= 60) {
+                    effectiveHz.toFloat()
                 } else {
                     0f
                 }
@@ -222,8 +214,8 @@ class MainActivity : ComponentActivity() {
                     )
                     com.example.ui.components.RestrictedSettingsGuideDialog(
                         isOpen = uiState.showRestrictedSettingsGuide,
-                        isShizukuOrRootReady = uiState.privilegeStatus.isRootGranted ||
-                            (uiState.privilegeStatus.isShizukuBinderAlive && uiState.privilegeStatus.isShizukuPermissionGranted),
+                        isShellPrivileged = uiState.privilegeStatus.isRootGranted ||
+                            uiState.privilegeStatus.isAdbEngineConnected,
                         onOpenAppInfo = { viewModel.openOwnAppInfoSettings() },
                         onOpenUsageAccessDirect = { viewModel.openUsageAccessDirect() },
                         onAutoUnlockWithBridge = { viewModel.autoUnlockRestrictedViaBridge() },
@@ -417,8 +409,6 @@ private fun SystemPulseAppShell(
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onForceEscalatePrivileges = { viewModel.forceEscalatePrivileges() },
                             onOpenRootManager = { viewModel.openRootManagerApp() },
-                            onRequestShizuku = { viewModel.requestShizukuPermission() },
-                            onOpenShizukuApp = { viewModel.openShizukuApp() },
                             onOpenDeveloperSettings = { viewModel.openDeveloperOptions() },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
                             onOpenRestrictedAppInfo = { viewModel.openOwnAppInfoSettings() },
@@ -429,6 +419,8 @@ private fun SystemPulseAppShell(
                             onStartBuiltInAdbDiscovery = { viewModel.startBuiltInAdbDiscovery() },
                             onStopBuiltInAdbDiscovery = { viewModel.stopBuiltInAdbDiscovery() },
                             onPairBuiltInAdb = { code, port -> viewModel.pairBuiltInAdb(code, port) },
+                            onSyncClipboardPairing = { viewModel.syncAdbCodeFromClipboard() },
+                            onDisconnectBuiltInAdb = { viewModel.disconnectBuiltInAdb() },
                             onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
                             onRunThermalCooler = { viewModel.runThermalCooler() },
                             onTestNetworkLatency = { viewModel.testNetworkLatency() },
@@ -471,10 +463,11 @@ private fun SystemPulseAppShell(
                             onRunSpeedTest = { viewModel.runInternetSpeedTest() },
                             onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
                             onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
-                            onToggleLocalDnsVpn = { viewModel.toggleLocalDnsVpn() },
+                            onApplyPrivateDnsPure = { viewModel.applyPrivateDnsPure() },
+                            onResetDnsToAuto = { viewModel.resetDnsToAuto() },
                             onConnectFastestDnsAuto = { viewModel.connectFastestDnsAuto() },
                             onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
-                            onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
+                            onClearThermalHistory = { viewModel.clearThermal24hHistory() },
                             onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
                             onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
                             onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
@@ -596,10 +589,10 @@ private fun SystemPulseAppShell(
                             onRunSpeedTest = { viewModel.runInternetSpeedTest() },
                             onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
                             onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
-                            onToggleLocalDnsVpn = { viewModel.toggleLocalDnsVpn() },
+                            onApplyPrivateDnsPure = { viewModel.applyPrivateDnsPure() },
+                            onResetDnsToAuto = { viewModel.resetDnsToAuto() },
                             onConnectFastestDnsAuto = { viewModel.connectFastestDnsAuto() },
                             onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
-                            onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
                             onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
                             onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
                             onSelectCpuBoostProfile = { viewModel.selectCpuBoostProfile(it) },
@@ -622,7 +615,7 @@ private fun SystemPulseAppShell(
                             onToggleItemSelection = { viewModel.toggleJunkItemSelection(it) },
                             onApplySelectionPreset = { viewModel.applyJunkSelectionPreset(it) },
                             onRunGuidedCacheClean = { viewModel.runGuidedCacheClean() },
-                            onRequestShizuku = { viewModel.requestShizukuPermission() },
+                            onAutoActivatePrivilegeEngine = { viewModel.forceEscalatePrivileges() },
                             onScanUserFolder = { uri -> viewModel.scanUserFolder(uri) },
                             onOpenUsageSettings = { viewModel.openUsageAccessSettings() },
                             onOpenAppSystemInfo = { viewModel.openAppSystemInfo(it) },

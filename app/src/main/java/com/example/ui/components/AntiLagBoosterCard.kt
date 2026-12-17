@@ -253,7 +253,7 @@ fun AntiLagBoosterCard(
                     Column {
                         Text("تقليص الذاكرة الذكي تلقائياً (كل 12ث أثناء اللعب)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "تنظيف وتقليص العمليات المنافسة عبر Shizuku / Root / النظام بدون استهلاك بطارية",
+                            text = "تنظيف وتقليص العمليات المنافسة عبر المحرك اللاسلكي / Root / النظام بدون استهلاك بطارية",
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
