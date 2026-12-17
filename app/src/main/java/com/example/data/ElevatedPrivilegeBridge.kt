@@ -59,6 +59,7 @@ data class PrivilegeStatusSnapshot(
     val isBatteryUnrestricted: Boolean = false,
     val detectedRootManagerLabel: String = "",
     val rootManagerPackage: String? = null,
+    val rootFailureReason: RootFailureReason = RootFailureReason.NONE,
     val rootDiagnosticMessageAr: String = "",
     val rootDiagnosticMessageEn: String = "",
     val activeTier: PrivilegeTier = PrivilegeTier.STANDARD
@@ -231,6 +232,7 @@ class ElevatedPrivilegeBridge(
             isBatteryUnrestricted = batteryUnrestricted,
             detectedRootManagerLabel = if (rootDiag.managerType != RootManagerType.NONE) rootDiag.managerType.labelEn else "",
             rootManagerPackage = rootDiag.managerPackage,
+            rootFailureReason = rootDiag.failureCode,
             rootDiagnosticMessageAr = rootDiag.failureReasonAr,
             rootDiagnosticMessageEn = rootDiag.failureReasonEn,
             activeTier = tier
@@ -563,13 +565,61 @@ class ElevatedPrivilegeBridge(
         return if (res.success || res.output.contains("FORCE_DONE")) targets.size.coerceAtLeast(1) else 0
     }
 
+    data class SafeDisplayScalePlan(
+        val requestedPercent: Int,
+        val safeGlobalFactor: Float,
+        val nativeWidth: Int,
+        val nativeHeight: Int,
+        val targetWidth: Int,
+        val targetHeight: Int,
+        val targetDensity: Int
+    )
+
+    fun buildSafeDisplayScalePlan(scalePercent: Int): SafeDisplayScalePlan {
+        val clampedReq = scalePercent.coerceIn(100, 200)
+        // Strict safety ceiling (max 1.25x global framebuffer scaling) so SystemUI, nav gestures,
+        // and back buttons NEVER overflow or become unusable!
+        val safeFactor = when {
+            clampedReq <= 100 -> 1.0f
+            clampedReq <= 150 -> 1.12f
+            else -> 1.22f
+        }
+        val dm = context.resources.displayMetrics
+        val (physW, physH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val dmSvc = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            val mode = dmSvc?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
+            if (mode != null && mode.physicalWidth > 0 && mode.physicalHeight > 0) {
+                mode.physicalWidth to mode.physicalHeight
+            } else {
+                dm.widthPixels to dm.heightPixels
+            }
+        } else {
+            dm.widthPixels to dm.heightPixels
+        }
+        val baseDensity = android.util.DisplayMetrics.DENSITY_DEVICE_STABLE.coerceIn(160, 480)
+        val rawW = (physW * safeFactor).toInt()
+        val rawH = (physH * safeFactor).toInt()
+        // Align to multiples of 8 pixels for GPU compositor compatibility
+        val alignedW = (rawW - (rawW % 8)).coerceAtLeast(physW)
+        val alignedH = (rawH - (rawH % 8)).coerceAtLeast(physH)
+        val safeDensity = (baseDensity * safeFactor).toInt().coerceIn(160, 560)
+        return SafeDisplayScalePlan(
+            requestedPercent = clampedReq,
+            safeGlobalFactor = safeFactor,
+            nativeWidth = physW,
+            nativeHeight = physH,
+            targetWidth = alignedW,
+            targetHeight = alignedH,
+            targetDensity = safeDensity
+        )
+    }
+
     /**
-     * Applies REAL Android Gaming optimizations without crashing or kicking the user out of games:
-     * - Fixed Performance Mode (`cmd power set-fixed-performance-mode-enabled`)
-     * - 120Hz+ panel lock (`peak_refresh_rate` & `min_refresh_rate`)
-     * - Fast window/animator speed & disable expensive window blurs
-     * - `cmd game mode` & `device_config game_overlay` + `wm size` ONLY when
-     *   `allowDisruptiveOverlayAndModeChange == true` (pre-launch or manual Apply, never mid-entry!)
+     * Applies REAL Android Gaming optimizations safely:
+     * - For renderScalePercent <= 100: ONLY configures per-game `cmd game` & `device_config game_overlay`
+     *   plus resets any lingering `wm size` override — NEVER distorts SystemUI or traps the user!
+     * - For renderScalePercent > 100 (global super resolution): ONLY runs if `allowGlobalDisplayScale == true`,
+     *   using `buildSafeDisplayScalePlan` capped at safe SystemUI limits (accompanied by a 10-second revert timer).
      */
     fun applyRealGameIntervention(
         packageName: String?,
@@ -577,17 +627,19 @@ class ElevatedPrivilegeBridge(
         targetFps: Int,
         performanceMode: Boolean,
         lockMaxRefresh: Boolean = false,
-        allowDisruptiveOverlayAndModeChange: Boolean = false
+        allowDisruptiveOverlayAndModeChange: Boolean = false,
+        allowGlobalDisplayScale: Boolean = false
     ): Boolean {
         val clampedScale = renderScalePercent.coerceIn(60, 200)
-        val resolutionCmd = if (allowDisruptiveOverlayAndModeChange) {
-            if (clampedScale > 100) {
-                buildResolutionMultiplierCmd(clampedScale)
-            } else {
+        val resolutionCmd = when {
+            clampedScale > 100 && allowGlobalDisplayScale -> {
+                val plan = buildSafeDisplayScalePlan(clampedScale)
+                "wm size ${plan.targetWidth}x${plan.targetHeight} 2>/dev/null; wm density ${plan.targetDensity} 2>/dev/null"
+            }
+            clampedScale <= 100 && allowDisruptiveOverlayAndModeChange -> {
                 "if wm size 2>/dev/null | grep -q 'Override size'; then wm size reset 2>/dev/null; wm density reset 2>/dev/null; fi"
             }
-        } else {
-            ""
+            else -> ""
         }
 
         val refreshCmd = if (lockMaxRefresh && targetFps >= 60) {
@@ -640,25 +692,27 @@ class ElevatedPrivilegeBridge(
         return res.success || res.output.contains("GAME_INTERVENTION_OK")
     }
 
-    private fun buildResolutionMultiplierCmd(scalePercent: Int): String {
-        val factor = (scalePercent.coerceIn(105, 200) / 100f)
-        val dm = context.resources.displayMetrics
-        val (physW, physH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val dmSvc = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-            val mode = dmSvc?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode
-            if (mode != null && mode.physicalWidth > 0 && mode.physicalHeight > 0) {
-                mode.physicalWidth to mode.physicalHeight
-            } else {
-                dm.widthPixels to dm.heightPixels
-            }
+    fun applyPrivilegedPrivateDns(hostname: String?): Boolean {
+        if (!isShellPrivileged()) return false
+        val safeHost = hostname?.replace(Regex("[^a-zA-Z0-9.-]"), "")?.trim().orEmpty()
+        val cmd = if (safeHost.isBlank()) {
+            """
+            settings put global private_dns_mode opportunistic 2>/dev/null
+            settings delete global private_dns_specifier 2>/dev/null
+            ndc resolver flushdefaultif 2>/dev/null
+            echo DNS_OK
+            """.trimIndent()
         } else {
-            dm.widthPixels to dm.heightPixels
+            """
+            settings put global private_dns_mode hostname 2>/dev/null
+            settings put global private_dns_specifier "$safeHost" 2>/dev/null
+            ndc resolver flushdefaultif 2>/dev/null
+            ndc netd resolver flushdefaultif 2>/dev/null
+            echo DNS_OK
+            """.trimIndent()
         }
-        val baseDensity = android.util.DisplayMetrics.DENSITY_DEVICE_STABLE.coerceAtLeast(160)
-        val newW = (physW * factor).toInt().coerceAtLeast(720)
-        val newH = (physH * factor).toInt().coerceAtLeast(1280)
-        val newDensity = (baseDensity * factor).toInt().coerceIn(160, 960)
-        return "wm size ${newW}x${newH} 2>/dev/null; wm density $newDensity 2>/dev/null"
+        val res = execPrivileged(cmd, timeoutMs = 2500L)
+        return res.success || res.output.contains("DNS_OK")
     }
 
     fun resetDisplayResolutionAndRefresh(): Boolean {
@@ -821,8 +875,18 @@ class ElevatedPrivilegeBridge(
             cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
             echo "==GPU=="
             echo "KGSL_BUSY=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)"
+            echo "KGSL_PAIR=$(cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null)"
             echo "KGSL_CLK=$(cat /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)"
             echo "MALI_UTIL=$(cat /sys/class/misc/mali0/device/utilization 2>/dev/null)"
+            echo "GED_UTIL=$(cat /sys/kernel/ged/hal/gpu_utilization 2>/dev/null)"
+            echo "K_GPU_BUSY=$(cat /sys/kernel/gpu/gpu_busy 2>/dev/null)"
+            for df in /sys/class/devfreq/*gpu* /sys/class/devfreq/*kgsl* /sys/class/devfreq/*mali* /sys/devices/platform/*.mali; do
+                if [ -d "${'$'}df" ]; then
+                    echo "DF_LOAD=$(cat "${'$'}df/load" 2>/dev/null)"
+                    echo "DF_UTIL=$(cat "${'$'}df/utilization" 2>/dev/null)"
+                    echo "DF_FREQ=$(cat "${'$'}df/cur_freq" 2>/dev/null)"
+                fi
+            done
             echo "==THERM=="
             for z in /sys/class/thermal/thermal_zone*; do
                 if [ -e "${'$'}z/temp" ]; then
@@ -831,7 +895,7 @@ class ElevatedPrivilegeBridge(
             done
         """.trimIndent()
 
-        val res = execPrivileged(cmd, timeoutMs = 1800L)
+        val res = execPrivileged(cmd, timeoutMs = 1900L)
         if (!res.success && res.output.isBlank()) return null
 
         val curList = MutableList(safeCores) { 0 }
@@ -839,8 +903,12 @@ class ElevatedPrivilegeBridge(
         var procStat: String? = null
         var governor = ""
         var kgslBusy: Float? = null
+        var kgslPairPct: Float? = null
         var kgslClk: Int? = null
         var maliUtil: Float? = null
+        var gedUtil: Float? = null
+        var devfreqLoad: Float? = null
+        var devfreqFreqHz: Long? = null
         val zones = mutableListOf<ThermalZoneReading>()
 
         var section = "STAT"
@@ -871,13 +939,45 @@ class ElevatedPrivilegeBridge(
                 section == "GPU" -> {
                     when {
                         line.startsWith("KGSL_BUSY=") -> {
-                            kgslBusy = line.removePrefix("KGSL_BUSY=").replace("%", "").trim().toFloatOrNull()
+                            val v = line.removePrefix("KGSL_BUSY=").replace("%", "").trim().toFloatOrNull()
+                            if (v != null) kgslBusy = v
+                        }
+                        line.startsWith("KGSL_PAIR=") -> {
+                            val parts = line.removePrefix("KGSL_PAIR=").trim().split(Regex("\\s+"))
+                            val busy = parts.getOrNull(0)?.toDoubleOrNull()
+                            val total = parts.getOrNull(1)?.toDoubleOrNull()
+                            if (busy != null && total != null && total > 0.0) {
+                                kgslPairPct = ((busy / total) * 100.0).toFloat().coerceIn(0f, 100f)
+                            }
                         }
                         line.startsWith("KGSL_CLK=") -> {
-                            kgslClk = line.removePrefix("KGSL_CLK=").trim().toIntOrNull()
+                            val clk = line.removePrefix("KGSL_CLK=").trim().toIntOrNull()
+                            if (clk != null && clk > 0) kgslClk = clk
                         }
                         line.startsWith("MALI_UTIL=") -> {
-                            maliUtil = line.removePrefix("MALI_UTIL=").trim().toFloatOrNull()
+                            val v = line.removePrefix("MALI_UTIL=").replace("%", "").trim().toFloatOrNull()
+                            if (v != null) maliUtil = v
+                        }
+                        line.startsWith("GED_UTIL=") -> {
+                            val v = line.removePrefix("GED_UTIL=").trim().split(Regex("[\\s,]+"))
+                                .firstOrNull()?.toFloatOrNull()
+                            if (v != null) gedUtil = v
+                        }
+                        line.startsWith("K_GPU_BUSY=") -> {
+                            val v = line.removePrefix("K_GPU_BUSY=").replace("%", "").trim().toFloatOrNull()
+                            if (v != null && maliUtil == null) maliUtil = v
+                        }
+                        line.startsWith("DF_LOAD=") -> {
+                            val v = line.removePrefix("DF_LOAD=").substringBefore("@").replace("%", "").trim().toFloatOrNull()
+                            if (v != null && devfreqLoad == null) devfreqLoad = v
+                        }
+                        line.startsWith("DF_UTIL=") -> {
+                            val v = line.removePrefix("DF_UTIL=").replace("%", "").trim().toFloatOrNull()
+                            if (v != null && devfreqLoad == null) devfreqLoad = v
+                        }
+                        line.startsWith("DF_FREQ=") -> {
+                            val v = line.removePrefix("DF_FREQ=").trim().toLongOrNull()
+                            if (v != null && v > 0L && devfreqFreqHz == null) devfreqFreqHz = v
                         }
                     }
                 }
@@ -895,13 +995,26 @@ class ElevatedPrivilegeBridge(
             }
         }
 
-        val gpuPercent = (kgslBusy ?: maliUtil)?.coerceIn(0f, 100f)
+        val gpuPercent = (kgslBusy ?: kgslPairPct ?: maliUtil ?: gedUtil ?: devfreqLoad)?.coerceIn(0f, 100f)
+        val devFreqMhz = devfreqFreqHz?.let { if (it > 1_000_000L) (it / 1_000_000L).toInt() else (it / 1000L).toInt() }
+        val activeClkMhz = kgslClk ?: devFreqMhz?.takeIf { it > 0 }
         val gpuLabel = when {
-            kgslBusy != null || kgslClk != null -> buildString {
+            kgslBusy != null || kgslPairPct != null || kgslClk != null -> buildString {
                 append("Adreno GPU")
-                if (kgslClk != null) append(" • ${kgslClk} MHz")
+                if (activeClkMhz != null) append(" • $activeClkMhz MHz")
             }
-            maliUtil != null -> "ARM Mali GPU"
+            gedUtil != null -> buildString {
+                append("MediaTek GPU")
+                if (activeClkMhz != null) append(" • $activeClkMhz MHz")
+            }
+            maliUtil != null -> buildString {
+                append("ARM Mali GPU")
+                if (activeClkMhz != null) append(" • $activeClkMhz MHz")
+            }
+            devfreqLoad != null || activeClkMhz != null -> buildString {
+                append("Devfreq GPU")
+                if (activeClkMhz != null) append(" • $activeClkMhz MHz")
+            }
             else -> ""
         }
 

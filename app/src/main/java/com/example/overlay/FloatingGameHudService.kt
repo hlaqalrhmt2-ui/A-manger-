@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -734,7 +735,8 @@ class FloatingGameHudService : Service() {
                             },
                             onDragY = { dy ->
                                 sideDockLayoutParams?.let { lp ->
-                                    lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(60)
+                                    val maxY = (resources.displayMetrics.heightPixels - 180).coerceAtLeast(160)
+                                    lp.y = (lp.y + dy.roundToInt()).coerceIn(48, maxY)
                                     runCatching { windowManager.updateViewLayout(this, lp) }
                                 }
                             },
@@ -795,6 +797,16 @@ class FloatingGameHudService : Service() {
                             onOpenDeviceStatusPopup = { openDeviceStatusMiniPopup() }
                         )
                     }
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                if (v.width > 0 && v.height > 0 && !isSideDockExpandedFlow.value) {
+                    v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+                } else {
+                    v.systemGestureExclusionRects = emptyList()
                 }
             }
         }
@@ -1005,7 +1017,8 @@ class FloatingGameHudService : Service() {
                     restrictedSet = restrictedPackagesFlow.value,
                     graphicsConfig = graphicsConfigFlow.value.copy(frameGenLevel = next),
                     targetGamePackage = lastDetectedForegroundPkg,
-                    isGameAlreadyForeground = true
+                    isGameAlreadyForeground = true,
+                    allowGlobalDisplayScale = false
                 )
             }
             showTransientNote("تثبيت الإطار: ${next.label}")
@@ -1014,16 +1027,22 @@ class FloatingGameHudService : Service() {
 
     private fun cycleUpscaler() {
         serviceScope.launch {
-            val entries = UpscaleTechMode.entries
-            val next = entries[(graphicsConfigFlow.value.upscaleTech.ordinal + 1) % entries.size]
+            // Safe overlay cycling: keep within <= 100% per-game scale so global wm size never distorts UI mid-game
+            val safeEntries = listOf(
+                UpscaleTechMode.OFF,
+                UpscaleTechMode.FSR_QUALITY,
+                UpscaleTechMode.DLSS_PERFORMANCE,
+                UpscaleTechMode.ULTRA_FSR_PLUS
+            )
+            val currentIdx = safeEntries.indexOf(graphicsConfigFlow.value.upscaleTech)
+            val next = safeEntries[(currentIdx + 1) % safeEntries.size]
             prefs.setUpscaleTech(next)
             val newScale = when (next) {
                 UpscaleTechMode.OFF -> 100
                 UpscaleTechMode.FSR_QUALITY -> 85
                 UpscaleTechMode.DLSS_PERFORMANCE -> 75
                 UpscaleTechMode.ULTRA_FSR_PLUS -> 65
-                UpscaleTechMode.SUPER_RES_150 -> 150
-                UpscaleTechMode.SUPER_RES_2X -> 200
+                UpscaleTechMode.SUPER_RES_150, UpscaleTechMode.SUPER_RES_2X -> 100
             }
             prefs.setRenderScalePercent(newScale)
             withContext(Dispatchers.IO) {
@@ -1033,10 +1052,11 @@ class FloatingGameHudService : Service() {
                     restrictedSet = restrictedPackagesFlow.value,
                     graphicsConfig = graphicsConfigFlow.value.copy(upscaleTech = next, renderScalePercent = newScale),
                     targetGamePackage = lastDetectedForegroundPkg,
-                    isGameAlreadyForeground = true
+                    isGameAlreadyForeground = true,
+                    allowGlobalDisplayScale = false
                 )
             }
-            showTransientNote("دقة الرندر: ${next.label}")
+            showTransientNote("دقة اللعبة الآمنة: ${next.label}")
         }
     }
 

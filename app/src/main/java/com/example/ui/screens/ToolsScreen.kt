@@ -113,6 +113,8 @@ fun ToolsScreen(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
+    onToggleLocalDnsVpn: () -> Unit = {},
+    onConnectFastestDnsAuto: () -> Unit = {},
     onOpenWifiPanel: () -> Unit,
     onOpenPrivateDnsSettings: () -> Unit,
     onRunResidualDischarge: () -> Unit,
@@ -205,6 +207,8 @@ fun ToolsScreen(
                 onRunSpeedTest = onRunSpeedTest,
                 onToggleWifiLowLatency = onToggleWifiLowLatency,
                 onSelectWifiDns = onSelectWifiDns,
+                onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                onConnectFastestDnsAuto = onConnectFastestDnsAuto,
                 onOpenWifiPanel = onOpenWifiPanel,
                 onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
             )
@@ -226,6 +230,8 @@ private fun WifiDoctorSection(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
+    onToggleLocalDnsVpn: () -> Unit,
+    onConnectFastestDnsAuto: () -> Unit,
     onOpenWifiPanel: () -> Unit,
     onOpenPrivateDnsSettings: () -> Unit
 ) {
@@ -245,11 +251,14 @@ private fun WifiDoctorSection(
             WifiOptimizerCard(
                 wifiState = uiState.wifiState,
                 isRootGranted = uiState.telemetry.rootSnapshot.isRootGranted,
+                dnsShieldState = uiState.dnsShieldState,
                 onRunDiagnostics = onRunWifiDiagnostics,
                 onFixAndBoostWifi = onFixAndBoostWifi,
                 onResetWifiChannels = onResetWifiChannels,
                 onToggleLowLatencyLock = onToggleWifiLowLatency,
                 onSelectDnsPreset = onSelectWifiDns,
+                onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                onConnectFastestDnsAuto = onConnectFastestDnsAuto,
                 onOpenWifiPanel = onOpenWifiPanel,
                 onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
             )

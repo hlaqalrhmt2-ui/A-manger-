@@ -106,6 +106,8 @@ fun PerformanceScreen(
     onRunSpeedTest: () -> Unit,
     onToggleWifiLowLatency: (Boolean) -> Unit,
     onSelectWifiDns: (WifiDnsPreset) -> Unit,
+    onToggleLocalDnsVpn: () -> Unit = {},
+    onConnectFastestDnsAuto: () -> Unit = {},
     onOpenWifiPanel: () -> Unit,
     onOpenPrivateDnsSettings: () -> Unit,
     onRunResidualDischarge: () -> Unit,
@@ -337,11 +339,14 @@ fun PerformanceScreen(
                         WifiOptimizerCard(
                             wifiState = uiState.wifiState,
                             isRootGranted = t.rootSnapshot.isRootGranted,
+                            dnsShieldState = uiState.dnsShieldState,
                             onRunDiagnostics = onRunWifiDiagnostics,
                             onFixAndBoostWifi = onFixAndBoostWifi,
                             onResetWifiChannels = onResetWifiChannels,
                             onToggleLowLatencyLock = onToggleWifiLowLatency,
                             onSelectDnsPreset = onSelectWifiDns,
+                            onToggleLocalDnsVpn = onToggleLocalDnsVpn,
+                            onConnectFastestDnsAuto = onConnectFastestDnsAuto,
                             onOpenWifiPanel = onOpenWifiPanel,
                             onOpenPrivateDnsSettings = onOpenPrivateDnsSettings
                         )
@@ -774,8 +779,9 @@ private fun GpuPerformanceCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("معالج الرسوميات والشاشة (GPU)", style = MaterialTheme.typography.titleMedium)
+                    val activeGpuDetail = t.rootSnapshot.gpuModelOrStatus.takeIf { it.isNotBlank() } ?: specs.gpuRenderer
                     Text(
-                        text = specs.gpuRenderer,
+                        text = activeGpuDetail,
                         style = MonoMetricSmall,
                         color = tc.storageAccent,
                         maxLines = 1,
@@ -807,7 +813,7 @@ private fun GpuPerformanceCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "استهلاك معالج الرسوميات (GPU %) محجوب من النظام — فعّل Shizuku أو Root لقراءة حمل GPU الفعلي.",
+                        text = "استهلاك وتردد GPU (Adreno / Mali / MediaTek) مقيد بنظام أندرويد — فعّل Shizuku أو Root لقراءة النسبة الحقيقية لحظياً.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tc.mutedText,
                         modifier = Modifier.padding(12.dp)

@@ -21,7 +21,8 @@ import kotlin.math.roundToInt
 
 class WifiOptimizerEngine(
     private val context: Context,
-    private val rootManager: RootAccessManager
+    private val rootManager: RootAccessManager,
+    private val privilegeBridge: ElevatedPrivilegeBridge? = null
 ) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -640,6 +641,35 @@ class WifiOptimizerEngine(
         }
         runCatching { context.startActivity(intent) }.onFailure {
             openSystemWifiPanel()
+        }
+    }
+
+    fun measureSingleDnsLatencyMs(preset: WifiDnsPreset): Int? {
+        return tcpProbeMs(preset.ipPrimary, 53, 900) ?: tcpProbeMs(preset.ipPrimary, 443, 900)
+    }
+
+    fun benchmarkAllDnsPresets(): List<WifiDnsBenchmarkResult> {
+        val raw = WifiDnsPreset.entries.map { preset ->
+            val ms = measureSingleDnsLatencyMs(preset)
+            preset to ms
+        }
+        val minMs = raw.mapNotNull { it.second }.minOrNull()
+        return raw.map { (preset, ms) ->
+            WifiDnsBenchmarkResult(
+                preset = preset,
+                latencyMs = ms,
+                isFastest = ms != null && ms == minMs
+            )
+        }
+    }
+
+    fun applyPrivilegedPrivateDns(preset: WifiDnsPreset): Boolean {
+        val viaBridge = privilegeBridge?.applyPrivilegedPrivateDns(preset.hostname) == true
+        if (viaBridge) return true
+        return if (rootManager.rootGranted) {
+            rootManager.optimizeWifiKernelRoot(preset.hostname)
+        } else {
+            false
         }
     }
 

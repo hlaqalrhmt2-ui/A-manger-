@@ -628,4 +628,38 @@ data class CpuSpeedBoostState(
     val lastBoostSummary: String? = null
 )
 
+enum class RootFailureReason {
+    NONE,
+    NO_SU_BINARY,
+    MANAGER_ALLOWLIST_REQUIRED,
+    PROMPT_DENIED_OR_TIMEOUT
+}
 
+enum class DnsShieldMode(val labelAr: String, val labelEn: String) {
+    OFF("متوقف", "Off"),
+    LOCAL_VPN("VPN محلي للـ DNS", "Local DNS VPN"),
+    PRIVILEGED_PRIVATE_DNS("Private DNS بالنظام", "System Private DNS"),
+    HYBRID_VPN_AND_PRIVATE("VPN + Private DNS", "VPN + Private DNS")
+}
+
+data class DnsShieldState(
+    val isVpnActive: Boolean = false,
+    val activeMode: DnsShieldMode = DnsShieldMode.OFF,
+    val selectedPreset: WifiDnsPreset = WifiDnsPreset.CLOUDFLARE,
+    val activeDnsIp: String = "1.1.1.1",
+    val activeDnsHostname: String = "one.one.one.one",
+    val resolvedQueriesCount: Long = 0L,
+    val measuredDnsLatencyMs: Int? = null,
+    val lastStatusMessage: String? = null
+)
+
+data class SafeResolutionState(
+    val isAwaitingConfirmation: Boolean = false,
+    val requestedScalePercent: Int = 100,
+    val appliedEffectivePercent: Int = 100,
+    val countdownSecondsRemaining: Int = 0,
+    val isGlobalDisplayScaled: Boolean = false,
+    val isReverting: Boolean = false,
+    val nativeDimensionsLabel: String = "",
+    val previewDimensionsLabel: String = ""
+)

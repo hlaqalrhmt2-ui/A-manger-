@@ -20,10 +20,12 @@ import com.example.data.MainTab
 import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeTier
 import com.example.data.RootAccessManager
+import com.example.data.RootFailureReason
 import com.example.data.RootManagerType
 import com.example.data.SystemPowerToolsEngine
 import com.example.data.SystemTelemetryEngine
 import com.example.data.UpscaleTechMode
+import com.example.net.LocalDnsVpnService
 import com.example.overlay.resolveActiveModeHeadline
 import com.example.ui.components.normalizeGitHubRepoSlug
 import java.io.File
@@ -346,5 +348,63 @@ class ExampleRobolectricTest {
         assertTrue(res.ratingAr.isNotBlank())
         assertTrue(res.ratingEn.isNotBlank())
         assertFalse(File(context.cacheDir, "a_manager_disk_bench.tmp").exists())
+    }
+
+    @Test
+    fun `root failure diagnosis distinguishes missing binary from prompt denial and safe display scaling is bounded`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rootManager = RootAccessManager()
+        val diag = rootManager.probeRootDiagnostics(context)
+        assertFalse(diag.isGranted)
+        assertEquals(RootFailureReason.NO_SU_BINARY, diag.failureCode)
+
+        val bridge = ElevatedPrivilegeBridge(context, rootManager)
+        val plan150 = bridge.buildSafeDisplayScalePlan(150)
+        assertEquals(150, plan150.requestedPercent)
+        assertTrue(plan150.safeGlobalFactor in 1.0f..1.25f)
+        assertEquals(0, plan150.targetWidth % 8)
+        assertEquals(0, plan150.targetHeight % 8)
+        assertTrue(plan150.targetDensity in 160..560)
+
+        val plan200 = bridge.buildSafeDisplayScalePlan(200)
+        assertEquals(200, plan200.requestedPercent)
+        assertTrue(plan200.safeGlobalFactor <= 1.25f)
+        assertEquals(0, plan200.targetWidth % 8)
+        assertEquals(0, plan200.targetHeight % 8)
+        assertTrue(plan200.targetDensity in 160..560)
+        bridge.destroy()
+    }
+
+    @Test
+    fun `local dns vpn service constructs valid ipv4 udp dns response packet`() {
+        // Minimal 20-byte IPv4 + 8-byte UDP header + 4-byte query payload (total 32 bytes)
+        val req = ByteArray(32)
+        req[0] = 0x45.toByte()
+        req[9] = 17 // UDP
+        // Src IP: 10.111.222.1 -> Dst IP: 10.111.222.2
+        req[12] = 10; req[13] = 111; req[14] = 222.toByte(); req[15] = 1
+        req[16] = 10; req[17] = 111; req[18] = 222.toByte(); req[19] = 2
+        // UDP srcPort = 51234 (0xC822), dstPort = 53 (0x0035)
+        req[20] = 0xC8.toByte(); req[21] = 0x22
+        req[22] = 0x00; req[23] = 0x35
+
+        val dnsAnswerPayload = byteArrayOf(0x12, 0x34, 0x81.toByte(), 0x80.toByte(), 0x00, 0x01)
+        val resp = LocalDnsVpnService.buildIpv4UdpResponse(req, 20, dnsAnswerPayload)!!
+
+        assertEquals(28 + dnsAnswerPayload.size, resp.size)
+        // Swapped src IP (now 10.111.222.2) & dst IP (now 10.111.222.1)
+        assertEquals(2.toByte(), resp[15])
+        assertEquals(1.toByte(), resp[19])
+        // Swapped UDP srcPort = 53, dstPort = 51234
+        assertEquals(0x00.toByte(), resp[20])
+        assertEquals(0x35.toByte(), resp[21])
+        assertEquals(0xC8.toByte(), resp[22])
+        assertEquals(0x22.toByte(), resp[23])
+        // Non-zero IPv4 and UDP checksums
+        assertTrue((resp[10].toInt() != 0) || (resp[11].toInt() != 0))
+        assertTrue((resp[26].toInt() != 0) || (resp[27].toInt() != 0))
+        // Preserved DNS payload bytes
+        assertEquals(0x12.toByte(), resp[28])
+        assertEquals(0x34.toByte(), resp[29])
     }
 }

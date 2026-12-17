@@ -71,10 +71,12 @@ fun ElevatedPermissionsCard(
     status: PrivilegeStatusSnapshot,
     adbCommand: String,
     isRequestingRoot: Boolean,
+    isForceEscalating: Boolean = false,
     hasOverlayPermission: Boolean = false,
     hasDndAccess: Boolean = false,
     hasNotificationPermission: Boolean = true,
     onRequestRoot: () -> Unit,
+    onForceEscalatePrivileges: () -> Unit = onRequestRoot,
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
@@ -229,6 +231,31 @@ fun ElevatedPermissionsCard(
                         accent = tc.cpuAccent,
                         onClick = onRequestNotifications,
                         testTag = "perm_chip_notifications"
+                    )
+                }
+
+                Button(
+                    onClick = onForceEscalatePrivileges,
+                    enabled = !isForceEscalating && !isRequestingRoot,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tc.cpuAccent,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("force_escalate_privileges_button")
+                ) {
+                    Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isForceEscalating) {
+                            appText("جاري فحص وترقية كل الأدوات المتاحة...", "Escalating all available privileges...")
+                        } else {
+                            appText("تفعيل كل الصلاحيات المتاحة تلقائياً (Root / Shizuku)", "Force-Enable All Available Privileges")
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

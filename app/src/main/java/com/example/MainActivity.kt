@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -136,6 +137,20 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshNotificationPermissionState()
             }
 
+            val pendingVpnIntent by viewModel.pendingVpnConsentIntent.collectAsStateWithLifecycle()
+            val vpnConsentLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
+            }
+            LaunchedEffect(pendingVpnIntent) {
+                val intent = pendingVpnIntent
+                if (intent != null) {
+                    viewModel.clearPendingVpnConsentIntent()
+                    vpnConsentLauncher.launch(intent)
+                }
+            }
+
             // Apply Game Mode, Charge Booster, and real Max Display Refresh Rate (120Hz+) optimizations
             LaunchedEffect(
                 gameModeConfig.isActive,
@@ -213,6 +228,11 @@ class MainActivity : ComponentActivity() {
                         onOpenUsageAccessDirect = { viewModel.openUsageAccessDirect() },
                         onAutoUnlockWithBridge = { viewModel.autoUnlockRestrictedViaBridge() },
                         onDismiss = { viewModel.dismissRestrictedSettingsGuide() }
+                    )
+                    com.example.ui.components.SafeResolutionConfirmDialog(
+                        state = uiState.safeResolutionState,
+                        onConfirmKeep = { viewModel.confirmSafeDisplayResolution() },
+                        onRevertNow = { viewModel.resetDisplayResolutionToNative(autoExpired = false) }
                     )
                 }
             }
@@ -395,6 +415,7 @@ private fun SystemPulseAppShell(
                             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRequestRoot = { viewModel.requestRootAccess() },
+                            onForceEscalatePrivileges = { viewModel.forceEscalatePrivileges() },
                             onOpenRootManager = { viewModel.openRootManagerApp() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onOpenShizukuApp = { viewModel.openShizukuApp() },
@@ -447,6 +468,8 @@ private fun SystemPulseAppShell(
                             onRunSpeedTest = { viewModel.runInternetSpeedTest() },
                             onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
                             onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
+                            onToggleLocalDnsVpn = { viewModel.toggleLocalDnsVpn() },
+                            onConnectFastestDnsAuto = { viewModel.connectFastestDnsAuto() },
                             onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
                             onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
                             onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
@@ -558,6 +581,8 @@ private fun SystemPulseAppShell(
                             onRunSpeedTest = { viewModel.runInternetSpeedTest() },
                             onToggleWifiLowLatency = { viewModel.toggleWifiLowLatencyLock(it) },
                             onSelectWifiDns = { viewModel.selectWifiDnsPreset(it) },
+                            onToggleLocalDnsVpn = { viewModel.toggleLocalDnsVpn() },
+                            onConnectFastestDnsAuto = { viewModel.connectFastestDnsAuto() },
                             onOpenWifiPanel = { viewModel.openSystemWifiPanel() },
                             onOpenPrivateDnsSettings = { viewModel.openPrivateDnsSettings() },
                             onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },

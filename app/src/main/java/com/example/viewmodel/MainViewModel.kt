@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
@@ -18,6 +19,8 @@ import com.example.data.CleanScanResult
 import com.example.data.CpuBoostProfile
 import com.example.data.CpuSpeedBoostState
 import com.example.data.DiskBenchmarkResult
+import com.example.data.DnsShieldMode
+import com.example.data.DnsShieldState
 import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FpsMeterTracker
@@ -33,7 +36,9 @@ import com.example.data.ManagedAppInfo
 import com.example.data.OptimizationLogEntry
 import com.example.data.OverlayPositionPreset
 import com.example.data.PerformanceComponent
+import com.example.data.RootFailureReason
 import com.example.data.RootProcessItem
+import com.example.data.SafeResolutionState
 import com.example.data.SpeedTestState
 import com.example.data.SystemDisplayTuningState
 import com.example.data.SystemTelemetryEngine
@@ -45,10 +50,12 @@ import com.example.data.UpscaleTechMode
 import com.example.data.WifiDnsPreset
 import com.example.data.WifiHealthState
 import com.example.data.WifiOptimizerEngine
+import com.example.net.LocalDnsVpnService
 import com.example.overlay.FloatingGameHudService
 import com.example.thermal.ThermalMonitorService
 import com.example.thermal.ThermalNotificationHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +68,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 enum class ProcessFilter {
     ALL,
@@ -110,19 +118,27 @@ data class SystemPulseUiState(
     val fastAnimationsActive: Boolean = false,
     val isDiskBenchmarking: Boolean = false,
     val diskBenchmarkResult: DiskBenchmarkResult? = null,
-    val displayTuningState: SystemDisplayTuningState = SystemDisplayTuningState()
+    val displayTuningState: SystemDisplayTuningState = SystemDisplayTuningState(),
+    val dnsShieldState: DnsShieldState = DnsShieldState(),
+    val safeResolutionState: SafeResolutionState = SafeResolutionState(),
+    val isForceEscalating: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val engine = SystemTelemetryEngine(application)
-    private val wifiEngine = WifiOptimizerEngine(application, engine.rootAccessManager)
+    private val wifiEngine = WifiOptimizerEngine(application, engine.rootAccessManager, engine.privilegeBridge)
     private val batteryEngine = BatteryChargerEngine(application, engine.rootAccessManager)
     private val prefs = AppPreferencesRepository(application)
     private val fpsTracker = FpsMeterTracker(application)
 
     private val _uiState = MutableStateFlow(SystemPulseUiState())
     val uiState: StateFlow<SystemPulseUiState> = _uiState.asStateFlow()
+
+    private val _pendingVpnConsentIntent = MutableStateFlow<Intent?>(null)
+    val pendingVpnConsentIntent: StateFlow<Intent?> = _pendingVpnConsentIntent.asStateFlow()
+    private var pendingDnsPresetAfterConsent: WifiDnsPreset? = null
+    private var safeResolutionTimerJob: Job? = null
 
     val fpsStats: StateFlow<FpsLiveStats> = fpsTracker.stats
 
@@ -274,6 +290,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            LocalDnsVpnService.runtimeStatus.collect { vpnStatus ->
+                _uiState.update { state ->
+                    val privHost = state.wifiState.privateDnsHost
+                    val hasCustomPrivDns = !privHost.isNullOrBlank() && privHost != "تلقائي"
+                    val mode = when {
+                        vpnStatus.isRunning && hasCustomPrivDns -> DnsShieldMode.HYBRID_VPN_AND_PRIVATE
+                        vpnStatus.isRunning -> DnsShieldMode.LOCAL_VPN
+                        hasCustomPrivDns -> DnsShieldMode.PRIVILEGED_PRIVATE_DNS
+                        else -> DnsShieldMode.OFF
+                    }
+                    state.copy(
+                        dnsShieldState = state.dnsShieldState.copy(
+                            isVpnActive = vpnStatus.isRunning,
+                            activeMode = mode,
+                            selectedPreset = if (vpnStatus.isRunning) vpnStatus.preset else state.wifiState.selectedDnsPreset,
+                            activeDnsIp = if (vpnStatus.isRunning) vpnStatus.upstreamIp else state.wifiState.selectedDnsPreset.ipPrimary,
+                            activeDnsHostname = state.wifiState.selectedDnsPreset.hostname,
+                            resolvedQueriesCount = vpnStatus.queriesResolved
+                        )
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
             combine(
                 prefs.thermalAlertConfig,
                 prefs.gameModeConfig,
@@ -376,6 +417,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 _uiState.update {
+                    val hasCustomPrivDns = !wifiSnap.privateDnsHost.isNullOrBlank() && wifiSnap.privateDnsHost != "تلقائي"
+                    val vpnRunning = LocalDnsVpnService.runtimeStatus.value.isRunning
+                    val dnsMode = when {
+                        vpnRunning && hasCustomPrivDns -> DnsShieldMode.HYBRID_VPN_AND_PRIVATE
+                        vpnRunning -> DnsShieldMode.LOCAL_VPN
+                        hasCustomPrivDns -> DnsShieldMode.PRIVILEGED_PRIVATE_DNS
+                        else -> DnsShieldMode.OFF
+                    }
                     it.copy(
                         telemetry = snapshot,
                         hasUsageAccess = usageGranted,
@@ -383,6 +432,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         hasNotificationPermission = notifGranted,
                         thermalSeverity = severity,
                         wifiState = wifiSnap,
+                        dnsShieldState = it.dnsShieldState.copy(
+                            isVpnActive = vpnRunning,
+                            activeMode = dnsMode,
+                            selectedPreset = wifiSnap.selectedDnsPreset,
+                            activeDnsIp = if (vpnRunning) LocalDnsVpnService.runtimeStatus.value.upstreamIp else wifiSnap.selectedDnsPreset.ipPrimary,
+                            activeDnsHostname = wifiSnap.privateDnsHost ?: wifiSnap.selectedDnsPreset.hostname,
+                            resolvedQueriesCount = LocalDnsVpnService.runtimeStatus.value.queriesResolved
+                        ),
                         batteryChargerState = chargerSnap
                     )
                 }
@@ -1429,12 +1486,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applyProGraphicsProfileNow() {
         viewModelScope.launch {
             val gfx = gameGraphicsConfig.value
+            val isSuperResRequested = gfx.renderScalePercent > 100
+            val isShellReady = engine.privilegeBridge.isShellPrivileged()
+
+            if (isSuperResRequested && !isShellReady) {
+                val (outcome, _, receipt) = withContext(Dispatchers.IO) {
+                    engine.applyProGameGraphicsProfile(
+                        apps = _uiState.value.apps,
+                        protectedSet = latestProtected,
+                        restrictedSet = latestRestricted,
+                        graphicsConfig = gfx.copy(renderScalePercent = 100, upscaleTech = UpscaleTechMode.OFF),
+                        allowGlobalDisplayScale = false
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        lastBoostOutcome = outcome,
+                        lastExecutionReceipt = receipt,
+                        statusBannerMessage = "مُدبّل الدقة يتطلب تفعيل Shizuku بدون كمبيوتر أولاً (تم تطبيق تنظيف الرام فقط لسلامة الشاشة)"
+                    )
+                }
+                return@launch
+            }
+
+            if (isSuperResRequested) {
+                val plan = withContext(Dispatchers.IO) {
+                    engine.privilegeBridge.buildSafeDisplayScalePlan(gfx.renderScalePercent)
+                }
+                val (outcome, prevGov, receipt) = withContext(Dispatchers.IO) {
+                    engine.applyProGameGraphicsProfile(
+                        apps = _uiState.value.apps,
+                        protectedSet = latestProtected,
+                        restrictedSet = latestRestricted,
+                        graphicsConfig = gfx,
+                        allowGlobalDisplayScale = true
+                    )
+                }
+                if (!prevGov.isNullOrBlank() && antiLagConfig.value.savedOriginalGovernor.isBlank()) {
+                    prefs.setSavedOriginalGovernor(prevGov)
+                }
+                val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+                safeResolutionTimerJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        telemetry = snapshot,
+                        lastBoostOutcome = outcome,
+                        lastExecutionReceipt = receipt,
+                        safeResolutionState = SafeResolutionState(
+                            isAwaitingConfirmation = true,
+                            requestedScalePercent = gfx.renderScalePercent,
+                            appliedEffectivePercent = (plan.safeGlobalFactor * 100f).roundToInt(),
+                            countdownSecondsRemaining = 10,
+                            isGlobalDisplayScaled = true,
+                            nativeDimensionsLabel = "${plan.nativeWidth}×${plan.nativeHeight}",
+                            previewDimensionsLabel = "${plan.targetWidth}×${plan.targetHeight}"
+                        ),
+                        statusBannerMessage = "تم تطبيق الدقة الآمنة (${plan.targetWidth}×${plan.targetHeight}) — أكّد خلال 10 ثوانٍ أو ستعود الأصلية تلقائياً"
+                    )
+                }
+                safeResolutionTimerJob = viewModelScope.launch {
+                    for (sec in 9 downTo 0) {
+                        delay(1000L)
+                        if (!_uiState.value.safeResolutionState.isAwaitingConfirmation) return@launch
+                        if (sec > 0) {
+                            _uiState.update { state ->
+                                state.copy(
+                                    safeResolutionState = state.safeResolutionState.copy(
+                                        countdownSecondsRemaining = sec
+                                    )
+                                )
+                            }
+                        } else {
+                            resetDisplayResolutionToNative(autoExpired = true)
+                        }
+                    }
+                }
+                appendOptimizationLog(
+                    title = "تحسين الرسوميات ومُدبّل الدقة الآمن",
+                    detail = "${plan.targetWidth}×${plan.targetHeight} (آمن ${gfx.renderScalePercent}%)",
+                    freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
+                )
+                return@launch
+            }
+
+            safeResolutionTimerJob?.cancel()
             val (outcome, prevGov, receipt) = withContext(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = _uiState.value.apps,
                     protectedSet = latestProtected,
                     restrictedSet = latestRestricted,
-                    graphicsConfig = gfx
+                    graphicsConfig = gfx,
+                    allowGlobalDisplayScale = false
                 )
             }
             if (!prevGov.isNullOrBlank() && antiLagConfig.value.savedOriginalGovernor.isBlank()) {
@@ -1446,8 +1588,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     telemetry = snapshot,
                     lastBoostOutcome = outcome,
                     lastExecutionReceipt = receipt,
+                    safeResolutionState = SafeResolutionState(
+                        appliedEffectivePercent = gfx.renderScalePercent
+                    ),
                     statusBannerMessage = if (receipt.skippedReason == null) {
-                        "تم تطبيق ${gfx.upscaleTech.label} + ${gfx.frameGenLevel.label} وتفريغ ${outcome.trimmedProcessCount} عملية"
+                        "تم تطبيق ${gfx.upscaleTech.label} + ${gfx.frameGenLevel.label} بأمان وتفريغ ${outcome.trimmedProcessCount} عملية"
                     } else {
                         "تم تفريغ ${outcome.trimmedProcessCount} عملية • ${receipt.skippedReason}"
                     }
@@ -1461,17 +1606,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetDisplayResolutionToNative() {
+    fun confirmSafeDisplayResolution() {
+        safeResolutionTimerJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                safeResolutionState = state.safeResolutionState.copy(
+                    isAwaitingConfirmation = false,
+                    countdownSecondsRemaining = 0
+                ),
+                statusBannerMessage = "تم تأكيد الدقة الآمنة (${state.safeResolutionState.previewDimensionsLabel}) — يمكنك الاستعادة بضغطة واحدة في أي وقت"
+            )
+        }
+    }
+
+    fun resetDisplayResolutionToNative(autoExpired: Boolean = false) {
+        safeResolutionTimerJob?.cancel()
         viewModelScope.launch {
+            _uiState.update {
+                it.copy(safeResolutionState = it.safeResolutionState.copy(isReverting = true))
+            }
             prefs.setUpscaleTech(UpscaleTechMode.OFF)
             prefs.setRenderScalePercent(100)
             val ok = withContext(Dispatchers.IO) { engine.resetDisplayResolution() }
             _uiState.update {
                 it.copy(
-                    statusBannerMessage = if (ok) {
-                        "تم إرجاع دقة الشاشة والتردد للوضع الأصلي (100%)"
-                    } else {
-                        "تم تعيين الدقة إلى 100% داخل التطبيق"
+                    safeResolutionState = SafeResolutionState(),
+                    statusBannerMessage = when {
+                        autoExpired -> "انتهى وقت التأكيد (10 ثوانٍ) — تمت استعادة دقة الشاشة الأصلية تلقائياً لحماية الجهاز"
+                        ok -> "تم إرجاع دقة الشاشة والتردد للوضع الأصلي (100%)"
+                        else -> "تم تعيين الدقة إلى 100% داخل التطبيق"
                     }
                 )
             }
@@ -1608,33 +1771,170 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setWifiDnsPreset(preset)
             latestWifiDnsPreset = preset
-            val appliedRoot = if (engine.isRootGranted()) {
+            val appliedPriv = if (engine.privilegeBridge.isShellPrivileged()) {
                 withContext(Dispatchers.IO) {
-                    engine.rootAccessManager.optimizeWifiKernelRoot(preset.hostname)
+                    wifiEngine.applyPrivilegedPrivateDns(preset)
                 }
             } else false
+            if (LocalDnsVpnService.runtimeStatus.value.isRunning) {
+                LocalDnsVpnService.start(getApplication(), preset)
+            }
             _uiState.update {
                 it.copy(
                     wifiState = it.wifiState.copy(selectedDnsPreset = preset),
-                    statusBannerMessage = if (appliedRoot) {
-                        "تم تطبيق DNS ${preset.badge} بالروت مباشرة"
-                    } else {
-                        "تم اختيار ${preset.title} — اضغط «إعداد Private DNS» لتفعيله على مستوى النظام"
+                    dnsShieldState = it.dnsShieldState.copy(
+                        selectedPreset = preset,
+                        activeDnsIp = preset.ipPrimary,
+                        activeDnsHostname = preset.hostname
+                    ),
+                    statusBannerMessage = when {
+                        LocalDnsVpnService.runtimeStatus.value.isRunning ->
+                            "تم تحويل VPN الـ DNS المحلي مباشرة إلى ${preset.badge} (${preset.ipPrimary})"
+                        appliedPriv ->
+                            "تم تطبيق Private DNS (${preset.badge}) على النظام تلقائياً"
+                        else ->
+                            "تم اختيار ${preset.title} — اضغط «تشغيل مسرّع DNS» لتفعيله فوراً بدون روت"
                     }
                 )
             }
         }
     }
 
+    fun clearPendingVpnConsentIntent() {
+        _pendingVpnConsentIntent.value = null
+    }
+
+    fun onVpnConsentResult(granted: Boolean) {
+        _pendingVpnConsentIntent.value = null
+        val targetPreset = pendingDnsPresetAfterConsent ?: latestWifiDnsPreset
+        pendingDnsPresetAfterConsent = null
+        if (granted) {
+            LocalDnsVpnService.start(getApplication(), targetPreset)
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "تم تشغيل شبكة VPN المحلية للـ DNS (${targetPreset.badge}: ${targetPreset.ipPrimary})"
+                )
+            }
+            appendOptimizationLog(
+                title = "مسرّع DNS المحلي (VPN)",
+                detail = "${targetPreset.badge} • ${targetPreset.ipPrimary}",
+                freedBytes = 0L
+            )
+        } else {
+            _uiState.update {
+                it.copy(statusBannerMessage = "تم إلغاء إذن الـ VPN المحلي — يمكنك المحاولة مرة أخرى لتسريع الـ DNS")
+            }
+        }
+    }
+
+    fun toggleLocalDnsVpn(presetOverride: WifiDnsPreset? = null) {
+        val isRunning = LocalDnsVpnService.runtimeStatus.value.isRunning
+        if (isRunning && presetOverride == null) {
+            stopLocalDnsVpn()
+            return
+        }
+        viewModelScope.launch {
+            val target = presetOverride ?: latestWifiDnsPreset
+            prefs.setWifiDnsPreset(target)
+            latestWifiDnsPreset = target
+            val privApplied = if (engine.privilegeBridge.isShellPrivileged()) {
+                withContext(Dispatchers.IO) { wifiEngine.applyPrivilegedPrivateDns(target) }
+            } else false
+
+            val prepareIntent = runCatching { VpnService.prepare(getApplication()) }.getOrNull()
+            if (prepareIntent != null) {
+                pendingDnsPresetAfterConsent = target
+                _pendingVpnConsentIntent.value = prepareIntent
+                return@launch
+            }
+
+            LocalDnsVpnService.start(getApplication(), target)
+            val measuredMs = withContext(Dispatchers.IO) {
+                wifiEngine.measureSingleDnsLatencyMs(target)
+            }
+            _uiState.update {
+                it.copy(
+                    dnsShieldState = it.dnsShieldState.copy(
+                        isVpnActive = true,
+                        selectedPreset = target,
+                        activeDnsIp = target.ipPrimary,
+                        activeDnsHostname = target.hostname,
+                        measuredDnsLatencyMs = measuredMs
+                    ),
+                    statusBannerMessage = buildString {
+                        append("تم تفعيل مسرّع DNS المحلي (${target.badge}: ${target.ipPrimary})")
+                        if (measuredMs != null) append(" • ${measuredMs}ms")
+                        if (privApplied) append(" + Private DNS")
+                    }
+                )
+            }
+            appendOptimizationLog(
+                title = "مسرّع DNS المحلي (${target.badge})",
+                detail = "${target.ipPrimary}${measuredMs?.let { " • ${it}ms" } ?: ""}",
+                freedBytes = 0L
+            )
+        }
+    }
+
+    fun stopLocalDnsVpn() {
+        LocalDnsVpnService.stop(getApplication())
+        _uiState.update {
+            it.copy(
+                dnsShieldState = it.dnsShieldState.copy(isVpnActive = false),
+                statusBannerMessage = "تم إيقاف شبكة VPN المحلية للـ DNS"
+            )
+        }
+    }
+
+    fun connectFastestDnsAuto() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(wifiState = it.wifiState.copy(isDiagnosing = true))
+            }
+            val benchmarks = withContext(Dispatchers.IO) {
+                wifiEngine.benchmarkAllDnsPresets()
+            }
+            val fastest = benchmarks.firstOrNull { it.isFastest }?.preset ?: latestWifiDnsPreset
+            prefs.setWifiDnsPreset(fastest)
+            latestWifiDnsPreset = fastest
+            _uiState.update {
+                it.copy(
+                    wifiState = it.wifiState.copy(
+                        isDiagnosing = false,
+                        dnsBenchmarks = benchmarks,
+                        selectedDnsPreset = fastest
+                    )
+                )
+            }
+            toggleLocalDnsVpn(presetOverride = fastest)
+        }
+    }
+
     fun openSystemWifiPanel() = wifiEngine.openSystemWifiPanel()
 
     fun openPrivateDnsSettings() {
-        val preset = latestWifiDnsPreset
-        wifiEngine.copyAndOpenPrivateDnsSettings(preset)
-        _uiState.update {
-            it.copy(
-                statusBannerMessage = "تم نسخ ${preset.hostname} — اختر Private DNS ثم الصق العنوان"
-            )
+        viewModelScope.launch {
+            val preset = latestWifiDnsPreset
+            val appliedPriv = if (engine.privilegeBridge.isShellPrivileged()) {
+                withContext(Dispatchers.IO) {
+                    wifiEngine.applyPrivilegedPrivateDns(preset)
+                }
+            } else false
+            if (appliedPriv) {
+                _uiState.update {
+                    it.copy(
+                        wifiState = it.wifiState.copy(privateDnsHost = preset.hostname),
+                        statusBannerMessage = "تم ضبط Private DNS (${preset.hostname}) تلقائياً عبر Shizuku/Root!"
+                    )
+                }
+            } else {
+                wifiEngine.copyAndOpenPrivateDnsSettings(preset)
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "تم نسخ ${preset.hostname} — اختر Private DNS ثم الصقه (أو فعّل مسرّع DNS VPN هنا مباشرة)"
+                    )
+                }
+            }
         }
     }
 
@@ -1849,6 +2149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        safeResolutionTimerJob?.cancel()
         wifiEngine.setLowLatencyWifiLock(false)
         engine.privilegeBridge.destroy()
         fpsTracker.stop()
@@ -1949,6 +2250,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(statusBannerMessage = "فعّل Shizuku (بدون كمبيوتر) لتسريع حركات النظام 0.5x")
                 }
+            }
+        }
+    }
+
+    fun forceEscalatePrivileges() {
+        if (_uiState.value.isForceEscalating) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isForceEscalating = true, isRequestingRoot = true) }
+
+            val rootGrantedNow = withContext(Dispatchers.IO) {
+                val res = engine.requestRootAccess()
+                prefs.setRootWasGranted(res)
+                res
+            }
+
+            var privSnap = engine.privilegeBridge.refreshStatus()
+            if (!privSnap.isShizukuPermissionGranted && privSnap.isShizukuBinderAlive) {
+                engine.privilegeBridge.requestShizukuPermission()
+            }
+
+            val unlockedSteps = mutableListOf<String>()
+            if (rootGrantedNow || (privSnap.isShizukuBinderAlive && privSnap.isShizukuPermissionGranted)) {
+                withContext(Dispatchers.IO) {
+                    if (engine.privilegeBridge.unlockRestrictedSettingsPrivileged()) {
+                        unlockedSteps.add("أذونات الاستخدام والإعدادات")
+                    }
+                    if (engine.privilegeBridge.enableFreeformSupport()) {
+                        unlockedSteps.add("النوافذ الحرة Freeform")
+                    }
+                    wifiEngine.applyPrivilegedPrivateDns(latestWifiDnsPreset)
+                }
+            }
+
+            val procs = if (rootGrantedNow) {
+                withContext(Dispatchers.IO) { engine.readRootProcesses() }
+            } else emptyList()
+
+            privSnap = engine.privilegeBridge.refreshStatus()
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+
+            val msg = when {
+                rootGrantedNow ->
+                    "تم فتح الروت (${privSnap.detectedRootManagerLabel.ifBlank { "SU" }}) وتفعيل: ${unlockedSteps.ifEmpty { listOf("النواة") }.joinToString(" + ")}"
+                privSnap.isShizukuBinderAlive && privSnap.isShizukuPermissionGranted ->
+                    "يعمل الآن بجسر Shizuku UID 2000 بدون كمبيوتر وتم تفعيل: ${unlockedSteps.ifEmpty { listOf("التحكم العميق") }.joinToString(" + ")}"
+                privSnap.isShizukuBinderAlive ->
+                    "نافذة موافقة Shizuku مفتوحة — اضغط «السماح دائماً» ليتم فك جميع الأقفال تلقائياً"
+                privSnap.rootFailureReason == RootFailureReason.NO_SU_BINARY ->
+                    "الهاتف بدون روت بالنظام (حجم التطبيق لا يضيف روت) — فعّل Shizuku بدون كمبيوتر بالأعلى أو استخدم VPN الـ DNS والرام الآن"
+                else ->
+                    privSnap.rootDiagnosticMessageAr.ifBlank { "فعّل Shizuku أو افتح مدير الروت لمنح الإذن" }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isForceEscalating = false,
+                    isRequestingRoot = false,
+                    telemetry = snapshot,
+                    privilegeStatus = privSnap,
+                    rootProcesses = procs,
+                    hasUsageAccess = engine.hasUsageStatsPermission(),
+                    statusBannerMessage = msg
+                )
+            }
+            if (rootGrantedNow || (privSnap.isShizukuBinderAlive && privSnap.isShizukuPermissionGranted)) {
+                appendOptimizationLog("ترقية الصلاحيات التلقائية", msg, 0L)
             }
         }
     }

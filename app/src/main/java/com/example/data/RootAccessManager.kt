@@ -27,6 +27,7 @@ data class RootProbeDiagnostics(
     val managerType: RootManagerType,
     val managerPackage: String?,
     val isGranted: Boolean,
+    val failureCode: RootFailureReason,
     val failureReasonAr: String,
     val failureReasonEn: String
 )
@@ -67,18 +68,25 @@ class RootAccessManager {
         "/sbin/su",
         "/system/bin/su",
         "/system/xbin/su",
+        "/product/bin/su",
+        "/vendor/bin/su",
+        "/vendor/xbin/su",
+        "/apex/com.android.runtime/bin/su",
         "/su/bin/su",
         "/magisk/.core/bin/su",
         "/data/adb/ksu/bin/su",
         "/data/adb/ap/bin/su",
         "/data/adb/magisk/su",
         "/data/local/xbin/su",
-        "/data/local/bin/su",
-        "/vendor/bin/su"
+        "/data/local/bin/su"
     )
 
     @Volatile
     var rootGranted: Boolean = false
+        private set
+
+    @Volatile
+    var lastFailureCode: RootFailureReason = RootFailureReason.NONE
         private set
 
     @Volatile
@@ -98,6 +106,7 @@ class RootAccessManager {
         val pathEnv = System.getenv("PATH")
         if (!pathEnv.isNullOrBlank()) {
             for (dir in pathEnv.split(":")) {
+                if (dir == "/bin" || dir.startsWith("/usr/")) continue
                 val candidate = File(dir, "su")
                 if (runCatching { candidate.exists() && candidate.canExecute() }.getOrDefault(false)) {
                     return candidate.absolutePath
@@ -106,8 +115,9 @@ class RootAccessManager {
         }
         // Fallback via shell lookup for hidden/namespace-mounted su binaries
         val whichOut = execStandardCommand("command -v su 2>/dev/null || which su 2>/dev/null", 700L)?.trim()
-        if (!whichOut.isNullOrBlank() && whichOut.startsWith("/")) {
-            return whichOut.lineSequence().firstOrNull()?.trim()
+        val firstWhich = whichOut?.lineSequence()?.firstOrNull()?.trim()
+        if (!firstWhich.isNullOrBlank() && firstWhich.startsWith("/") && firstWhich != "/bin/su" && !firstWhich.startsWith("/usr/")) {
+            return firstWhich
         }
         return null
     }
@@ -159,26 +169,37 @@ class RootAccessManager {
         val suBin = findSuBinary()
         val (mgrType, mgrPkg) = detectInstalledRootManager(context)
         val granted = rootGranted
+        val hasRootInfrastructure = suBin != null || mgrType != RootManagerType.NONE
+        val failureCode = when {
+            granted -> RootFailureReason.NONE
+            !hasRootInfrastructure -> RootFailureReason.NO_SU_BINARY
+            lastFailureCode == RootFailureReason.PROMPT_DENIED_OR_TIMEOUT -> RootFailureReason.PROMPT_DENIED_OR_TIMEOUT
+            mgrType == RootManagerType.KERNELSU || mgrType == RootManagerType.KERNELSU_NEXT || mgrType == RootManagerType.APATCH ->
+                RootFailureReason.MANAGER_ALLOWLIST_REQUIRED
+            else -> lastFailureCode
+        }
         val (reasonAr, reasonEn) = when {
             granted -> "صلاحية الروت مفعّلة وتعمل بالكامل" to "Root (uid=0) granted and active"
-            lastFailureReasonAr.isNotBlank() -> lastFailureReasonAr to lastFailureReasonEn
+            !hasRootInfrastructure ->
+                "جهازك غير مروت (لا يوجد ملف su أو Magisk/KernelSU بالنظام) — وحجم التطبيق لا يمنح الروت. استخدم Shizuku و DNS المحلي بدون كمبيوتر" to
+                    "Device is not rooted (no su binary or Magisk/KernelSU found; APK size cannot grant OS root). Use No-PC Shizuku & Local DNS VPN instead"
+            lastFailureReasonAr.isNotBlank() && lastFailureCode != RootFailureReason.NO_SU_BINARY ->
+                lastFailureReasonAr to lastFailureReasonEn
             mgrType == RootManagerType.KERNELSU || mgrType == RootManagerType.KERNELSU_NEXT || mgrType == RootManagerType.APATCH ->
                 "تم رصد ${mgrType.labelAr} — افتحه ومنح صلاحية Superuser لتطبيق A Manager" to
                     "${mgrType.labelEn} detected — open it and allow Superuser for A Manager"
             mgrType == RootManagerType.MAGISK ->
                 "تم رصد Magisk — اضغط «منح روت» ثم وافق على نافذة الصلاحية" to
                     "Magisk detected — tap Grant su and approve the Superuser prompt"
-            suBin != null ->
-                "تم العثور على $suBin — اضغط لمنح الصلاحية" to "Found $suBin — tap to grant"
             else ->
-                "لا يوجد روت على النظام — استخدم Shizuku (بدون كمبيوتر)" to
-                    "No root binary or manager detected — use No-PC Shizuku instead"
+                "تم العثور على $suBin — اضغط لمنح الصلاحية" to "Found $suBin — tap to grant"
         }
         return RootProbeDiagnostics(
             suBinaryPath = suBin,
             managerType = mgrType,
             managerPackage = mgrPkg,
             isGranted = granted,
+            failureCode = failureCode,
             failureReasonAr = reasonAr,
             failureReasonEn = reasonEn
         )
@@ -187,17 +208,37 @@ class RootAccessManager {
     /**
      * Interactive root request with 15s timeout so user has ample time to approve
      * Magisk / KernelSU / APatch prompts without premature cancellation.
+     * Distinguishes unrooted stock OS (`NO_SU_BINARY`) from actual user denial.
      */
-    fun requestRootAccess(): Boolean {
-        val output = execRootCommand("id", timeoutMs = 15_000L, tryMountMaster = false)
+    fun requestRootAccess(context: Context? = null): Boolean {
+        lastFailureCode = RootFailureReason.NONE
+        lastFailureReasonAr = ""
+        lastFailureReasonEn = ""
+        val output = execRootCommand("id", timeoutMs = 15_000L, tryMountMaster = true)
         val granted = output != null && output.contains("uid=0")
         rootGranted = granted
         if (granted) {
+            lastFailureCode = RootFailureReason.NONE
             lastFailureReasonAr = ""
             lastFailureReasonEn = ""
-        } else if (lastFailureReasonAr.isBlank()) {
-            lastFailureReasonAr = "تم رفض الطلب أو لم تتم تهيئة تطبيق الروت (Magisk / KernelSU / APatch) لهذا التطبيق"
-            lastFailureReasonEn = "Root prompt denied/timed out or app not allowlisted in Magisk/KernelSU/APatch"
+        } else {
+            val suFound = findSuBinary() != null
+            val mgr = context?.let { detectInstalledRootManager(it).first } ?: RootManagerType.NONE
+            if (!suFound && mgr == RootManagerType.NONE) {
+                lastFailureCode = RootFailureReason.NO_SU_BINARY
+                lastFailureReasonAr = "لا يوجد روت على النظام (ملف su غير موجود بنظام أندرويد، وزيادة حجم التطبيق لا تمنح روت). فعّل Shizuku بدون كمبيوتر!"
+                lastFailureReasonEn = "No su binary or Root manager on this ROM (APK size cannot create OS root). Use No-PC Shizuku instead!"
+            } else if (mgr == RootManagerType.KERNELSU || mgr == RootManagerType.KERNELSU_NEXT || mgr == RootManagerType.APATCH) {
+                lastFailureCode = RootFailureReason.MANAGER_ALLOWLIST_REQUIRED
+                if (lastFailureReasonAr.isBlank()) {
+                    lastFailureReasonAr = "افتح ${mgr.labelAr} واسمح لتطبيق A Manager بصلاحية Superuser"
+                    lastFailureReasonEn = "Open ${mgr.labelEn} and allow Superuser for A Manager"
+                }
+            } else if (lastFailureReasonAr.isBlank()) {
+                lastFailureCode = RootFailureReason.PROMPT_DENIED_OR_TIMEOUT
+                lastFailureReasonAr = "تم رفض نافذة السوبر يوزر أو انتهى وقت الانتظار — افتح مدير الروت واسمح للتطبيق"
+                lastFailureReasonEn = "Superuser prompt denied or timed out — allow A Manager inside your Root app"
+            }
         }
         return granted
     }
@@ -206,7 +247,7 @@ class RootAccessManager {
      * Fast silent probe when root was previously granted.
      */
     fun silentCheckRootGranted(): Boolean {
-        val output = execRootCommand("id", timeoutMs = 1800L, tryMountMaster = false)
+        val output = execRootCommand("id", timeoutMs = 1800L, tryMountMaster = true)
         val granted = output != null && output.contains("uid=0")
         rootGranted = granted
         return granted
@@ -226,6 +267,7 @@ class RootAccessManager {
             "/sbin/su",
             "/system/bin/su",
             "/system/xbin/su",
+            "/product/bin/su",
             "/data/adb/ksu/bin/su",
             "/data/adb/ap/bin/su"
         ).distinct()
@@ -251,6 +293,7 @@ class RootAccessManager {
                     if (text.contains("Permission denied", ignoreCase = true) ||
                         text.contains("not allowed", ignoreCase = true)
                     ) {
+                        lastFailureCode = RootFailureReason.PROMPT_DENIED_OR_TIMEOUT
                         lastFailureReasonAr = "تم رفض صلاحية الروت من مدير السوبر يوزر — اسمح للتطبيق من إعدادات الروت"
                         lastFailureReasonEn = "Superuser denied permission — allow A Manager in your Root Manager"
                         return null
@@ -667,26 +710,88 @@ class RootAccessManager {
         return results.take(8)
     }
 
+    fun readDirectSysfsGpuMetrics(): Pair<String, Float?> {
+        return readGpuMetrics(useRoot = false)
+    }
+
     private fun readGpuMetrics(useRoot: Boolean): Pair<String, Float?> {
-        // Adreno kgsl busy percentage
+        // 1. Adreno kgsl gpu_busy_percentage
         val kgslBusy = readTextSmart("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", useRoot)
             ?.replace("%", "")?.trim()?.toFloatOrNull()
+        val kgslPair = readTextSmart("/sys/class/kgsl/kgsl-3d0/gpubusy", useRoot)
+            ?.trim()?.split(Regex("\\s+"))
+            ?.let { parts ->
+                val busy = parts.getOrNull(0)?.toDoubleOrNull()
+                val total = parts.getOrNull(1)?.toDoubleOrNull()
+                if (busy != null && total != null && total > 0.0) {
+                    ((busy / total) * 100.0).toFloat().coerceIn(0f, 100f)
+                } else null
+            }
         val kgslClock = readTextSmart("/sys/class/kgsl/kgsl-3d0/clock_mhz", useRoot)?.trim()?.toIntOrNull()
-        if (kgslBusy != null || kgslClock != null) {
+        val effectiveKgsl = (kgslBusy ?: kgslPair)?.coerceIn(0f, 100f)
+        if (effectiveKgsl != null || kgslClock != null) {
             val label = buildString {
                 append("Adreno GPU")
-                if (kgslClock != null) append(" • ${kgslClock} MHz")
+                if (kgslClock != null && kgslClock > 0) append(" • ${kgslClock} MHz")
             }
-            return label to kgslBusy
+            return label to effectiveKgsl
         }
 
-        // Mali utilization
-        val maliUtil = readTextSmart("/sys/class/misc/mali0/device/utilization", useRoot)?.trim()?.toFloatOrNull()
+        // 2. MediaTek Dimensity / Helio GED GPU utilization
+        val gedUtil = readTextSmart("/sys/kernel/ged/hal/gpu_utilization", useRoot)
+            ?.trim()?.split(Regex("[\\s,]+"))?.firstOrNull()?.toFloatOrNull()
+        if (gedUtil != null) {
+            return "MediaTek GPU" to gedUtil.coerceIn(0f, 100f)
+        }
+
+        // 3. ARM Mali / PowerVR utilization paths
+        val maliUtil = listOf(
+            "/sys/class/misc/mali0/device/utilization",
+            "/sys/kernel/gpu/gpu_busy",
+            "/proc/mali/utilization"
+        ).firstNotNullOfOrNull { path ->
+            readTextSmart(path, useRoot)?.replace("%", "")?.trim()?.toFloatOrNull()
+        }
         if (maliUtil != null) {
             return "ARM Mali GPU" to maliUtil.coerceIn(0f, 100f)
         }
 
-        return if (useRoot) "GPU نشط (مدار تلقائياً)" to null else "يتطلب صلاحية روت للقراءة" to null
+        // 4. Devfreq GPU load scan (common on Pixel / Exynos / Tensor / newer Snapdragon)
+        if (useRoot) {
+            val devfreqOut = execRootCommand(
+                "for p in /sys/class/devfreq/*gpu* /sys/class/devfreq/*kgsl* /sys/class/devfreq/*mali* /sys/devices/platform/*.mali; do " +
+                    "[ -r \"\$p/load\" ] && echo \"LOAD=\$(cat \"\$p/load\" 2>/dev/null)\"; " +
+                    "[ -r \"\$p/utilization\" ] && echo \"UTIL=\$(cat \"\$p/utilization\" 2>/dev/null)\"; " +
+                    "[ -r \"\$p/cur_freq\" ] && echo \"FREQ=\$(cat \"\$p/cur_freq\" 2>/dev/null)\"; " +
+                    "done",
+                timeoutMs = 1200L
+            )
+            var devLoad: Float? = null
+            var devFreqHz: Long? = null
+            devfreqOut?.lineSequence()?.forEach { line ->
+                when {
+                    line.startsWith("LOAD=") -> {
+                        val raw = line.removePrefix("LOAD=").substringBefore("@").replace("%", "").trim().toFloatOrNull()
+                        if (raw != null && devLoad == null) devLoad = raw.coerceIn(0f, 100f)
+                    }
+                    line.startsWith("UTIL=") -> {
+                        val raw = line.removePrefix("UTIL=").replace("%", "").trim().toFloatOrNull()
+                        if (raw != null && devLoad == null) devLoad = raw.coerceIn(0f, 100f)
+                    }
+                    line.startsWith("FREQ=") -> {
+                        val raw = line.removePrefix("FREQ=").trim().toLongOrNull()
+                        if (raw != null && raw > 0L && devFreqHz == null) devFreqHz = raw
+                    }
+                }
+            }
+            if (devLoad != null || devFreqHz != null) {
+                val mhz = devFreqHz?.let { if (it > 1_000_000L) (it / 1_000_000L).toInt() else (it / 1000L).toInt() }
+                val label = if (mhz != null && mhz > 0) "GPU • $mhz MHz" else "Devfreq GPU"
+                return label to devLoad
+            }
+        }
+
+        return if (useRoot) "GPU نشط (مستشعر الحمل غير مكشوف)" to null else "يتطلب Shizuku أو Root لقراءة GPU" to null
     }
 
     private fun readTextSmart(path: String, allowRoot: Boolean): String? {

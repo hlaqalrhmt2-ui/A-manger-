@@ -59,7 +59,7 @@ class SystemTelemetryEngine(private val context: Context) {
     private var peakBatteryTemp = 0f
 
     fun requestRootAccess(): Boolean {
-        val granted = rootManager.requestRootAccess()
+        val granted = rootManager.requestRootAccess(context)
         cachedRootHardware = rootManager.readDeepHardwareSnapshot()
         privilegeBridge.refreshStatus()
         return granted
@@ -151,7 +151,8 @@ class SystemTelemetryEngine(private val context: Context) {
         restrictedSet: Set<String>,
         graphicsConfig: GameGraphicsConfig,
         targetGamePackage: String? = null,
-        isGameAlreadyForeground: Boolean = false
+        isGameAlreadyForeground: Boolean = false,
+        allowGlobalDisplayScale: Boolean = false
     ): Triple<BoostOutcome, String?, ExecutionReceipt> {
         val steps = mutableListOf<String>()
         val detectedFg = detectForegroundPackage()
@@ -187,7 +188,8 @@ class SystemTelemetryEngine(private val context: Context) {
                 targetFps = targetFps,
                 performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF,
                 lockMaxRefresh = graphicsConfig.motionTraceBoostEnabled || graphicsConfig.frameGenLevel == FrameGenLevel.X3_ULTRA,
-                allowDisruptiveOverlayAndModeChange = !isGameAlreadyForeground
+                allowDisruptiveOverlayAndModeChange = !isGameAlreadyForeground,
+                allowGlobalDisplayScale = allowGlobalDisplayScale
             )
             if (applied) {
                 steps.add(
@@ -338,8 +340,11 @@ class SystemTelemetryEngine(private val context: Context) {
         prevTxBytes = curTx
         prevNetTimeMs = nowMs
 
-        // GPU utilization: STRICTLY real hardware telemetry from Root/Shizuku (null when locked)
-        val realGpuPercent: Float? = (privSample?.gpuUsagePercent ?: cachedRootHardware.gpuUsagePercent)
+        // GPU utilization: REAL hardware telemetry from Root, Shizuku, or readable sysfs (null only when OS blocks all nodes)
+        val directGpu = if (privSample?.gpuUsagePercent == null && cachedRootHardware.gpuUsagePercent == null) {
+            rootManager.readDirectSysfsGpuMetrics()
+        } else null
+        val realGpuPercent: Float? = (privSample?.gpuUsagePercent ?: cachedRootHardware.gpuUsagePercent ?: directGpu?.second)
             ?.coerceIn(0f, 100f)
         if (realGpuPercent != null) {
             pushHistory(gpuHistoryBuffer, realGpuPercent)
@@ -402,8 +407,12 @@ class SystemTelemetryEngine(private val context: Context) {
         val specs = readFullComponentSpecs()
         val effectiveGovernor = privSample?.governor?.takeIf { it.isNotBlank() }
             ?: cachedRootHardware.cpuGovernor
+        val effectiveGpuLabel = privSample?.gpuLabel?.takeIf { it.isNotBlank() }
+            ?: directGpu?.first?.takeIf { it.isNotBlank() && realGpuPercent != null }
+            ?: cachedRootHardware.gpuModelOrStatus
         val effectiveRootSnapshot = cachedRootHardware.copy(
             cpuGovernor = effectiveGovernor,
+            gpuModelOrStatus = effectiveGpuLabel,
             gpuUsagePercent = realGpuPercent ?: cachedRootHardware.gpuUsagePercent,
             thermalZones = combinedZones
         )

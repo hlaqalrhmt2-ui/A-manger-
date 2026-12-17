@@ -16,8 +16,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,10 +68,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,9 +83,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.AntiLagConfig
 import com.example.data.FpsLiveStats
@@ -105,6 +107,7 @@ import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class ForegroundKind {
@@ -756,9 +759,9 @@ fun SideMiniToolsDockOverlay(
     onOpenDeviceStatusPopup: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var expanded by remember { mutableStateOf(false) }
     var customizingApps by remember { mutableStateOf(false) }
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
     val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else Color(0xFF3DDC84)
 
     LaunchedEffect(expanded) {
@@ -1131,30 +1134,62 @@ fun SideMiniToolsDockOverlay(
             }
         }
 
-        // Ultra-Slim Glowing Edge Handle Line ("خط صغير على الحافة - اسحبه للداخل")
+        // Sleek Glowing Green Edge Handle Line ("سحب للداخل للفتح وسحب للأعلى والأسفل للتحريك")
+        var accumDx by remember { mutableFloatStateOf(0f) }
+        var accumDy by remember { mutableFloatStateOf(0f) }
+        var axisLock by remember { mutableIntStateOf(0) } // 0 = undecided, 1 = horizontal, 2 = vertical
+        var swipeHandled by remember { mutableStateOf(false) }
+
         Box(
             modifier = Modifier
-                .width(if (expanded) 20.dp else 16.dp)
-                .height(84.dp)
-                .pointerInput(isPinned) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        change.consume()
-                        if (!isPinned) {
-                            onDragY(dragAmount)
-                        }
-                    }
-                }
-                .pointerInput(expanded) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { swipeAccum = 0f },
-                        onHorizontalDrag = { change, dragAmount ->
+                .minimumInteractiveComponentSize()
+                .width(if (expanded) 32.dp else 48.dp)
+                .height(96.dp)
+                .pointerInput(expanded, isRtl) {
+                    detectDragGestures(
+                        onDragStart = {
+                            accumDx = 0f
+                            accumDy = 0f
+                            axisLock = 0
+                            swipeHandled = false
+                        },
+                        onDragCancel = {
+                            accumDx = 0f
+                            accumDy = 0f
+                            axisLock = 0
+                            swipeHandled = false
+                        },
+                        onDragEnd = {
+                            accumDx = 0f
+                            accumDy = 0f
+                            axisLock = 0
+                            swipeHandled = false
+                        },
+                        onDrag = { change, dragAmount ->
                             change.consume()
-                            swipeAccum += dragAmount
-                            if (!expanded && kotlin.math.abs(swipeAccum) > 14f) {
-                                expanded = true
-                            } else if (expanded && kotlin.math.abs(swipeAccum) > 22f) {
-                                customizingApps = false
-                                expanded = false
+                            accumDx += dragAmount.x
+                            accumDy += dragAmount.y
+                            if (axisLock == 0 && (abs(accumDx) > 8f || abs(accumDy) > 8f)) {
+                                axisLock = if (abs(accumDx) >= abs(accumDy)) 1 else 2
+                            }
+                            when (axisLock) {
+                                2 -> {
+                                    // Smoothly move bar up & down on screen edge
+                                    onDragY(dragAmount.y)
+                                }
+                                1 -> if (!swipeHandled) {
+                                    // Dock is anchored on END edge (Right in LTR -> inward < 0; Left in RTL -> inward > 0)
+                                    val inwardTriggered = if (isRtl) accumDx > 14f else accumDx < -14f
+                                    val outwardTriggered = if (isRtl) accumDx < -16f else accumDx > 16f
+                                    if (!expanded && (inwardTriggered || abs(accumDx) > 28f)) {
+                                        expanded = true
+                                        swipeHandled = true
+                                    } else if (expanded && (outwardTriggered || abs(accumDx) > 28f)) {
+                                        customizingApps = false
+                                        expanded = false
+                                        swipeHandled = true
+                                    }
+                                }
                             }
                         }
                     )
@@ -1168,12 +1203,12 @@ fun SideMiniToolsDockOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 2.dp, bottomEnd = 2.dp),
-                color = accent.copy(alpha = if (expanded) 0.95f else 0.78f),
+                color = accent.copy(alpha = if (expanded) 0.96f else 0.84f),
                 shadowElevation = 6.dp,
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.6f)),
+                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.65f)),
                 modifier = Modifier
-                    .width(if (expanded) 8.dp else 5.5.dp)
-                    .height(if (expanded) 52.dp else 68.dp)
+                    .width(if (expanded) 8.dp else 6.dp)
+                    .height(if (expanded) 54.dp else 72.dp)
             ) {}
         }
     }

@@ -48,12 +48,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
 import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeStatusSnapshot
+import com.example.data.SafeResolutionState
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
 import com.example.ui.localization.appText
@@ -570,8 +574,12 @@ fun ProGraphicsAndFrameGenCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 2. Real Render Scaling & 2x Super-Resolution Multiplier
-            Text("ضبط ومُدبّل الدقة (65% للأداء — حتى 200% دقة مضاعفة)", style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+            // 2. Real Render Scaling & Safe Guarded Super-Resolution Multiplier
+            Text(
+                text = "ضبط ومُدبّل الدقة (65–100% آمن للألعاب • >100% مع استعادة 10ث)",
+                style = MaterialTheme.typography.labelMedium,
+                color = tc.mutedText
+            )
             val upscaleRows = UpscaleTechMode.entries.chunked(2)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 upscaleRows.forEach { rowModes ->
@@ -822,4 +830,91 @@ fun ProGraphicsAndFrameGenCard(
             }
         }
     }
+}
+
+@Composable
+fun SafeResolutionConfirmDialog(
+    state: SafeResolutionState,
+    onConfirmKeep: () -> Unit,
+    onRevertNow: () -> Unit
+) {
+    if (!state.isAwaitingConfirmation) return
+    val tc = LocalTelemetryColors.current
+    val remaining = state.countdownSecondsRemaining.coerceIn(0, 10)
+    val progress = (remaining / 10f).coerceIn(0f, 1f)
+
+    AlertDialog(
+        onDismissRequest = onRevertNow,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tc.batteryAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = tc.batteryAccent)
+                }
+                Text(
+                    text = appText("تأكيد الدقة الآمنة خلال ${remaining}ث", "Confirm Display Scale (${remaining}s)"),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = appText(
+                        "تم تطبيق دقة محمية (${state.previewDimensionsLabel}) مع حماية حدود الشاشة وأزرار النظام. إذا لم تؤكد خلال $remaining ثوانٍ ستعود الشاشة للدقة الأصلية تلقائياً:",
+                        "Bounded display scaling (${state.previewDimensionsLabel}) was applied. If you do not confirm within ${remaining}s, native resolution restores automatically:"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.mutedText
+                )
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = tc.batteryAccent,
+                    trackColor = tc.gridLine
+                )
+                if (state.nativeDimensionsLabel.isNotBlank()) {
+                    Text(
+                        text = "الأصلية: ${state.nativeDimensionsLabel} ← الجديدة: ${state.previewDimensionsLabel}",
+                        style = MonoMetricSmall,
+                        color = tc.cpuAccent
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmKeep,
+                colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("safe_res_confirm_button")
+            ) {
+                Text(appText("الاحتفاظ بالدقة", "Keep Scale"))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onRevertNow,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("safe_res_revert_button")
+            ) {
+                Text(appText("استعادة الأصلية فوراً ($remaining)", "Revert Now ($remaining)"))
+            }
+        }
+    )
 }
