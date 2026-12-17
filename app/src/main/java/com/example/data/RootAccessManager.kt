@@ -333,6 +333,47 @@ class RootAccessManager {
         return out?.contains("WIFI_CH_RESET_OK") == true
     }
 
+    data class BatterySysfsDetails(
+        val chargeFullMah: Int? = null,
+        val chargeFullDesignMah: Int? = null,
+        val cycleCount: Int? = null,
+        val technology: String? = null
+    )
+
+    fun readBatterySysfsDetails(): BatterySysfsDetails {
+        val fullRaw = listOf(
+            "/sys/class/power_supply/battery/charge_full",
+            "/sys/class/power_supply/bms/charge_full"
+        ).firstNotNullOfOrNull { readTextSmart(it, rootGranted)?.trim()?.toLongOrNull() }
+
+        val designRaw = listOf(
+            "/sys/class/power_supply/battery/charge_full_design",
+            "/sys/class/power_supply/bms/charge_full_design"
+        ).firstNotNullOfOrNull { readTextSmart(it, rootGranted)?.trim()?.toLongOrNull() }
+
+        val cyclesRaw = listOf(
+            "/sys/class/power_supply/battery/cycle_count",
+            "/sys/class/power_supply/bms/cycle_count"
+        ).firstNotNullOfOrNull { readTextSmart(it, rootGranted)?.trim()?.toIntOrNull() }
+
+        val tech = readTextSmart("/sys/class/power_supply/battery/technology", rootGranted)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+        fun normalizeMah(raw: Long?): Int? {
+            if (raw == null || raw <= 0L) return null
+            val mah = if (raw > 50_000L) (raw / 1000L).toInt() else raw.toInt()
+            return mah.takeIf { it in 500..25_000 }
+        }
+
+        return BatterySysfsDetails(
+            chargeFullMah = normalizeMah(fullRaw),
+            chargeFullDesignMah = normalizeMah(designRaw),
+            cycleCount = cyclesRaw?.takeIf { it in 0..10_000 },
+            technology = tech
+        )
+    }
+
     fun readChargerUsbPowerWatts(): Float? {
         // Check readable sysfs power_supply nodes (standard or root)
         val candidates = listOf(

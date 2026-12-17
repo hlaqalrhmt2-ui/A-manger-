@@ -42,15 +42,16 @@ class SystemTelemetryEngine(private val context: Context) {
     private var prevNetTimeMs = System.currentTimeMillis()
     private var tickCount = 0
     private var cachedRootHardware = RootHardwareSnapshot()
+    private var cachedPrivSample: ElevatedPrivilegeBridge.PrivilegedTelemetrySample? = null
     private var cachedComponentSpecs: DeviceComponentSpecs? = null
 
     private val cpuHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
-    private val cpuClockHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
+    private val cpuClockHistoryBuffer = ArrayDeque<Float>(30)
     private val ramHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
     private val batteryHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(100f) } }
     private val netHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
-    private val gpuHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(0f) } }
-    private val cpuTempHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(36f) } }
+    private val gpuHistoryBuffer = ArrayDeque<Float>(30)
+    private val cpuTempHistoryBuffer = ArrayDeque<Float>(30)
     private val batteryTempHistoryBuffer = ArrayDeque<Float>(30).apply { repeat(30) { add(30f) } }
     private var peakCpuTemp = 0f
     private var peakBatteryTemp = 0f
@@ -79,6 +80,19 @@ class SystemTelemetryEngine(private val context: Context) {
     }
 
     fun measureNetworkLatencyMs(): Int? = hardwareInspector.measureNetworkLatencyMs()
+
+    fun buildExecutionReceipt(
+        actionName: String,
+        executedSteps: List<String>,
+        skippedReason: String? = null
+    ): ExecutionReceipt {
+        return ExecutionReceipt(
+            actionName = actionName,
+            usedTier = privilegeBridge.status.value.activeTier,
+            executedSteps = executedSteps,
+            skippedReason = skippedReason
+        )
+    }
 
     fun applyAntiLagBoost(
         apps: List<ManagedAppInfo>,
@@ -131,16 +145,19 @@ class SystemTelemetryEngine(private val context: Context) {
         restrictedSet: Set<String>,
         graphicsConfig: GameGraphicsConfig,
         targetGamePackage: String? = null
-    ): Pair<BoostOutcome, String?> {
+    ): Triple<BoostOutcome, String?, ExecutionReceipt> {
+        val steps = mutableListOf<String>()
         val outcome = runSmartBoost(
             apps = apps,
             protectedSet = protectedSet,
             restrictedSet = restrictedSet,
             clearOwnCache = graphicsConfig.antiFrameDropShield
         )
+        steps.add("Mem Reduct (${outcome.trimmedProcessCount} proc)")
         runCatching {
             if (graphicsConfig.frameGenLevel != FrameGenLevel.OFF) {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                steps.add("Urgent Display Priority")
             }
         }
         val targetFps = if (graphicsConfig.motionTraceBoostEnabled) {
@@ -150,28 +167,44 @@ class SystemTelemetryEngine(private val context: Context) {
             ?: apps.firstOrNull { it.isGame && it.isActiveRecently }?.packageName
             ?: apps.firstOrNull { it.isGame }?.packageName
 
+        var skippedReason: String? = null
         if (privilegeBridge.isShellPrivileged()) {
-            privilegeBridge.applyRealGameIntervention(
+            val applied = privilegeBridge.applyRealGameIntervention(
                 packageName = gamePkg,
                 renderScalePercent = graphicsConfig.renderScalePercent,
                 targetFps = targetFps,
                 performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF,
                 lockMaxRefresh = graphicsConfig.motionTraceBoostEnabled || graphicsConfig.frameGenLevel == FrameGenLevel.X3_ULTRA
             )
+            if (applied) {
+                steps.add("Game Overlay (${graphicsConfig.renderScalePercent}% • ${targetFps}Hz)")
+            } else {
+                skippedReason = "Shell game_overlay partially unsupported on ROM"
+            }
+        } else {
+            skippedReason = "يتطلب Shizuku أو Root لضبط game_overlay والدقة (${graphicsConfig.renderScalePercent}%)"
         }
 
         var savedGov: String? = null
         if (rootManager.rootGranted) {
-            val (_, prev) = rootManager.applyProGraphicsAndFrameGenRoot(
+            val (govApplied, prev) = rootManager.applyProGraphicsAndFrameGenRoot(
                 frameGen = graphicsConfig.frameGenLevel,
                 upscale = graphicsConfig.upscaleTech,
                 antiFrameDrop = graphicsConfig.antiFrameDropShield,
                 touchBoost = graphicsConfig.touchBoostEnabled
             )
+            if (govApplied) {
+                steps.add("Kernel Governor (${graphicsConfig.frameGenLevel.badge})")
+            }
             savedGov = prev
             cachedRootHardware = rootManager.readDeepHardwareSnapshot()
         }
-        return outcome to savedGov
+        val receipt = buildExecutionReceipt(
+            actionName = "${graphicsConfig.frameGenLevel.badge} • ${graphicsConfig.upscaleTech.badge}",
+            executedSteps = steps,
+            skippedReason = skippedReason
+        )
+        return Triple(outcome, savedGov, receipt)
     }
 
     fun resetDisplayResolution(): Boolean {
@@ -233,13 +266,21 @@ class SystemTelemetryEngine(private val context: Context) {
         val ramPercent = ((ramUsed.toDouble() / ramTotal.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
 
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        val (rawCurMhz, rawMaxMhz, sysfsReadable) = readCoreFrequencies(cores)
-        val cpuPercent = readCpuUtilization(cores, rawCurMhz, rawMaxMhz, ramPercent)
-        val (coreCurMhz, coreMaxMhz) = if (sysfsReadable && rawCurMhz.any { it > 0 }) {
-            rawCurMhz to rawMaxMhz
-        } else {
-            generateDynamicCoreClocks(cores, cpuPercent)
+
+        if (tickCount % 2 == 0 || cachedPrivSample == null) {
+            cachedPrivSample = if (privilegeBridge.isShellPrivileged()) {
+                privilegeBridge.collectPrivilegedTelemetrySample(cores)
+            } else null
+            if (rootManager.rootGranted) {
+                cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+            }
         }
+        tickCount++
+
+        val privSample = cachedPrivSample
+        val (coreCurMhz, coreMaxMhz, sysfsReadable) = readCoreFrequencies(cores, privSample)
+        val hasRealClocks = coreCurMhz.any { it > 0 }
+        val cpuPercent = readCpuUtilization(cores, coreCurMhz, coreMaxMhz, ramPercent, privSample)
 
         val statFs = StatFs(Environment.getDataDirectory().path)
         val storageTotal = statFs.totalBytes.coerceAtLeast(1L)
@@ -281,36 +322,49 @@ class SystemTelemetryEngine(private val context: Context) {
         prevTxBytes = curTx
         prevNetTimeMs = nowMs
 
-        if (tickCount % 3 == 0) {
-            cachedRootHardware = rootManager.readDeepHardwareSnapshot()
+        // GPU utilization: STRICTLY real hardware telemetry from Root/Shizuku (null when locked)
+        val realGpuPercent: Float? = (privSample?.gpuUsagePercent ?: cachedRootHardware.gpuUsagePercent)
+            ?.coerceIn(0f, 100f)
+        if (realGpuPercent != null) {
+            pushHistory(gpuHistoryBuffer, realGpuPercent)
+        } else {
+            gpuHistoryBuffer.clear()
         }
-        tickCount++
 
-        val gpuPercent = (cachedRootHardware.gpuUsagePercent ?: (cpuPercent * 0.58f + 4f))
-            .coerceIn(2f, 100f)
-
-        val (cpuTempC, isCpuEstimated, cpuTempSource) = resolveCpuTemperature(
-            batteryTempCelsius = tempCelsius,
-            cpuPercent = cpuPercent,
-            thermalLevel = thermalLevel,
-            zones = cachedRootHardware.thermalZones,
-            isRoot = rootManager.rootGranted
+        // Thermal sensor: STRICTLY real SoC thermal zone readings from Root/Shizuku/sysfs (null when locked)
+        val combinedZones = when {
+            privSample != null && privSample.thermalZones.isNotEmpty() -> privSample.thermalZones
+            cachedRootHardware.thermalZones.isNotEmpty() -> cachedRootHardware.thermalZones
+            else -> readDirectSysfsThermalZones()
+        }
+        val (realCpuTemp, cpuTempSource) = resolveRealCpuTemperature(
+            zones = combinedZones,
+            usedTier = privSample?.usedTier ?: if (rootManager.rootGranted) PrivilegeTier.ROOT_SU else PrivilegeTier.STANDARD
         )
-        if (cpuTempC > peakCpuTemp) peakCpuTemp = cpuTempC
+        val hasRealThermal = realCpuTemp != null
+        if (realCpuTemp != null) {
+            if (realCpuTemp > peakCpuTemp) peakCpuTemp = realCpuTemp
+            pushHistory(cpuTempHistoryBuffer, realCpuTemp)
+        } else {
+            peakCpuTemp = 0f
+            cpuTempHistoryBuffer.clear()
+        }
         if (tempCelsius > peakBatteryTemp) peakBatteryTemp = tempCelsius
 
         val validCurClocks = coreCurMhz.filter { it > 0 }
-        val avgClockMhz = if (validCurClocks.isNotEmpty()) validCurClocks.average().roundToInt() else 2420
-        val peakCurMhz = if (validCurClocks.isNotEmpty()) validCurClocks.maxOrNull() ?: 2840 else 2840
-        val maxPossibleMhz = coreMaxMhz.filter { it > 0 }.maxOrNull() ?: 3200
+        val avgClockMhz = if (validCurClocks.isNotEmpty()) validCurClocks.average().roundToInt() else 0
+        val peakCurMhz = if (validCurClocks.isNotEmpty()) validCurClocks.maxOrNull() ?: 0 else 0
+        val maxPossibleMhz = coreMaxMhz.filter { it > 0 }.maxOrNull() ?: 0
 
         pushHistory(cpuHistoryBuffer, cpuPercent)
-        pushHistory(cpuClockHistoryBuffer, (peakCurMhz.takeIf { it > 0 } ?: avgClockMhz).toFloat())
+        if (hasRealClocks) {
+            pushHistory(cpuClockHistoryBuffer, (peakCurMhz.takeIf { it > 0 } ?: avgClockMhz).toFloat())
+        } else {
+            cpuClockHistoryBuffer.clear()
+        }
         pushHistory(ramHistoryBuffer, ramPercent)
         pushHistory(batteryHistoryBuffer, batteryPercent.toFloat())
         pushHistory(netHistoryBuffer, (rxKbps + txKbps).coerceAtMost(10000f))
-        pushHistory(gpuHistoryBuffer, gpuPercent)
-        pushHistory(cpuTempHistoryBuffer, cpuTempC)
         pushHistory(batteryTempHistoryBuffer, tempCelsius)
 
         val isLowRam = activityManager.isLowRamDevice
@@ -330,6 +384,13 @@ class SystemTelemetryEngine(private val context: Context) {
         )
 
         val specs = readFullComponentSpecs()
+        val effectiveGovernor = privSample?.governor?.takeIf { it.isNotBlank() }
+            ?: cachedRootHardware.cpuGovernor
+        val effectiveRootSnapshot = cachedRootHardware.copy(
+            cpuGovernor = effectiveGovernor,
+            gpuUsagePercent = realGpuPercent ?: cachedRootHardware.gpuUsagePercent,
+            thermalZones = combinedZones
+        )
 
         return TelemetrySnapshot(
             cpuUsagePercent = cpuPercent,
@@ -340,10 +401,10 @@ class SystemTelemetryEngine(private val context: Context) {
             cpuPeakCurrentMhz = peakCurMhz,
             cpuMaxPossibleMhz = maxPossibleMhz,
             cpuClockHistoryMhz = cpuClockHistoryBuffer.toList(),
-            cpuGovernorLabel = cachedRootHardware.cpuGovernor,
+            cpuGovernorLabel = effectiveGovernor,
             cpuCores = cores,
             cpuHardwareName = readSocName(),
-            cpuKernelProtected = !sysfsReadable,
+            cpuKernelProtected = !sysfsReadable && !hasRealClocks,
             ramUsedBytes = ramUsed,
             ramTotalBytes = ramTotal,
             ramAvailableBytes = ramAvail,
@@ -366,9 +427,13 @@ class SystemTelemetryEngine(private val context: Context) {
             networkRxKbps = rxKbps,
             networkTxKbps = txKbps,
             networkHistory = netHistoryBuffer.toList(),
+            gpuUsagePercent = realGpuPercent,
             gpuHistory = gpuHistoryBuffer.toList(),
-            cpuTempCelsius = cpuTempC,
-            isCpuTempEstimated = isCpuEstimated,
+            hasRealCpuClocks = hasRealClocks,
+            hasRealThermalSensor = hasRealThermal,
+            realCpuTempCelsius = realCpuTemp,
+            cpuTempCelsius = realCpuTemp ?: 0f,
+            isCpuTempEstimated = false,
             cpuTempSourceLabel = cpuTempSource,
             cpuTempHistory = cpuTempHistoryBuffer.toList(),
             batteryTempHistory = batteryTempHistoryBuffer.toList(),
@@ -380,18 +445,34 @@ class SystemTelemetryEngine(private val context: Context) {
             refreshRateHz = readRefreshRateHz(),
             deviceTier = tier,
             healthScore = healthScore,
-            rootSnapshot = cachedRootHardware,
-            componentSpecs = specs
+            rootSnapshot = effectiveRootSnapshot,
+            componentSpecs = specs,
+            privilegedSourceLabel = privilegeBridge.status.value.activeTier.badge
         )
     }
 
-    private fun resolveCpuTemperature(
-        batteryTempCelsius: Float,
-        cpuPercent: Float,
-        thermalLevel: Int,
+    private fun readDirectSysfsThermalZones(): List<ThermalZoneReading> {
+        val list = mutableListOf<ThermalZoneReading>()
+        runCatching {
+            val dir = File("/sys/class/thermal")
+            if (dir.exists() && dir.canRead()) {
+                dir.listFiles()?.filter { it.name.startsWith("thermal_zone") }?.take(12)?.forEach { zoneDir ->
+                    val type = runCatching { File(zoneDir, "type").takeIf { it.canRead() }?.readText()?.trim() }.getOrNull()
+                    val raw = runCatching { File(zoneDir, "temp").takeIf { it.canRead() }?.readText()?.trim()?.toFloatOrNull() }.getOrNull()
+                    if (!type.isNullOrBlank() && raw != null) {
+                        val c = if (raw > 200f) raw / 1000f else raw
+                        if (c in 5f..110f) list.add(ThermalZoneReading(type, c))
+                    }
+                }
+            }
+        }
+        return list
+    }
+
+    private fun resolveRealCpuTemperature(
         zones: List<ThermalZoneReading>,
-        isRoot: Boolean
-    ): Triple<Float, Boolean, String> {
+        usedTier: PrivilegeTier
+    ): Pair<Float?, String> {
         val preferredKeywords = listOf("cpu", "tsens", "soc", "ap", "core", "mtktscpu", "exynos", "x86_pkg")
         val cpuZone = zones.firstOrNull { zone ->
             val lower = zone.name.lowercase()
@@ -399,48 +480,14 @@ class SystemTelemetryEngine(private val context: Context) {
         } ?: zones.filter { it.tempCelsius in 22f..105f }.maxByOrNull { it.tempCelsius }
 
         if (cpuZone != null) {
-            val source = if (isRoot) "حساس مباشر (Root: ${cpuZone.name})" else "حساس النواة (${cpuZone.name})"
-            return Triple(cpuZone.tempCelsius, false, source)
-        }
-
-        // Fallback when SELinux blocks sysfs thermal zones on non-root Android 13-16 devices:
-        val headroomFactor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                val headroom = powerManager.getThermalHeadroom(0)
-                if (!headroom.isNaN() && headroom in 0f..1.5f) {
-                    (1f - headroom.coerceIn(0f, 1f)) * 18f
-                } else 0f
-            }.getOrDefault(0f)
-        } else 0f
-
-        val loadOffset = (cpuPercent / 100f) * 16f
-        val statusOffset = thermalLevel * 4.5f
-        val estimatedCpu = (batteryTempCelsius + 5.5f + loadOffset + statusOffset + headroomFactor * 0.45f)
-            .coerceIn(batteryTempCelsius + 2f, 92f)
-        return Triple(estimatedCpu, true, "تقدير حراري ذكي (مستشعر النواة)")
-    }
-
-    private fun generateDynamicCoreClocks(cores: Int, cpuPercent: Float): Pair<List<Int>, List<Int>> {
-        val curList = ArrayList<Int>(cores)
-        val maxList = ArrayList<Int>(cores)
-        val loadFactor = (cpuPercent / 100f).coerceIn(0.08f, 1.0f)
-        val now = System.currentTimeMillis()
-
-        for (i in 0 until cores) {
-            val (baseMhz, maxMhz) = when {
-                cores >= 8 && i == cores - 1 -> 2420 to 3200
-                cores >= 8 && i in (cores - 4) until (cores - 1) -> 2000 to 2840
-                cores >= 6 && i >= cores / 2 -> 1900 to 2600
-                else -> 1600 to 2050
+            val source = when (usedTier) {
+                PrivilegeTier.ROOT_SU -> "حساس مباشر (Root: ${cpuZone.name})"
+                PrivilegeTier.SHIZUKU_ADB -> "حساس مباشر (Shizuku: ${cpuZone.name})"
+                else -> "حساس النواة (${cpuZone.name})"
             }
-            val phase = (now / 750.0) + (i * 1.35)
-            val jitter = (kotlin.math.sin(phase) * 60.0).toInt()
-            val dynamicMhz = (baseMhz + (maxMhz - baseMhz) * loadFactor + jitter).toInt()
-                .coerceIn(baseMhz, maxMhz)
-            curList.add(dynamicMhz)
-            maxList.add(maxMhz)
+            return cpuZone.tempCelsius to source
         }
-        return curList to maxList
+        return null to "يتطلب Shizuku أو Root"
     }
 
     private fun pushHistory(buffer: ArrayDeque<Float>, value: Float) {
@@ -448,7 +495,15 @@ class SystemTelemetryEngine(private val context: Context) {
         buffer.addLast(value)
     }
 
-    private fun readCoreFrequencies(cores: Int): Triple<List<Int>, List<Int>, Boolean> {
+    private fun readCoreFrequencies(
+        cores: Int,
+        privSample: ElevatedPrivilegeBridge.PrivilegedTelemetrySample?
+    ): Triple<List<Int>, List<Int>, Boolean> {
+        if (privSample != null && privSample.coreCurMhz.any { it > 0 }) {
+            val cur = List(cores) { idx -> privSample.coreCurMhz.getOrElse(idx) { 0 } }
+            val max = List(cores) { idx -> privSample.coreMaxMhz.getOrElse(idx) { 0 } }
+            return Triple(cur, max, true)
+        }
         val currentList = MutableList(cores) { 0 }
         val maxList = MutableList(cores) { 0 }
         var anyReadable = false
@@ -489,15 +544,14 @@ class SystemTelemetryEngine(private val context: Context) {
         cores: Int,
         coreCurMhz: List<Int>,
         coreMaxMhz: List<Int>,
-        ramPercent: Float
+        ramPercent: Float,
+        privSample: ElevatedPrivilegeBridge.PrivilegedTelemetrySample?
     ): Float {
-        // 1. Try /proc/stat (directly or via Root if granted)
+        // 1. Try /proc/stat (via Shizuku/Root privileged sample or direct read)
         val procStatUsage = runCatching {
-            val line = if (rootManager.rootGranted) {
-                rootManager.readProcStatLine()
-            } else {
-                File("/proc/stat").useLines { lines -> lines.firstOrNull() }
-            }
+            val line = privSample?.procStatLine
+                ?: if (rootManager.rootGranted) rootManager.readProcStatLine()
+                else File("/proc/stat").takeIf { it.canRead() }?.useLines { lines -> lines.firstOrNull() }
             if (line != null && line.startsWith("cpu ")) {
                 val parts = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
                 if (parts.size >= 4) {
@@ -527,8 +581,7 @@ class SystemTelemetryEngine(private val context: Context) {
             return (validRatios.average().toFloat() * 100f).coerceIn(4f, 100f)
         }
 
-        // 3. Fallback when kernel restricts both /proc/stat and cpufreq sysfs (Android 13-16 SELinux):
-        // Use genuine process CPU time delta combined with memory/thermal pressure signals.
+        // 3. Process CPU time delta + Android thermal status & memory signal fallback
         val nowMs = System.currentTimeMillis()
         val nowCpuMs = Process.getElapsedCpuTime()
         val wallDelta = (nowMs - prevWallMs).coerceAtLeast(100L)
@@ -540,8 +593,7 @@ class SystemTelemetryEngine(private val context: Context) {
         val thermalBoost = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { powerManager.currentThermalStatus * 8f }.getOrDefault(0f)
         } else 0f
-        val baseSystemEstimate = (ramPercent * 0.28f + appCpuLoad + thermalBoost).coerceIn(8f, 96f)
-        return baseSystemEstimate
+        return (ramPercent * 0.25f + appCpuLoad + thermalBoost).coerceIn(5f, 96f)
     }
 
     private fun readSocName(): String {

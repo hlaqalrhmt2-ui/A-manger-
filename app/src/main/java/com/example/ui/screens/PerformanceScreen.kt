@@ -155,13 +155,13 @@ fun PerformanceScreen(
         }
 
         // Windows Task Manager style horizontal component selector cards
-        val gpuLatest = t.gpuHistory.lastOrNull() ?: 0f
+        val gpuLatest = t.gpuUsagePercent
         val thermalAccent = when (uiState.thermalSeverity) {
             ThermalSeverity.OVERHEAT -> tc.dangerAccent
             ThermalSeverity.WARM -> tc.batteryAccent
             ThermalSeverity.NORMAL -> tc.ramAccent
         }
-        val cpuClockChipMhz = t.cpuPeakCurrentMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz
+        val cpuClockChipMhz = if (t.hasRealCpuClocks) (t.cpuPeakCurrentMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz) else 0
         val items = listOf(
             PerfNavItem(
                 PerformanceComponent.CPU,
@@ -172,11 +172,18 @@ fun PerformanceScreen(
                 tc.cpuAccent
             ),
             PerfNavItem(PerformanceComponent.RAM, "RAM", formatPercent(t.ramPercent), Icons.Rounded.Memory, tc.ramAccent),
-            PerfNavItem(PerformanceComponent.GPU, "GPU", formatPercent(gpuLatest), Icons.Rounded.VideogameAsset, tc.storageAccent),
+            PerfNavItem(
+                PerformanceComponent.GPU,
+                "GPU",
+                gpuLatest?.let { formatPercent(it) } ?: "مقفل",
+                Icons.Rounded.VideogameAsset,
+                tc.storageAccent
+            ),
             PerfNavItem(
                 PerformanceComponent.THERMAL,
                 "الحرارة",
-                "${t.cpuTempCelsius.roundToInt()}° / ${t.batteryTempCelsius.roundToInt()}°",
+                t.realCpuTempCelsius?.let { "${it.roundToInt()}° / ${t.batteryTempCelsius.roundToInt()}°" }
+                    ?: "${t.batteryTempCelsius.roundToInt()}°C",
                 Icons.Rounded.Thermostat,
                 thermalAccent
             ),
@@ -292,7 +299,6 @@ fun PerformanceScreen(
                             hasNotificationPermission = uiState.hasNotificationPermission,
                             isCooling = uiState.isCooling,
                             coolingEffectTrigger = uiState.coolingEffectTrigger,
-                            coolTempOffsetC = uiState.coolTempOffsetC,
                             liteAnimations = liteAnimations,
                             onSetAlertsEnabled = onSetThermalAlertsEnabled,
                             onSetMonitorInGames = onSetThermalMonitorInGames,
@@ -401,6 +407,7 @@ private fun CpuPerformanceCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val curClockMhz = t.cpuPeakCurrentMhz.takeIf { it > 0 } ?: t.cpuAvgClockMhz
+                val hasRealClocks = t.hasRealCpuClocks && (curClockMhz > 0 || t.cpuMaxPossibleMhz > 0)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -421,9 +428,13 @@ private fun CpuPerformanceCard(
                             color = tc.cpuAccent
                         )
                         Text(
-                            text = "السرعة ${formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz)}",
+                            text = if (hasRealClocks) {
+                                "السرعة ${formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz)}"
+                            } else {
+                                "تردد الأنوية مقفل (Shizuku/Root)"
+                            },
                             style = MonoMetricSmall,
-                            color = tc.ramAccent
+                            color = if (hasRealClocks) tc.ramAccent else tc.mutedText
                         )
                     }
                 }
@@ -438,7 +449,7 @@ private fun CpuPerformanceCard(
                     formatStat = { formatPercent(it) }
                 )
 
-                if (t.cpuClockHistoryMhz.any { it > 0f }) {
+                if (hasRealClocks && t.cpuClockHistoryMhz.any { it > 0f }) {
                     val maxChartClock = (t.cpuMaxPossibleMhz.takeIf { it > 0 }
                         ?: (t.cpuClockHistoryMhz.maxOrNull()?.roundToInt() ?: 2400)).toFloat().coerceAtLeast(1000f)
                     Text(
@@ -464,67 +475,90 @@ private fun CpuPerformanceCard(
                 ) {
                     PerfMetricItem(
                         "السرعة الحالية",
-                        formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz),
-                        tc.ramAccent
+                        if (hasRealClocks) formatClockMhz(curClockMhz.takeIf { it > 0 } ?: t.cpuMaxPossibleMhz) else "مقفل",
+                        if (hasRealClocks) tc.ramAccent else tc.mutedText
                     )
-                    PerfMetricItem("الحاكم", t.cpuGovernorLabel.ifBlank { t.rootSnapshot.cpuGovernor.ifBlank { "Schedutil" } }, tc.cpuAccent)
+                    PerfMetricItem(
+                        "الحاكم",
+                        t.cpuGovernorLabel.ifBlank { t.rootSnapshot.cpuGovernor.ifBlank { "مقفل" } },
+                        tc.cpuAccent
+                    )
+                    val realCpuTemp = t.realCpuTempCelsius
                     PerfMetricItem(
                         "حرارة CPU",
-                        "${t.cpuTempCelsius.roundToInt()}°C",
-                        if (t.cpuTempCelsius >= thermalConfig.cpuThresholdC) tc.dangerAccent else tc.batteryAccent
+                        realCpuTemp?.let { "${it.roundToInt()}°C" } ?: "مقفل",
+                        when {
+                            realCpuTemp == null -> tc.mutedText
+                            realCpuTemp >= thermalConfig.cpuThresholdC -> tc.dangerAccent
+                            else -> tc.batteryAccent
+                        }
                     )
                 }
 
-                // Per-core bars
-                val hasFreqs = t.cpuCoreCurrentMhz.any { it > 0 }
+                // Per-core bars only when real sysfs frequencies are readable
+                val hasFreqs = hasRealClocks && t.cpuCoreCurrentMhz.any { it > 0 }
                 if (t.cpuCores > 0) {
                     HorizontalDivider(color = tc.cardBorder)
-                    Text(
-                        text = if (hasFreqs) "تردد الأنوية الفعلي" else "توزيع حمل الأنوية",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tc.mutedText
-                    )
-                    val chunkedIndices = (0 until t.cpuCores).chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        chunkedIndices.forEach { rowIndices ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                rowIndices.forEach { coreIdx ->
-                                    val curMhz = t.cpuCoreCurrentMhz.getOrElse(coreIdx) { 0 }
-                                    val maxMhz = t.cpuCoreMaxMhz.getOrElse(coreIdx) { 0 }
-                                    val ratio = if (curMhz > 0 && maxMhz > 0) {
-                                        (curMhz.toFloat() / maxMhz.toFloat()).coerceIn(0.08f, 1f)
-                                    } else {
-                                        (t.cpuUsagePercent / 100f).coerceIn(0.08f, 1f)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("Core $coreIdx", style = MonoMetricSmall, color = tc.mutedText)
-                                            Text(
-                                                text = if (curMhz > 0) formatClockMhz(curMhz) else formatPercent(ratio * 100f),
-                                                style = MonoMetricSmall,
-                                                color = tc.cpuAccent
+                    if (hasFreqs) {
+                        Text(
+                            text = "تردد الأنوية الفعلي",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tc.mutedText
+                        )
+                        val chunkedIndices = (0 until t.cpuCores).chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chunkedIndices.forEach { rowIndices ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowIndices.forEach { coreIdx ->
+                                        val curMhz = t.cpuCoreCurrentMhz.getOrElse(coreIdx) { 0 }
+                                        val maxMhz = t.cpuCoreMaxMhz.getOrElse(coreIdx) { 0 }
+                                        val ratio = if (curMhz > 0 && maxMhz > 0) {
+                                            (curMhz.toFloat() / maxMhz.toFloat()).coerceIn(0.08f, 1f)
+                                        } else 0f
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Core $coreIdx", style = MonoMetricSmall, color = tc.mutedText)
+                                                Text(
+                                                    text = if (curMhz > 0) formatClockMhz(curMhz) else "مقفل",
+                                                    style = MonoMetricSmall,
+                                                    color = if (curMhz > 0) tc.cpuAccent else tc.mutedText
+                                                )
+                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            LinearProgressIndicator(
+                                                progress = { ratio },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(5.dp)
+                                                    .clip(RoundedCornerShape(4.dp)),
+                                                color = tc.cpuAccent,
+                                                trackColor = tc.gridLine
                                             )
                                         }
-                                        Spacer(Modifier.height(3.dp))
-                                        LinearProgressIndicator(
-                                            progress = { ratio },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(5.dp)
-                                                .clip(RoundedCornerShape(4.dp)),
-                                            color = tc.cpuAccent,
-                                            trackColor = tc.gridLine
-                                        )
                                     }
+                                    if (rowIndices.size == 1) Spacer(Modifier.weight(1f))
                                 }
-                                if (rowIndices.size == 1) Spacer(Modifier.weight(1f))
                             }
+                        }
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, tc.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "تردد كل نواة (cpufreq) وحساس حرارة المعالج محجوبة بدون Shizuku أو Root.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText,
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
                     }
                 }
@@ -721,7 +755,7 @@ private fun GpuPerformanceCard(
     val t = uiState.telemetry
     val tc = LocalTelemetryColors.current
     val specs = t.componentSpecs
-    val gpuUsage = t.gpuHistory.lastOrNull() ?: 0f
+    val gpuUsage = t.gpuUsagePercent
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -749,21 +783,37 @@ private fun GpuPerformanceCard(
                     )
                 }
                 Text(
-                    text = formatPercent(gpuUsage),
+                    text = gpuUsage?.let { formatPercent(it) } ?: "مقفل",
                     style = MonoMetricLarge,
-                    color = tc.storageAccent
+                    color = if (gpuUsage != null) tc.storageAccent else tc.mutedText
                 )
             }
 
-            PerformanceChartPanel(
-                points = t.gpuHistory,
-                accentColor = tc.storageAccent,
-                maxValue = 100f,
-                maxLabel = "100%",
-                midLabel = "50%",
-                minLabel = "0%",
-                formatStat = { formatPercent(it) }
-            )
+            if (gpuUsage != null && t.gpuHistory.isNotEmpty()) {
+                PerformanceChartPanel(
+                    points = t.gpuHistory,
+                    accentColor = tc.storageAccent,
+                    maxValue = 100f,
+                    maxLabel = "100%",
+                    midLabel = "50%",
+                    minLabel = "0%",
+                    formatStat = { formatPercent(it) }
+                )
+            } else {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, tc.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "استهلاك معالج الرسوميات (GPU %) محجوب من النظام — فعّل Shizuku أو Root لقراءة حمل GPU الفعلي.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.mutedText,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

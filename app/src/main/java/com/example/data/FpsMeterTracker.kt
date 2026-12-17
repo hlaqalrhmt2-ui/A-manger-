@@ -47,8 +47,48 @@ class FpsMeterTracker(private val context: Context) {
     @Volatile
     private var isPacingActive: Boolean = true
 
+    @Volatile
+    private var lastPrivilegedSampleMs: Long = 0L
+
     fun setFrameGenMode(active: Boolean, @Suppress("UNUSED_PARAMETER") multiplier: Float = 1.0f) {
         isPacingActive = active
+    }
+
+    /**
+     * Ingests a real compositor/gfxinfo FPS sample from Shizuku/Root when monitoring external games.
+     * Prevents Choreographer overlay callbacks from overwriting external game FPS measurements.
+     */
+    fun ingestPrivilegedSample(sample: ElevatedPrivilegeBridge.PrivilegedFpsSample) {
+        lastPrivilegedSampleMs = System.currentTimeMillis()
+        val (targetHz, maxHz) = readDisplayRates()
+        cachedTargetHz = targetHz
+        cachedMaxHz = maxHz
+
+        val clampedFps = sample.measuredFps.coerceIn(1, maxHz.coerceAtLeast(60))
+        val clampedLow = sample.onePercentLowFps.coerceIn(1, clampedFps)
+        val stability = ((clampedLow.toFloat() / clampedFps.coerceAtLeast(1).toFloat()) * 100f)
+            .roundToInt()
+            .coerceIn(10, 100)
+
+        synchronized(historyBuffer) {
+            historyBuffer.addLast(clampedFps.toFloat())
+            if (historyBuffer.size > 30) historyBuffer.removeFirst()
+        }
+
+        _stats.value = FpsLiveStats(
+            currentFps = clampedFps,
+            baseFps = clampedFps,
+            targetHz = targetHz,
+            maxSupportedHz = maxHz,
+            frameTimeMs = sample.avgFrameTimeMs.coerceIn(1f, 250f),
+            onePercentLowFps = clampedLow,
+            droppedFrames = sample.droppedFrames.coerceAtLeast(0),
+            stabilityPercent = stability,
+            isFrameGenActive = isPacingActive,
+            frameGenMultiplier = 1.0f,
+            fpsSourceLabel = sample.sourceLabel,
+            fpsHistory = synchronized(historyBuffer) { historyBuffer.toList() }
+        )
     }
 
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -75,44 +115,50 @@ class FpsMeterTracker(private val context: Context) {
 
             val elapsedNs = frameTimeNanos - windowStartNs
             if (elapsedNs >= 650_000_000L) {
-                val (targetHz, maxHz) = readDisplayRates()
-                cachedTargetHz = targetHz
-                cachedMaxHz = maxHz
+                val usingPrivilegedFeed = (System.currentTimeMillis() - lastPrivilegedSampleMs) < 2800L
+                if (!usingPrivilegedFeed) {
+                    val (targetHz, maxHz) = readDisplayRates()
+                    cachedTargetHz = targetHz
+                    cachedMaxHz = maxHz
 
-                val elapsedSec = (elapsedNs / 1_000_000_000f).coerceAtLeast(0.1f)
-                val measuredFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(1, maxHz.coerceAtLeast(60))
+                    val elapsedSec = (elapsedNs / 1_000_000_000f).coerceAtLeast(0.1f)
+                    val measuredFps = (framesInWindow / elapsedSec).roundToInt().coerceIn(1, maxHz.coerceAtLeast(60))
 
-                val avgFrameMs = if (frameIntervalsMs.isNotEmpty()) {
-                    frameIntervalsMs.average().toFloat()
-                } else {
-                    1000f / measuredFps.coerceAtLeast(1)
+                    val avgFrameMs = if (frameIntervalsMs.isNotEmpty()) {
+                        frameIntervalsMs.average().toFloat()
+                    } else {
+                        1000f / measuredFps.coerceAtLeast(1)
+                    }
+
+                    val sortedDesc = frameIntervalsMs.sortedDescending()
+                    val worstSliceCount = (sortedDesc.size / 10).coerceAtLeast(1)
+                    val worstAvgMs = sortedDesc.take(worstSliceCount).average().toFloat().coerceAtLeast(1f)
+                    val onePercentLow = (1000f / worstAvgMs).roundToInt().coerceIn(1, measuredFps)
+
+                    val stability = ((onePercentLow.toFloat() / measuredFps.coerceAtLeast(1).toFloat()) * 100f)
+                        .roundToInt()
+                        .coerceIn(10, 100)
+
+                    synchronized(historyBuffer) {
+                        historyBuffer.addLast(measuredFps.toFloat())
+                        if (historyBuffer.size > 30) historyBuffer.removeFirst()
+                    }
+
+                    _stats.value = FpsLiveStats(
+                        currentFps = measuredFps,
+                        baseFps = measuredFps,
+                        targetHz = targetHz,
+                        maxSupportedHz = maxHz,
+                        frameTimeMs = avgFrameMs,
+                        onePercentLowFps = onePercentLow,
+                        droppedFrames = droppedInWindow.coerceAtLeast(0),
+                        stabilityPercent = stability,
+                        isFrameGenActive = isPacingActive,
+                        frameGenMultiplier = 1.0f,
+                        fpsSourceLabel = "Choreographer",
+                        fpsHistory = synchronized(historyBuffer) { historyBuffer.toList() }
+                    )
                 }
-
-                val sortedDesc = frameIntervalsMs.sortedDescending()
-                val worstSliceCount = (sortedDesc.size / 10).coerceAtLeast(1)
-                val worstAvgMs = sortedDesc.take(worstSliceCount).average().toFloat().coerceAtLeast(1f)
-                val onePercentLow = (1000f / worstAvgMs).roundToInt().coerceIn(1, measuredFps)
-
-                val stability = ((onePercentLow.toFloat() / measuredFps.coerceAtLeast(1).toFloat()) * 100f)
-                    .roundToInt()
-                    .coerceIn(10, 100)
-
-                historyBuffer.addLast(measuredFps.toFloat())
-                if (historyBuffer.size > 30) historyBuffer.removeFirst()
-
-                _stats.value = FpsLiveStats(
-                    currentFps = measuredFps,
-                    baseFps = measuredFps,
-                    targetHz = targetHz,
-                    maxSupportedHz = maxHz,
-                    frameTimeMs = avgFrameMs,
-                    onePercentLowFps = onePercentLow,
-                    droppedFrames = droppedInWindow.coerceAtLeast(0),
-                    stabilityPercent = stability,
-                    isFrameGenActive = isPacingActive,
-                    frameGenMultiplier = 1.0f,
-                    fpsHistory = historyBuffer.toList()
-                )
 
                 windowStartNs = frameTimeNanos
                 framesInWindow = 0

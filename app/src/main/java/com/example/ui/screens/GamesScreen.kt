@@ -63,6 +63,7 @@ import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
 import com.example.data.ManagedAppInfo
+import com.example.data.OverlayPositionPreset
 import com.example.data.ThermalAlertConfig
 import com.example.data.ThermalPreset
 import com.example.data.UpscaleTechMode
@@ -104,6 +105,9 @@ fun GamesScreen(
     onSetAutoDetectAppsAndGames: (Boolean) -> Unit,
     onSetShowEntryAnimations: (Boolean) -> Unit,
     onSetShowSideMiniToolsBar: (Boolean) -> Unit,
+    onChangeOverlayOpacity: (Float) -> Unit,
+    onSelectOverlayPositionPreset: (OverlayPositionPreset) -> Unit,
+    onSetOverlayTouchThrough: (Boolean) -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onSelectFrameGen: (FrameGenLevel) -> Unit,
     onSelectUpscaleTech: (UpscaleTechMode) -> Unit,
@@ -298,6 +302,9 @@ fun GamesScreen(
                 onSetAutoDetectAppsAndGames = onSetAutoDetectAppsAndGames,
                 onSetShowEntryAnimations = onSetShowEntryAnimations,
                 onSetShowSideMiniToolsBar = onSetShowSideMiniToolsBar,
+                onChangeOverlayOpacity = onChangeOverlayOpacity,
+                onSelectOverlayPositionPreset = onSelectOverlayPositionPreset,
+                onSetOverlayTouchThrough = onSetOverlayTouchThrough,
                 onOpenOverlayPermission = onOpenOverlayPermission,
                 onOpenPinAppsDialog = { showPinAppsDialog = true },
                 onOpenInAppMiniWindow = { onSetInAppMiniBrowserOpen(true) }
@@ -311,6 +318,7 @@ fun GamesScreen(
                 privilegeStatus = uiState.privilegeStatus,
                 maxSupportedHz = fpsStats.maxSupportedHz,
                 graphicsConfig = graphicsConfig,
+                lastExecutionReceipt = uiState.lastExecutionReceipt,
                 onSelectFrameGen = onSelectFrameGen,
                 onSelectUpscaleTech = onSelectUpscaleTech,
                 onChangeRenderScale = onChangeRenderScale,
@@ -349,7 +357,6 @@ fun GamesScreen(
                 hasNotificationPermission = uiState.hasNotificationPermission,
                 isCooling = uiState.isCooling,
                 coolingEffectTrigger = uiState.coolingEffectTrigger,
-                coolTempOffsetC = uiState.coolTempOffsetC,
                 liteAnimations = liteAnimations,
                 onSetAlertsEnabled = onSetThermalAlertsEnabled,
                 onSetMonitorInGames = onSetThermalMonitorInGames,

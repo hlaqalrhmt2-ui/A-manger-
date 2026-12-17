@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -148,6 +149,8 @@ fun FloatingHudOverlayContent(
     actionNote: String?,
     isExpanded: Boolean,
     onDragDelta: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit = {},
+    onToggleTouchThrough: () -> Unit = {},
     onToggleExpand: () -> Unit,
     onCleanRam: () -> Unit,
     onQuickCool: () -> Unit,
@@ -164,20 +167,21 @@ fun FloatingHudOverlayContent(
         fpsStats.currentFps >= (fpsStats.targetHz * 0.60f).toInt() -> tc.batteryAccent
         else -> tc.dangerAccent
     }
-    val gpuPercent = telemetry.gpuHistory.lastOrNull() ?: 0f
+    val gpuPercent = telemetry.gpuUsagePercent
     val pinned = graphicsConfig.fpsOverlayPinned
+    val bgAlpha = graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f)
 
     if (!isExpanded) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.93f),
-            border = BorderStroke(1.2.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.75f)),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha),
+            border = BorderStroke(1.2.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.78f)),
             shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier
                     .pointerInput(pinned) {
-                        detectDragGestures { change, dragAmount ->
+                        detectDragGestures(onDragEnd = onDragEnd) { change, dragAmount ->
                             change.consume()
                             if (!pinned) {
                                 onDragDelta(dragAmount.x, dragAmount.y)
@@ -200,8 +204,10 @@ fun FloatingHudOverlayContent(
                     fontWeight = FontWeight.Bold,
                     color = fpsColor
                 )
+                val compactTemp = telemetry.realCpuTempCelsius?.let { "CPU ${it.roundToInt()}°" }
+                    ?: "Bat ${telemetry.batteryTempCelsius.roundToInt()}°"
                 Text(
-                    text = "RAM ${telemetry.ramPercent.roundToInt()}% • ${telemetry.cpuTempCelsius.roundToInt()}°",
+                    text = "${String.format("%.1f", fpsStats.frameTimeMs)}ms • RAM ${telemetry.ramPercent.roundToInt()}% • $compactTemp",
                     style = MonoMetricSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -256,10 +262,10 @@ fun FloatingHudOverlayContent(
     } else {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha),
             border = BorderStroke(1.2.dp, (if (pinned) tc.ramAccent else tc.cpuAccent).copy(alpha = 0.65f)),
             shadowElevation = 12.dp,
-            modifier = Modifier.widthIn(min = 296.dp, max = 336.dp)
+            modifier = Modifier.widthIn(min = 296.dp, max = 340.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -275,7 +281,7 @@ fun FloatingHudOverlayContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(pinned) {
-                            detectDragGestures { change, dragAmount ->
+                            detectDragGestures(onDragEnd = onDragEnd) { change, dragAmount ->
                                 change.consume()
                                 if (!pinned) {
                                     onDragDelta(dragAmount.x, dragAmount.y)
@@ -302,13 +308,32 @@ fun FloatingHudOverlayContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "A Manager • FPS",
+                            text = "A Manager",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = fpsColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = fpsStats.fpsSourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = fpsColor,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onOpenDeviceStatusPopup, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onToggleTouchThrough, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.TouchApp,
+                                contentDescription = "وضع الشبح / تمرير اللمس",
+                                tint = if (graphicsConfig.overlayTouchThrough) tc.batteryAccent else tc.mutedText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(onClick = onOpenDeviceStatusPopup, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.MonitorHeart,
                                 contentDescription = "حالة الجهاز",
@@ -316,7 +341,7 @@ fun FloatingHudOverlayContent(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        IconButton(onClick = onTogglePin, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
                                 contentDescription = if (pinned) "إلغاء التثبيت" else "تثبيت",
@@ -324,7 +349,7 @@ fun FloatingHudOverlayContent(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        IconButton(onClick = onToggleExpand, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onToggleExpand, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "تصغير للشريط",
@@ -332,7 +357,7 @@ fun FloatingHudOverlayContent(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "إغلاق",
@@ -403,15 +428,21 @@ fun FloatingHudOverlayContent(
                     }
                 }
 
-                // Hardware Stats Row
+                // Honest Hardware Stats Row (hides GPU % when locked without Shizuku/Root)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HudMiniStat("CPU", formatPercent(telemetry.cpuUsagePercent), tc.cpuAccent, Modifier.weight(1f))
-                    HudMiniStat("GPU", formatPercent(gpuPercent), tc.storageAccent, Modifier.weight(1f))
+                    if (gpuPercent != null) {
+                        HudMiniStat("GPU", formatPercent(gpuPercent), tc.storageAccent, Modifier.weight(1f))
+                    }
                     HudMiniStat("RAM حر", formatBytes(telemetry.ramAvailableBytes), tc.ramAccent, Modifier.weight(1f))
-                    HudMiniStat("حرارة", "${telemetry.cpuTempCelsius.roundToInt()}°C", tc.batteryAccent, Modifier.weight(1f))
+                    val tempTitle = if (telemetry.realCpuTempCelsius != null) "CPU / Bat" else "البطارية"
+                    val tempVal = telemetry.realCpuTempCelsius?.let {
+                        "${it.roundToInt()}°/${telemetry.batteryTempCelsius.roundToInt()}°"
+                    } ?: "${telemetry.batteryTempCelsius.roundToInt()}°C"
+                    HudMiniStat(tempTitle, tempVal, tc.batteryAccent, Modifier.weight(1f))
                 }
 
                 // Realistic Quick Controls
@@ -712,6 +743,7 @@ fun SideMiniToolsDockOverlay(
     foregroundKind: ForegroundKind,
     isPinned: Boolean,
     fpsOverlayEnabled: Boolean,
+    overlayTouchThrough: Boolean = false,
     renderBadge: String,
     ramPercentText: String,
     quickApps: List<ManagedAppInfo>,
@@ -721,6 +753,7 @@ fun SideMiniToolsDockOverlay(
     onExpandedChanged: (Boolean) -> Unit = {},
     onDragY: (Float) -> Unit,
     onToggleFpsHud: () -> Unit,
+    onToggleTouchThrough: () -> Unit = {},
     onBoostRam: () -> Unit,
     onCoolThermal: () -> Unit,
     onCycleRenderScale: () -> Unit,
@@ -1047,34 +1080,62 @@ fun SideMiniToolsDockOverlay(
                                 shape = RoundedCornerShape(10.dp),
                                 color = tc.cpuAccent.copy(alpha = 0.16f),
                                 border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(1.2f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(Icons.Rounded.MonitorHeart, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("حالة الجهاز", style = MaterialTheme.typography.labelSmall, color = tc.cpuAccent, maxLines = 1)
-                                }
-                            }
-
-                            Surface(
-                                onClick = onCycleRenderScale,
-                                shape = RoundedCornerShape(10.dp),
-                                color = tc.batteryAccent.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(0.8f)
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.batteryAccent, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Rounded.MonitorHeart, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("الحالة", style = MaterialTheme.typography.labelSmall, color = tc.cpuAccent, maxLines = 1)
+                                }
+                            }
+
+                            Surface(
+                                onClick = onToggleTouchThrough,
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (overlayTouchThrough) tc.batteryAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, if (overlayTouchThrough) tc.batteryAccent else tc.cardBorder),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TouchApp,
+                                        contentDescription = null,
+                                        tint = if (overlayTouchThrough) tc.batteryAccent else tc.mutedText,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                     Spacer(Modifier.width(3.dp))
-                                    Text(renderBadge, style = MonoMetricSmall, color = tc.batteryAccent, maxLines = 1)
+                                    Text(
+                                        text = if (overlayTouchThrough) "فك الشبح" else "شبح اللمس",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (overlayTouchThrough) tc.batteryAccent else tc.mutedText,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onCycleRenderScale,
+                                shape = RoundedCornerShape(10.dp),
+                                color = tc.ramAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(0.75f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(renderBadge, style = MonoMetricSmall, color = tc.ramAccent, maxLines = 1)
                                 }
                             }
                         }
@@ -1444,12 +1505,16 @@ fun FloatingMiniPopupWindowContent(
                 ) {
                     HudMiniStat(
                         label = "CPU (${telemetry.cpuUsagePercent.roundToInt()}%)",
-                        value = formatClockMhz(telemetry.cpuAvgClockMhz),
-                        color = tc.cpuAccent,
+                        value = if (telemetry.hasRealCpuClocks && telemetry.cpuAvgClockMhz > 0) {
+                            formatClockMhz(telemetry.cpuAvgClockMhz)
+                        } else {
+                            "مقفل"
+                        },
+                        color = if (telemetry.hasRealCpuClocks) tc.cpuAccent else tc.mutedText,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniStat(
-                        label = "الشاشة / FPS",
+                        label = "الشاشة / FPS (${fpsStats.fpsSourceLabel})",
                         value = "${fpsStats.currentFps}/${fpsStats.targetHz}Hz",
                         color = tc.ramAccent,
                         modifier = Modifier.weight(1f)
@@ -1460,9 +1525,12 @@ fun FloatingMiniPopupWindowContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val tempValue = telemetry.realCpuTempCelsius?.let {
+                        "${it.roundToInt()}° / ${telemetry.batteryTempCelsius.roundToInt()}°C"
+                    } ?: "${telemetry.batteryTempCelsius.roundToInt()}°C"
                     HudMiniStat(
-                        label = "حرارة المعالج/بطارية",
-                        value = "${telemetry.cpuTempCelsius.roundToInt()}° / ${telemetry.batteryTempCelsius.roundToInt()}°C",
+                        label = if (telemetry.realCpuTempCelsius != null) "حرارة المعالج/بطارية" else "حرارة البطارية",
+                        value = tempValue,
                         color = if (telemetry.batteryTempCelsius >= 40f) tc.dangerAccent else tc.batteryAccent,
                         modifier = Modifier.weight(1f)
                     )

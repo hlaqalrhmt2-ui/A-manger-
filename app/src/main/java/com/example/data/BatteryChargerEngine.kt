@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,6 +19,13 @@ class BatteryChargerEngine(
     private val wattageBuffer = ArrayDeque<Float>(24).apply { repeat(24) { add(0f) } }
     private val voltageSamples = ArrayDeque<Int>(10)
     private var peakWattsRecorded = 0f
+
+    private var cachedSysfsDetails: RootAccessManager.BatterySysfsDetails? = null
+    private var lastSysfsReadMs: Long = 0L
+
+    private val powerProfileDesignCapacityMah: Int by lazy {
+        readDesignCapacityFromPowerProfile(context)
+    }
 
     fun readBatteryChargerState(
         previous: BatteryChargerState,
@@ -47,6 +55,8 @@ class BatteryChargerEngine(
             BatteryManager.EXTRA_HEALTH,
             BatteryManager.BATTERY_HEALTH_GOOD
         ) ?: BatteryManager.BATTERY_HEALTH_GOOD
+        val technology = intent?.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY)
+            ?.takeIf { it.isNotBlank() }
 
         val rawCurrent = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val absCurrentMa = normalizeCurrentToMa(rawCurrent)
@@ -84,6 +94,43 @@ class BatteryChargerEngine(
             }.getOrNull()
         } else null
 
+        // Periodically refresh sysfs battery fuel gauge nodes (avoid constant su overhead)
+        val nowMs = System.currentTimeMillis()
+        val sysfsDetails = if (cachedSysfsDetails == null || nowMs - lastSysfsReadMs >= 15_000L) {
+            lastSysfsReadMs = nowMs
+            rootManager.readBatterySysfsDetails().also { cachedSysfsDetails = it }
+        } else {
+            cachedSysfsDetails ?: RootAccessManager.BatterySysfsDetails()
+        }
+
+        val currentChargeMah = normalizeChargeCounterMah(
+            batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+        )
+        val designCapacityMah = sysfsDetails.chargeFullDesignMah
+            ?: powerProfileDesignCapacityMah
+
+        val (estimatedCapacityMah, isCapacityEstimated) = when {
+            sysfsDetails.chargeFullMah != null -> sysfsDetails.chargeFullMah to false
+            currentChargeMah > 50 && percent >= 8 -> {
+                val est = ((currentChargeMah * 100f) / percent).roundToInt().coerceIn(500, 25_000)
+                est to true
+            }
+            else -> 0 to true
+        }
+
+        val estimatedHealthPercent = estimateBatteryHealthPercent(
+            healthCode = healthCode,
+            designCapacityMah = designCapacityMah,
+            estimatedCapacityMah = estimatedCapacityMah
+        )
+
+        val (healthLabelAr, healthLabelEn) = mapHealthLabels(healthCode)
+        val (speedLabelAr, speedLabelEn) = mapChargingSpeedLabels(
+            isCharging = isCharging,
+            isFull = status == BatteryManager.BATTERY_STATUS_FULL || percent >= 100,
+            watts = effectiveWatts
+        )
+
         val (safetyStatus, safetyMsg) = evaluateChargerSafety(
             isCharging = isCharging,
             percent = percent,
@@ -110,7 +157,19 @@ class BatteryChargerEngine(
             safetyMessage = safetyMsg,
             voltageRippleMv = rippleMv,
             chargeBoosterActive = chargeBoosterActive,
-            estimatedMinutesToFull = etaMinutes
+            estimatedMinutesToFull = etaMinutes,
+            healthCode = healthCode,
+            healthLabel = healthLabelAr,
+            healthLabelEn = healthLabelEn,
+            estimatedHealthPercent = estimatedHealthPercent,
+            designCapacityMah = designCapacityMah,
+            estimatedCapacityMah = estimatedCapacityMah,
+            currentChargeMah = currentChargeMah,
+            cycleCount = sysfsDetails.cycleCount,
+            batteryTechnology = technology ?: sysfsDetails.technology ?: previous.batteryTechnology,
+            chargingSpeedLabel = speedLabelAr,
+            chargingSpeedLabelEn = speedLabelEn,
+            isCapacityEstimated = isCapacityEstimated
         )
     }
 
@@ -122,7 +181,6 @@ class BatteryChargerEngine(
         onProgress: (Float) -> Unit
     ): Pair<BatteryChargerState, String> {
         onProgress(0.18f)
-        // Step 1: Trim background spikes that cause transient current oscillation on PMIC
         val outcome = telemetryEngine.runSmartBoost(
             apps = apps,
             protectedSet = protectedSet,
@@ -131,7 +189,6 @@ class BatteryChargerEngine(
         )
         onProgress(0.45f)
 
-        // Step 2: Sample electrical rails across brief intervals to measure & bleed surge load
         val vReads = mutableListOf<Int>()
         repeat(4) { idx ->
             val snap = readBatteryChargerState(BatteryChargerState(), chargeBoosterActive = false)
@@ -140,7 +197,6 @@ class BatteryChargerEngine(
             kotlinx.coroutines.delay(220L)
         }
 
-        // Step 3: Clear volatile caches & trigger GC to drop residual wake loads
         System.gc()
         onProgress(0.95f)
 
@@ -203,9 +259,50 @@ class BatteryChargerEngine(
     private fun normalizeCurrentToMa(raw: Int): Float {
         if (raw == Int.MIN_VALUE || raw == 0) return 0f
         val absVal = abs(raw).toFloat()
-        // AOSP BatteryManager returns microamperes (µA), e.g., 2,400,000 µA = 2400 mA.
-        // Some OEM kernels return milliamperes directly (< 15,000).
         return if (absVal > 15_000f) absVal / 1000f else absVal
+    }
+
+    private fun normalizeChargeCounterMah(raw: Int): Int {
+        if (raw == Int.MIN_VALUE || raw <= 0) return 0
+        val mah = if (raw > 40_000) raw / 1000 else raw
+        return if (mah in 50..25_000) mah else 0
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun readDesignCapacityFromPowerProfile(context: Context): Int {
+        return runCatching {
+            val cls = Class.forName("com.android.internal.os.PowerProfile")
+            val ctor = cls.getConstructor(Context::class.java)
+            val instance = ctor.newInstance(context)
+            val method = cls.getMethod("getBatteryCapacity")
+            val mah = (method.invoke(instance) as? Double)?.roundToInt() ?: 0
+            if (mah in 500..25_000) mah else 0
+        }.getOrDefault(0)
+    }
+
+    private fun mapHealthLabels(healthCode: Int): Pair<String, String> = when (healthCode) {
+        BatteryManager.BATTERY_HEALTH_GOOD -> "جيدة ومستقرة" to "Good"
+        BatteryManager.BATTERY_HEALTH_OVERHEAT -> "حرارة زائدة" to "Overheat"
+        BatteryManager.BATTERY_HEALTH_DEAD -> "تحتاج استبدال" to "Dead"
+        BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "جهد مرتفع" to "Over Voltage"
+        BatteryManager.BATTERY_HEALTH_COLD -> "باردة جداً" to "Cold"
+        BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "عطل غير محدد" to "Failure"
+        else -> "غير معروفة" to "Unknown"
+    }
+
+    private fun mapChargingSpeedLabels(
+        isCharging: Boolean,
+        isFull: Boolean,
+        watts: Float
+    ): Pair<String, String> {
+        if (!isCharging) return "على البطارية" to "Discharging"
+        if (isFull) return "مكتمل الشحن" to "Fully Charged"
+        return when {
+            watts >= 25f -> "شحن فائق السرعة PD" to "Super Fast PD"
+            watts >= 12f -> "شحن سريع" to "Fast Charge"
+            watts >= 5f -> "شحن قياسي" to "Standard"
+            else -> "شحن بطيء (USB)" to "Slow USB"
+        }
     }
 
     private fun evaluateChargerSafety(
@@ -235,5 +332,27 @@ class BatteryChargerEngine(
         }
         return ChargerSafetyStatus.SAFE_STABLE to
             "تيار منتظم وآمن على البورد بقدرة ${String.format("%.1f", watts)}W (${voltageMv}mV)"
+    }
+
+    companion object {
+        fun estimateBatteryHealthPercent(
+            healthCode: Int,
+            designCapacityMah: Int,
+            estimatedCapacityMah: Int
+        ): Int {
+            if (designCapacityMah > 0 && estimatedCapacityMah > 0) {
+                return ((estimatedCapacityMah.toFloat() / designCapacityMah.toFloat()) * 100f)
+                    .roundToInt()
+                    .coerceIn(35, 100)
+            }
+            return when (healthCode) {
+                BatteryManager.BATTERY_HEALTH_GOOD -> 100
+                BatteryManager.BATTERY_HEALTH_OVERHEAT -> 85
+                BatteryManager.BATTERY_HEALTH_COLD -> 90
+                BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> 75
+                BatteryManager.BATTERY_HEALTH_DEAD -> 20
+                else -> 95
+            }
+        }
     }
 }

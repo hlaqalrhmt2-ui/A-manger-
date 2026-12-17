@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -85,7 +84,6 @@ fun ThermalMonitorCard(
     hasNotificationPermission: Boolean,
     isCooling: Boolean,
     coolingEffectTrigger: Int = 0,
-    coolTempOffsetC: Float = 0f,
     liteAnimations: Boolean = false,
     onSetAlertsEnabled: (Boolean) -> Unit,
     onSetMonitorInGames: (Boolean) -> Unit,
@@ -136,14 +134,9 @@ fun ThermalMonitorCard(
         }
     }
 
-    val animatedOffset by animateFloatAsState(
-        targetValue = coolTempOffsetC,
-        animationSpec = tween(durationMillis = 550),
-        label = "cool_temp_offset"
-    )
-    val displayCpuTemp = (telemetry.cpuTempCelsius - animatedOffset).coerceAtLeast(24f)
-    val displayBatTemp = (telemetry.batteryTempCelsius - animatedOffset * 0.7f).coerceAtLeast(22f)
-    val isCryoVisualActive = cryoProgress.value > 0.01f || animatedOffset > 0.2f
+    val realCpuTemp = telemetry.realCpuTempCelsius
+    val displayBatTemp = telemetry.batteryTempCelsius
+    val isCryoVisualActive = cryoProgress.value > 0.01f
 
     val severityColor = when {
         isCryoVisualActive -> tc.cpuAccent
@@ -153,8 +146,9 @@ fun ThermalMonitorCard(
     }
     val cpuColor = when {
         isCryoVisualActive -> tc.cpuAccent
-        displayCpuTemp >= thermalConfig.cpuThresholdC -> tc.dangerAccent
-        displayCpuTemp >= thermalConfig.cpuThresholdC - 6 -> tc.batteryAccent
+        realCpuTemp == null -> tc.mutedText
+        realCpuTemp >= thermalConfig.cpuThresholdC -> tc.dangerAccent
+        realCpuTemp >= thermalConfig.cpuThresholdC - 6 -> tc.batteryAccent
         else -> tc.cpuAccent
     }
     val batColor = when {
@@ -234,7 +228,7 @@ fun ThermalMonitorCard(
                     ) {
                         Text(
                             text = when {
-                                isCryoVisualActive -> "تبريد نشط -${animatedOffset.roundToInt()}°"
+                                isCryoVisualActive -> "تبريد جاري"
                                 severity == ThermalSeverity.OVERHEAT -> "حرارة مرتفعة"
                                 severity == ThermalSeverity.WARM -> "دافئ"
                                 else -> "مستقر"
@@ -261,7 +255,11 @@ fun ThermalMonitorCard(
                         ) {
                             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "تجاوز الجهاز حد التنبيه (${thermalConfig.cpuThresholdC}°C / ${thermalConfig.batteryThresholdC}°C)",
+                                text = if (realCpuTemp != null) {
+                                    "تجاوز الجهاز حد التنبيه (${thermalConfig.cpuThresholdC}°C / ${thermalConfig.batteryThresholdC}°C)"
+                                } else {
+                                    "تجاوزت البطارية حد التنبيه (${thermalConfig.batteryThresholdC}°C)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.dangerAccent,
                                 modifier = Modifier.weight(1f)
@@ -270,20 +268,29 @@ fun ThermalMonitorCard(
                     }
                 }
 
-                // Dual live temperature tiles (CPU & Battery)
+                // Dual live temperature tiles (CPU unlocked via Shizuku/Root + Battery real API)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TempTile(
-                        label = "المعالج CPU",
-                        tempC = displayCpuTemp,
-                        peakC = telemetry.peakCpuTempCelsius,
-                        thresholdC = thermalConfig.cpuThresholdC,
-                        history = telemetry.cpuTempHistory,
-                        accent = cpuColor,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (realCpuTemp != null && telemetry.hasRealThermalSensor) {
+                        TempTile(
+                            label = "المعالج CPU",
+                            tempC = realCpuTemp,
+                            peakC = telemetry.peakCpuTempCelsius,
+                            thresholdC = thermalConfig.cpuThresholdC,
+                            history = telemetry.cpuTempHistory,
+                            accent = cpuColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        LockedTempTile(
+                            label = "المعالج CPU",
+                            reason = "مقفل • يتطلب Shizuku أو Root",
+                            accent = tc.cpuAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     TempTile(
                         label = "البطارية",
                         tempC = displayBatTemp,
@@ -593,6 +600,41 @@ private fun TempTile(
                 text = "الذروة: ${peakC.roundToInt()}°C",
                 style = MonoMetricSmall,
                 color = tc.mutedText
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockedTempTile(
+    label: String,
+    reason: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val tc = LocalTelemetryColors.current
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, tc.cardBorder),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = tc.mutedText)
+            Text(
+                text = "مقفل",
+                style = MonoMetricLarge,
+                color = tc.mutedText
+            )
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

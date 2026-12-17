@@ -30,14 +30,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Dns
@@ -73,6 +78,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.MainTab
+import com.example.ui.screens.BatteryMonitorScreen
 import com.example.ui.screens.CleanerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GamesScreen
@@ -243,16 +249,18 @@ private fun SystemPulseAppShell(
     }
 
     val navItems = listOf(
-        Triple(MainTab.DASHBOARD, appText("الرئيسية", "Dashboard"), Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
-        Triple(MainTab.PERFORMANCE, appText("الأداء", "Performance"), Icons.Rounded.Speed to Icons.Outlined.Speed),
+        Triple(MainTab.DASHBOARD, appText("الرئيسية", "Home"), Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
+        Triple(MainTab.PERFORMANCE, appText("الأداء", "Perf"), Icons.Rounded.Speed to Icons.Outlined.Speed),
+        Triple(MainTab.BATTERY, appText("البطارية", "Battery"), Icons.Rounded.BatteryChargingFull to Icons.Outlined.BatteryChargingFull),
         Triple(MainTab.TASK_MANAGER, appText("المهام", "Tasks"), Icons.Rounded.Dns to Icons.Outlined.Dns),
-        Triple(MainTab.GAMES, appText("الألعاب", "Gaming"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
+        Triple(MainTab.GAMES, appText("الألعاب", "Games"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
         Triple(MainTab.TOOLS, appText("الأدوات", "Tools"), Icons.Rounded.Tune to Icons.Outlined.Tune),
-        Triple(MainTab.CLEANER, appText("التنظيف", "Cleaner"), Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
+        Triple(MainTab.CLEANER, appText("التنظيف", "Clean"), Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
+        val useScrollableNav = maxWidth < 390.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -278,8 +286,11 @@ private fun SystemPulseAppShell(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .let { m ->
+                                        if (useScrollableNav) m.horizontalScroll(rememberScrollState()) else m
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                horizontalArrangement = if (useScrollableNav) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 navItems.forEach { (tab, label, icons) ->
@@ -295,8 +306,7 @@ private fun SystemPulseAppShell(
                                         border = if (selected) {
                                             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                                         } else null,
-                                        modifier = Modifier
-                                            .weight(1f)
+                                        modifier = (if (useScrollableNav) Modifier.width(56.dp) else Modifier.weight(1f))
                                             .height(54.dp)
                                             .testTag("nav_${tab.name.lowercase()}")
                                     ) {
@@ -444,6 +454,15 @@ private fun SystemPulseAppShell(
                             onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() }
                         )
 
+                        MainTab.BATTERY -> BatteryMonitorScreen(
+                            uiState = uiState,
+                            liteAnimations = liteAnimations,
+                            onRunThermalCooler = { viewModel.runThermalCooler() },
+                            onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
+                            onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
+                            onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() }
+                        )
+
                         MainTab.TASK_MANAGER -> TaskManagerScreen(
                             uiState = uiState,
                             onOpenPerformance = { component ->
@@ -491,6 +510,9 @@ private fun SystemPulseAppShell(
                             onSetAutoDetectAppsAndGames = { viewModel.setAutoDetectAppsAndGames(it) },
                             onSetShowEntryAnimations = { viewModel.setShowEntryAnimations(it) },
                             onSetShowSideMiniToolsBar = { viewModel.setShowSideMiniToolsBar(it) },
+                            onChangeOverlayOpacity = { viewModel.setOverlayOpacity(it) },
+                            onSelectOverlayPositionPreset = { viewModel.setOverlayPositionPreset(it) },
+                            onSetOverlayTouchThrough = { viewModel.setOverlayTouchThrough(it) },
                             onOpenOverlayPermission = { viewModel.openOverlayPermissionSettings() },
                             onSelectFrameGen = { viewModel.setFrameGenLevel(it) },
                             onSelectUpscaleTech = { viewModel.setUpscaleTech(it) },

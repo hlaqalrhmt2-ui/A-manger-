@@ -17,6 +17,7 @@ import com.example.data.BoostOutcome
 import com.example.data.CleanScanResult
 import com.example.data.CpuBoostProfile
 import com.example.data.CpuSpeedBoostState
+import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
@@ -27,6 +28,7 @@ import com.example.data.HardwareDiagnosticItem
 import com.example.data.MainTab
 import com.example.data.ManagedAppInfo
 import com.example.data.OptimizationLogEntry
+import com.example.data.OverlayPositionPreset
 import com.example.data.PerformanceComponent
 import com.example.data.RootProcessItem
 import com.example.data.SafJunkFile
@@ -92,7 +94,7 @@ data class SystemPulseUiState(
     val hasNotificationPermission: Boolean = true,
     val hasOverlayPermission: Boolean = true,
     val coolingEffectTrigger: Int = 0,
-    val coolTempOffsetC: Float = 0f,
+    val lastExecutionReceipt: ExecutionReceipt? = null,
     val wifiState: WifiHealthState = WifiHealthState(),
     val speedTestState: SpeedTestState = SpeedTestState(),
     val batteryChargerState: BatteryChargerState = BatteryChargerState(),
@@ -318,10 +320,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val notifGranted = ThermalNotificationHelper.hasNotificationPermission(getApplication())
 
                 val cfg = latestThermalConfig
+                val cpuC = snapshot.realCpuTempCelsius
                 val severity = when {
-                    snapshot.cpuTempCelsius >= cfg.cpuThresholdC ||
+                    (cpuC != null && cpuC >= cfg.cpuThresholdC) ||
                         snapshot.batteryTempCelsius >= cfg.batteryThresholdC -> ThermalSeverity.OVERHEAT
-                    snapshot.cpuTempCelsius >= (cfg.cpuThresholdC - 6) ||
+                    (cpuC != null && cpuC >= (cfg.cpuThresholdC - 6)) ||
                         snapshot.batteryTempCelsius >= (cfg.batteryThresholdC - 3) -> ThermalSeverity.WARM
                     else -> ThermalSeverity.NORMAL
                 }
@@ -332,7 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         lastInAppAlertMs = now
                         ThermalNotificationHelper.postOverheatAlertNotification(
                             context = getApplication(),
-                            cpuTempC = snapshot.cpuTempCelsius,
+                            cpuTempC = snapshot.realCpuTempCelsius,
                             batteryTempC = snapshot.batteryTempCelsius,
                             isTest = false
                         )
@@ -507,10 +510,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val totalFreedMb = (outcome.freedRamBytes + outcome.clearedCacheBytes) / (1024f * 1024f)
             val memLabel = if (totalFreedMb >= 1f) String.format("%.1f MB", totalFreedMb) else "${(outcome.freedRamBytes + outcome.clearedCacheBytes) / 1024L} KB"
+            val receipt = engine.buildExecutionReceipt(
+                actionName = "Mem Reduct Boost",
+                executedSteps = listOfNotNull(
+                    "Trimmed ${outcome.trimmedProcessCount} background processes",
+                    if (clearCache) "Cleared app caches (${memLabel})" else null
+                )
+            )
             _uiState.update { state ->
                 state.copy(
                     isBoosting = false,
                     lastBoostOutcome = outcome,
+                    lastExecutionReceipt = receipt,
                     cleanScan = refreshedScan.copy(
                         safJunkFiles = state.cleanScan.safJunkFiles,
                         safFolderLabel = state.cleanScan.safFolderLabel,
@@ -809,12 +820,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isCooling = true,
-                    coolingEffectTrigger = it.coolingEffectTrigger + 1,
-                    coolTempOffsetC = 3.2f
+                    coolingEffectTrigger = it.coolingEffectTrigger + 1
                 )
             }
             val outcome = withContext(Dispatchers.IO) {
-                delay(550L)
+                delay(450L)
                 engine.runSmartBoost(
                     apps = _uiState.value.apps,
                     protectedSet = latestProtected,
@@ -825,26 +835,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val snapshot = withContext(Dispatchers.IO) {
                 engine.readTelemetrySnapshot()
             }
+            val receipt = engine.buildExecutionReceipt(
+                actionName = "Cryo Workload Cooldown",
+                executedSteps = listOf(
+                    "Reduced background load (${outcome.trimmedProcessCount} proc)",
+                    "Cleared cache (${outcome.clearedCacheBytes / 1024L} KB)"
+                )
+            )
             _uiState.update {
                 it.copy(
                     isCooling = false,
                     telemetry = snapshot,
                     lastBoostOutcome = outcome,
-                    statusBannerMessage = "تم التبريد الجليدي وتخفيف الحمل (${outcome.trimmedProcessCount} عملية)"
+                    lastExecutionReceipt = receipt,
+                    statusBannerMessage = "تم تخفيف الحمل الحراري وتقليص ${outcome.trimmedProcessCount} عملية عند ${snapshot.batteryTempCelsius.roundToIntCompat()}°C"
                 )
             }
             appendOptimizationLog(
-                title = "مبرد المعالج والبطارية",
-                detail = "تبريد فوري وتخفيف حمل ${outcome.trimmedProcessCount} عملية عند ${snapshot.batteryTempCelsius.toInt()}°C",
+                title = "تخفيف الحمل الحراري",
+                detail = "تقليص حمل ${outcome.trimmedProcessCount} عملية عند ${snapshot.batteryTempCelsius.toInt()}°C",
                 freedBytes = outcome.freedRamBytes + outcome.clearedCacheBytes
             )
-            // Gradual cool-down recovery after the frost wave completes
-            delay(1650L)
-            _uiState.update { it.copy(coolTempOffsetC = 1.4f) }
-            delay(650L)
-            _uiState.update { it.copy(coolTempOffsetC = 0f) }
         }
     }
+
+    private fun Float.roundToIntCompat(): Int = kotlin.math.round(this).toInt()
 
     fun trimSingleApp(packageName: String, appName: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1045,7 +1060,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         ThermalNotificationHelper.postOverheatAlertNotification(
             context = getApplication(),
-            cpuTempC = snap.cpuTempCelsius,
+            cpuTempC = snap.realCpuTempCelsius,
             batteryTempC = snap.batteryTempCelsius,
             isTest = true
         )
@@ -1196,6 +1211,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setFpsHudInGamesOnly(gamesOnly) }
     }
 
+    fun setOverlayOpacity(opacity: Float) {
+        viewModelScope.launch { prefs.setOverlayOpacity(opacity) }
+    }
+
+    fun setOverlayPositionPreset(preset: OverlayPositionPreset) {
+        viewModelScope.launch { prefs.setOverlayPositionPreset(preset) }
+    }
+
+    fun setOverlayCustomCoordinates(x: Int, y: Int) {
+        viewModelScope.launch { prefs.setOverlayCustomCoordinates(x, y) }
+    }
+
+    fun setOverlayTouchThrough(enabled: Boolean) {
+        viewModelScope.launch { prefs.setOverlayTouchThrough(enabled) }
+    }
+
     fun setAutoDetectAppsAndGames(enabled: Boolean) {
         viewModelScope.launch { prefs.setAutoDetectAppsAndGames(enabled) }
     }
@@ -1281,7 +1312,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applyProGraphicsProfileNow() {
         viewModelScope.launch {
             val gfx = gameGraphicsConfig.value
-            val (outcome, prevGov) = withContext(Dispatchers.IO) {
+            val (outcome, prevGov, receipt) = withContext(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = _uiState.value.apps,
                     protectedSet = latestProtected,
@@ -1297,7 +1328,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     telemetry = snapshot,
                     lastBoostOutcome = outcome,
-                    statusBannerMessage = "تم تطبيق ${gfx.upscaleTech.label} + ${gfx.frameGenLevel.label} وتفريغ ${outcome.trimmedProcessCount} عملية"
+                    lastExecutionReceipt = receipt,
+                    statusBannerMessage = if (receipt.skippedReason == null) {
+                        "تم تطبيق ${gfx.upscaleTech.label} + ${gfx.frameGenLevel.label} وتفريغ ${outcome.trimmedProcessCount} عملية"
+                    } else {
+                        "تم تفريغ ${outcome.trimmedProcessCount} عملية • ${receipt.skippedReason}"
+                    }
                 )
             }
             appendOptimizationLog(

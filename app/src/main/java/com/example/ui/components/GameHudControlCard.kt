@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -45,12 +48,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
+import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.TelemetrySnapshot
 import com.example.data.UpscaleTechMode
+import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricLarge
 import com.example.ui.theme.MonoMetricSmall
@@ -68,6 +74,9 @@ fun FloatingFpsHudCard(
     onSetAutoDetectAppsAndGames: (Boolean) -> Unit,
     onSetShowEntryAnimations: (Boolean) -> Unit,
     onSetShowSideMiniToolsBar: (Boolean) -> Unit,
+    onChangeOverlayOpacity: (Float) -> Unit,
+    onSelectOverlayPositionPreset: (OverlayPositionPreset) -> Unit,
+    onSetOverlayTouchThrough: (Boolean) -> Unit,
     onOpenOverlayPermission: () -> Unit,
     onOpenPinAppsDialog: () -> Unit,
     onOpenInAppMiniWindow: () -> Unit,
@@ -215,7 +224,7 @@ fun FloatingFpsHudCard(
                             color = fpsColor
                         )
                         Text(
-                            text = "/ ${fpsStats.targetHz}Hz (Max ${fpsStats.maxSupportedHz}Hz)",
+                            text = "/ ${fpsStats.targetHz}Hz (${fpsStats.fpsSourceLabel})",
                             style = MonoMetricSmall,
                             color = tc.mutedText,
                             modifier = Modifier.padding(bottom = 3.dp)
@@ -298,6 +307,75 @@ fun FloatingFpsHudCard(
                 checked = graphicsConfig.showSideMiniToolsBar,
                 onCheckedChange = onSetShowSideMiniToolsBar,
                 tag = "show_side_mini_tools_switch"
+            )
+
+            HorizontalDivider(color = tc.cardBorder)
+
+            // Floating HUD Opacity, Position Presets & Ghost Touch Lock
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = appText("شفافية النافذة العائمة", "Overlay Opacity"),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "${(graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f) * 100f).roundToInt()}%",
+                        style = MonoMetricSmall,
+                        color = tc.cpuAccent
+                    )
+                }
+                Slider(
+                    value = graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f),
+                    onValueChange = onChangeOverlayOpacity,
+                    valueRange = 0.25f..1.0f,
+                    colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
+                    modifier = Modifier.testTag("overlay_opacity_slider")
+                )
+
+                Text(
+                    text = appText("موقع عداد FPS الثابت", "Overlay Position Preset"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tc.mutedText
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OverlayPositionPreset.entries.forEach { preset ->
+                        val presetLabel = when (preset) {
+                            OverlayPositionPreset.TOP_START -> appText("أعلى البداية", "Top Start")
+                            OverlayPositionPreset.TOP_END -> appText("أعلى النهاية", "Top End")
+                            OverlayPositionPreset.BOTTOM_START -> appText("أسفل البداية", "Bot Start")
+                            OverlayPositionPreset.BOTTOM_END -> appText("أسفل النهاية", "Bot End")
+                            OverlayPositionPreset.CUSTOM -> appText("مخصص (سحب)", "Custom")
+                        }
+                        FilterChip(
+                            selected = graphicsConfig.overlayPositionPreset == preset,
+                            onClick = { onSelectOverlayPositionPreset(preset) },
+                            label = { Text(presetLabel, maxLines = 1) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("overlay_pos_${preset.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            HudSwitchRow(
+                title = appText("وضع الشبح (تمرير اللمس للعبة)", "Ghost Touch Pass-Through"),
+                subtitle = appText(
+                    "تمرير كل اللمسات للعبة خلف العداد دون أي اعتراض (فكّه من هنا أو الإشعار أو الحافة)",
+                    "Ignore touches on the FPS overlay while gaming (unlock here, side bar, or notification)"
+                ),
+                checked = graphicsConfig.overlayTouchThrough,
+                onCheckedChange = onSetOverlayTouchThrough,
+                tag = "overlay_touch_through_switch"
             )
 
             Row(
@@ -394,6 +472,7 @@ fun ProGraphicsAndFrameGenCard(
     privilegeStatus: PrivilegeStatusSnapshot,
     maxSupportedHz: Int,
     graphicsConfig: GameGraphicsConfig,
+    lastExecutionReceipt: ExecutionReceipt? = null,
     onSelectFrameGen: (FrameGenLevel) -> Unit,
     onSelectUpscaleTech: (UpscaleTechMode) -> Unit,
     onChangeRenderScale: (Int) -> Unit,
@@ -702,6 +781,43 @@ fun ProGraphicsAndFrameGenCard(
                         .testTag("reset_resolution_button")
                 ) {
                     Text("أصلية", maxLines = 1)
+                }
+            }
+
+            if (lastExecutionReceipt != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, tc.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("execution_receipt_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "${lastExecutionReceipt.actionName} • ${lastExecutionReceipt.usedTier.badge}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = tc.ramAccent
+                        )
+                        if (lastExecutionReceipt.executedSteps.isNotEmpty()) {
+                            Text(
+                                text = lastExecutionReceipt.executedSteps.joinToString(" • "),
+                                style = MonoMetricSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        lastExecutionReceipt.skippedReason?.let { skip ->
+                            Text(
+                                text = skip,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.batteryAccent
+                            )
+                        }
+                    }
                 }
             }
         }

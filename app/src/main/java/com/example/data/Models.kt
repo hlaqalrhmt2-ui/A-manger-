@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 enum class MainTab {
     DASHBOARD,
     PERFORMANCE,
+    BATTERY,
     TASK_MANAGER,
     GAMES,
     TOOLS,
@@ -146,6 +147,17 @@ enum class UpscaleTechMode(
     )
 }
 
+enum class OverlayPositionPreset(
+    val labelAr: String,
+    val labelEn: String
+) {
+    TOP_START("أعلى اليسار", "Top Left"),
+    TOP_END("أعلى اليمين", "Top Right"),
+    BOTTOM_START("أسفل اليسار", "Bottom Left"),
+    BOTTOM_END("أسفل اليمين", "Bottom Right"),
+    CUSTOM("موضع مخصص", "Custom")
+}
+
 data class GameGraphicsConfig(
     val fpsOverlayEnabled: Boolean = false,
     val fpsOverlayCompact: Boolean = false,
@@ -162,7 +174,12 @@ data class GameGraphicsConfig(
     val touchBoostEnabled: Boolean = true,
     val motionTraceBoostEnabled: Boolean = true, // Max Display Refresh Lock (locks to highest panel Hz)
     val pinnedOverlayApps: Set<String> = emptySet(),
-    val showMiniFloatingTools: Boolean = true
+    val showMiniFloatingTools: Boolean = true,
+    val overlayOpacity: Float = 0.90f,
+    val overlayPositionPreset: OverlayPositionPreset = OverlayPositionPreset.TOP_START,
+    val overlayPosX: Int = 24,
+    val overlayPosY: Int = 140,
+    val overlayTouchThrough: Boolean = false
 )
 
 data class FpsLiveStats(
@@ -176,6 +193,7 @@ data class FpsLiveStats(
     val stabilityPercent: Int = 98,
     val isFrameGenActive: Boolean = false,
     val frameGenMultiplier: Float = 1.0f,
+    val fpsSourceLabel: String = "Choreographer",
     val fpsHistory: List<Float> = List(30) { 60f }
 )
 
@@ -226,13 +244,17 @@ data class TelemetrySnapshot(
     val networkRxKbps: Float = 0f,
     val networkTxKbps: Float = 0f,
     val networkHistory: List<Float> = List(30) { 0f },
-    val gpuHistory: List<Float> = List(30) { 0f },
-    val cpuTempCelsius: Float = 36f,
-    val isCpuTempEstimated: Boolean = true,
-    val cpuTempSourceLabel: String = "تقدير حراري ذكي",
-    val cpuTempHistory: List<Float> = List(30) { 36f },
+    val gpuUsagePercent: Float? = null,
+    val gpuHistory: List<Float> = emptyList(),
+    val hasRealCpuClocks: Boolean = false,
+    val hasRealThermalSensor: Boolean = false,
+    val realCpuTempCelsius: Float? = null,
+    val cpuTempCelsius: Float = 0f,
+    val isCpuTempEstimated: Boolean = false,
+    val cpuTempSourceLabel: String = "يتطلب Shizuku أو Root",
+    val cpuTempHistory: List<Float> = emptyList(),
     val batteryTempHistory: List<Float> = List(30) { 30f },
-    val peakCpuTempCelsius: Float = 36f,
+    val peakCpuTempCelsius: Float = 0f,
     val peakBatteryTempCelsius: Float = 30f,
     val deviceBrandModel: String = "",
     val androidVersion: String = "",
@@ -241,7 +263,16 @@ data class TelemetrySnapshot(
     val deviceTier: DeviceTier = DeviceTier.BALANCED,
     val healthScore: Int = 85,
     val rootSnapshot: RootHardwareSnapshot = RootHardwareSnapshot(),
-    val componentSpecs: DeviceComponentSpecs = DeviceComponentSpecs()
+    val componentSpecs: DeviceComponentSpecs = DeviceComponentSpecs(),
+    val privilegedSourceLabel: String = ""
+)
+
+data class ExecutionReceipt(
+    val actionName: String,
+    val usedTier: PrivilegeTier,
+    val executedSteps: List<String> = emptyList(),
+    val skippedReason: String? = null,
+    val timestampMs: Long = System.currentTimeMillis()
 )
 
 data class ManagedAppInfo(
@@ -446,7 +477,19 @@ data class BatteryChargerState(
     val dischargeProgress: Float = 0f,
     val lastDischargeSummary: String? = null,
     val lastChargeBoostSummary: String? = null,
-    val estimatedMinutesToFull: Int? = null
+    val estimatedMinutesToFull: Int? = null,
+    val healthCode: Int = 2,
+    val healthLabel: String = "جيدة",
+    val healthLabelEn: String = "Good",
+    val estimatedHealthPercent: Int = 100,
+    val designCapacityMah: Int = 0,
+    val estimatedCapacityMah: Int = 0,
+    val currentChargeMah: Int = 0,
+    val cycleCount: Int? = null,
+    val batteryTechnology: String = "Li-ion",
+    val chargingSpeedLabel: String = "على البطارية",
+    val chargingSpeedLabelEn: String = "Discharging",
+    val isCapacityEstimated: Boolean = true
 )
 
 enum class CpuBoostProfile(

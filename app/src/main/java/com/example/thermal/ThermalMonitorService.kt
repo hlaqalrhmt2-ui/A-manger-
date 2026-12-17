@@ -76,8 +76,8 @@ class ThermalMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val initialNotif = ThermalNotificationHelper.buildGuardNotification(
             context = this,
-            cpuTempC = 36f,
-            batteryTempC = 31f,
+            cpuTempC = null,
+            batteryTempC = 30f,
             antiLagLabel = if (latestAntiLagConfig.persistentBackground) latestAntiLagConfig.mode.label else null
         )
         runCatching {
@@ -147,27 +147,27 @@ class ThermalMonitorService : Service() {
                 if (ThermalNotificationHelper.hasNotificationPermission(applicationContext)) {
                     val guardNotif = ThermalNotificationHelper.buildGuardNotification(
                         context = applicationContext,
-                        cpuTempC = snap.cpuTempCelsius,
+                        cpuTempC = snap.realCpuTempCelsius,
                         batteryTempC = snap.batteryTempCelsius,
                         antiLagLabel = if (antiLag.persistentBackground) antiLag.mode.label else null
                     )
                     nm.notify(ThermalNotificationHelper.NOTIFICATION_ID_GUARD, guardNotif)
                 }
 
-                val cpuHigh = snap.cpuTempCelsius >= cfg.cpuThresholdC
+                val cpuHigh = snap.realCpuTempCelsius?.let { it >= cfg.cpuThresholdC } == true
                 val batHigh = snap.batteryTempCelsius >= cfg.batteryThresholdC
                 if (cfg.alertsEnabled && (cpuHigh || batHigh)) {
                     val cooldownPassed = (now - lastAlertTimestampMs) >= 120_000L
-                    val spikedHigher = (snap.cpuTempCelsius - lastAlertCpuTemp >= 3f) ||
+                    val spikedHigher = ((snap.realCpuTempCelsius ?: 0f) - lastAlertCpuTemp >= 3f && snap.realCpuTempCelsius != null) ||
                         (snap.batteryTempCelsius - lastAlertBatteryTemp >= 2f)
 
                     if (cooldownPassed || spikedHigher) {
                         lastAlertTimestampMs = now
-                        lastAlertCpuTemp = snap.cpuTempCelsius
+                        lastAlertCpuTemp = snap.realCpuTempCelsius ?: 0f
                         lastAlertBatteryTemp = snap.batteryTempCelsius
                         ThermalNotificationHelper.postOverheatAlertNotification(
                             context = applicationContext,
-                            cpuTempC = snap.cpuTempCelsius,
+                            cpuTempC = snap.realCpuTempCelsius,
                             batteryTempC = snap.batteryTempCelsius,
                             isTest = false
                         )

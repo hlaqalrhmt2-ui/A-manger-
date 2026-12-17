@@ -1,14 +1,19 @@
 package com.example
 
 import android.content.Context
+import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AntiLagConfig
+import com.example.data.BatteryChargerEngine
+import com.example.data.BatteryChargerState
 import com.example.data.ElevatedPrivilegeBridge
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
+import com.example.data.MainTab
+import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeTier
 import com.example.data.RootAccessManager
 import com.example.data.SystemTelemetryEngine
@@ -128,5 +133,95 @@ class ExampleRobolectricTest {
         assertTrue(snap.activeTier == PrivilegeTier.STANDARD || snap.activeTier == PrivilegeTier.USAGE_WATCHER)
         assertTrue(snap.isOverlaySupported)
         bridge.destroy()
+    }
+
+    @Test
+    fun `battery monitor tab and capacity health estimator behave accurately`() {
+        assertTrue(MainTab.entries.contains(MainTab.BATTERY))
+        assertEquals(
+            88,
+            BatteryChargerEngine.estimateBatteryHealthPercent(
+                healthCode = BatteryManager.BATTERY_HEALTH_GOOD,
+                designCapacityMah = 5000,
+                estimatedCapacityMah = 4400
+            )
+        )
+        assertEquals(
+            100,
+            BatteryChargerEngine.estimateBatteryHealthPercent(
+                healthCode = BatteryManager.BATTERY_HEALTH_GOOD,
+                designCapacityMah = 5000,
+                estimatedCapacityMah = 0
+            )
+        )
+        assertEquals(
+            85,
+            BatteryChargerEngine.estimateBatteryHealthPercent(
+                healthCode = BatteryManager.BATTERY_HEALTH_OVERHEAT,
+                designCapacityMah = 0,
+                estimatedCapacityMah = 0
+            )
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = BatteryChargerEngine(context, RootAccessManager())
+        val state = engine.readBatteryChargerState(BatteryChargerState(), chargeBoosterActive = false)
+        assertTrue(state.batteryPercent in 0..100)
+        assertTrue(state.estimatedHealthPercent in 20..100)
+        assertTrue(state.healthLabel.isNotBlank())
+        assertTrue(state.healthLabelEn.isNotBlank())
+        assertTrue(state.chargingSpeedLabel.isNotBlank())
+        assertTrue(state.chargingSpeedLabelEn.isNotBlank())
+    }
+
+    @Test
+    fun `floating overlay customization defaults and telemetry zero-fake guarantees hold`() {
+        val cfg = GameGraphicsConfig()
+        assertEquals(0.90f, cfg.overlayOpacity, 0.001f)
+        assertEquals(OverlayPositionPreset.TOP_START, cfg.overlayPositionPreset)
+        assertFalse(cfg.overlayTouchThrough)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SystemTelemetryEngine(context)
+        val snap = engine.readTelemetrySnapshot()
+        // Without Shizuku or Root in unit test JVM, blocked metrics must NOT be fabricated
+        assertNull(snap.gpuUsagePercent)
+        assertTrue(snap.gpuHistory.isEmpty())
+        assertFalse(snap.hasRealCpuClocks)
+        assertEquals(0, snap.cpuAvgClockMhz)
+        assertNull(snap.realCpuTempCelsius)
+        assertFalse(snap.isCpuTempEstimated)
+        assertTrue(snap.cpuTempHistory.isEmpty())
+
+        val (_, _, receipt) = engine.applyProGameGraphicsProfile(
+            apps = emptyList(),
+            protectedSet = emptySet(),
+            restrictedSet = emptySet(),
+            graphicsConfig = cfg,
+            targetGamePackage = null
+        )
+        assertTrue(receipt.actionName.isNotBlank())
+        assertTrue(receipt.usedTier == PrivilegeTier.STANDARD || receipt.usedTier == PrivilegeTier.USAGE_WATCHER)
+    }
+
+    @Test
+    fun `fps meter ingests privileged surfaceflinger sample without inflating`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tracker = FpsMeterTracker(context)
+        tracker.ingestPrivilegedSample(
+            ElevatedPrivilegeBridge.PrivilegedFpsSample(
+                measuredFps = 54,
+                avgFrameTimeMs = 18.5f,
+                onePercentLowFps = 48,
+                droppedFrames = 2,
+                sourceLabel = "SurfaceFlinger"
+            )
+        )
+        val stats = tracker.stats.value
+        assertEquals(54, stats.currentFps)
+        assertEquals(54, stats.baseFps)
+        assertEquals(1.0f, stats.frameGenMultiplier, 0.001f)
+        assertEquals(18.5f, stats.frameTimeMs, 0.01f)
+        assertEquals("SurfaceFlinger", stats.fpsSourceLabel)
     }
 }

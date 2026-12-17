@@ -33,6 +33,7 @@ import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
 import com.example.data.ManagedAppInfo
+import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
@@ -130,6 +131,17 @@ class FloatingGameHudService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_UNLOCK_TOUCH_THROUGH) {
+            serviceScope.launch {
+                prefs.setOverlayTouchThrough(false)
+                val updated = graphicsConfigFlow.value.copy(overlayTouchThrough = false)
+                graphicsConfigFlow.value = updated
+                updateFpsHudLayoutParams(updated)
+                showTransientNote("تم فك قفل اللمس عن شريط FPS")
+            }
+            return START_STICKY
+        }
+
         if (intent?.action == ACTION_TRIGGER_GAME_ENTRY) {
             if (!canDrawOverlays(this)) {
                 stopSelf()
@@ -172,6 +184,12 @@ class FloatingGameHudService : Service() {
             Intent(this, FloatingGameHudService::class.java).apply { action = ACTION_STOP_OVERLAY },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val unlockTouchIntent = PendingIntent.getService(
+            this,
+            512,
+            Intent(this, FloatingGameHudService::class.java).apply { action = ACTION_UNLOCK_TOUCH_THROUGH },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, ThermalNotificationHelper.CHANNEL_GUARD)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle("أدوات A Manager وحالة الجهاز نشطة")
@@ -179,6 +197,7 @@ class FloatingGameHudService : Service() {
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setSilent(true)
+            .addAction(android.R.drawable.ic_lock_idle_lock, "فك اللمس", unlockTouchIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إخفاء", stopIntent)
             .build()
 
@@ -205,6 +224,7 @@ class FloatingGameHudService : Service() {
                 isExpandedFlow.value = !cfg.fpsOverlayCompact
                 fpsTracker.setFrameGenMode(cfg.frameGenLevel != FrameGenLevel.OFF)
                 refreshQuickAppsList(allAppsFlow.value, cfg.pinnedOverlayApps)
+                updateFpsHudLayoutParams(cfg)
             }
         }
         serviceScope.launch { prefs.gameModeConfig.collect { gameModeConfigFlow.value = it } }
@@ -272,8 +292,18 @@ class FloatingGameHudService : Service() {
                     if (hudOverlayView != null || miniPopupView != null || isSideDockExpandedFlow.value) {
                         telemetryFlow.value = engine.readTelemetrySnapshot()
                     }
+                    if (hudOverlayView != null && engine.privilegeBridge.isShellPrivileged()) {
+                        val targetHz = fpsTracker.stats.value.targetHz
+                        val privFps = engine.privilegeBridge.sampleRealForegroundFps(
+                            targetPackage = lastDetectedForegroundPkg,
+                            targetHz = targetHz
+                        )
+                        if (privFps != null) {
+                            fpsTracker.ingestPrivilegedSample(privFps)
+                        }
+                    }
                 }
-                delay(if (isLowRam) 2800L else 1600L)
+                delay(if (isLowRam) 2800L else 1400L)
             }
         }
     }
@@ -386,22 +416,68 @@ class FloatingGameHudService : Service() {
     }
 
     // region 1. Floating FPS HUD Window
+    private fun resolveFpsHudFlags(touchThrough: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (touchThrough) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        return flags
+    }
+
+    private fun applyPresetGeometry(lp: WindowManager.LayoutParams, cfg: GameGraphicsConfig) {
+        when (cfg.overlayPositionPreset) {
+            OverlayPositionPreset.TOP_START -> {
+                lp.gravity = Gravity.TOP or Gravity.START
+                lp.x = 24
+                lp.y = 140
+            }
+            OverlayPositionPreset.TOP_END -> {
+                lp.gravity = Gravity.TOP or Gravity.END
+                lp.x = 24
+                lp.y = 140
+            }
+            OverlayPositionPreset.BOTTOM_START -> {
+                lp.gravity = Gravity.BOTTOM or Gravity.START
+                lp.x = 24
+                lp.y = 140
+            }
+            OverlayPositionPreset.BOTTOM_END -> {
+                lp.gravity = Gravity.BOTTOM or Gravity.END
+                lp.x = 24
+                lp.y = 140
+            }
+            OverlayPositionPreset.CUSTOM -> {
+                lp.gravity = Gravity.TOP or Gravity.START
+                lp.x = cfg.overlayPosX.coerceAtLeast(0)
+                lp.y = cfg.overlayPosY.coerceAtLeast(0)
+            }
+        }
+    }
+
+    private fun updateFpsHudLayoutParams(cfg: GameGraphicsConfig) {
+        val view = hudOverlayView ?: return
+        val lp = hudLayoutParams ?: return
+        lp.flags = resolveFpsHudFlags(cfg.overlayTouchThrough)
+        applyPresetGeometry(lp, cfg)
+        runCatching { windowManager.updateViewLayout(view, lp) }
+    }
+
     private fun ensureFpsHudAttached() {
         if (hudOverlayView != null) return
         val owner = OverlayLifecycleOwner().also { it.onCreate() }
         hudLifecycleOwner = owner
+        val initCfg = graphicsConfigFlow.value
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            resolveFpsHudFlags(initCfg.overlayTouchThrough),
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 140
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && graphicsConfigFlow.value.motionTraceBoostEnabled) {
+            applyPresetGeometry(this, initCfg)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && initCfg.motionTraceBoostEnabled) {
                 fpsTracker.readBestDisplayModeId()?.let { preferredDisplayModeId = it }
                 preferredRefreshRate = fpsTracker.stats.value.maxSupportedHz.toFloat()
             }
@@ -439,10 +515,32 @@ class FloatingGameHudService : Service() {
                             isExpanded = expanded,
                             onDragDelta = { dx, dy ->
                                 hudLayoutParams?.let { lp ->
+                                    if (lp.gravity != (Gravity.TOP or Gravity.START)) {
+                                        val screenLoc = IntArray(2)
+                                        getLocationOnScreen(screenLoc)
+                                        lp.gravity = Gravity.TOP or Gravity.START
+                                        lp.x = screenLoc[0].coerceAtLeast(0)
+                                        lp.y = screenLoc[1].coerceAtLeast(0)
+                                    }
                                     lp.x = (lp.x + dx.roundToInt()).coerceAtLeast(0)
                                     lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(0)
                                     runCatching { windowManager.updateViewLayout(this, lp) }
                                 }
+                            },
+                            onDragEnd = {
+                                hudLayoutParams?.let { lp ->
+                                    serviceScope.launch {
+                                        prefs.setOverlayCustomCoordinates(lp.x, lp.y)
+                                    }
+                                }
+                            },
+                            onToggleTouchThrough = {
+                                val next = !graphicsCfg.overlayTouchThrough
+                                serviceScope.launch { prefs.setOverlayTouchThrough(next) }
+                                showTransientNote(
+                                    if (next) "وضع الشبح نشط — فك اللمس من الشريط الجانبي أو الإشعار"
+                                    else "تم فتح اللمس لشريط FPS"
+                                )
                             },
                             onToggleExpand = {
                                 val nextCompact = expanded
@@ -581,6 +679,7 @@ class FloatingGameHudService : Service() {
                             foregroundKind = fgKind,
                             isPinned = cfg.fpsOverlayPinned,
                             fpsOverlayEnabled = cfg.fpsOverlayEnabled,
+                            overlayTouchThrough = cfg.overlayTouchThrough,
                             renderBadge = cfg.upscaleTech.badge,
                             ramPercentText = "${telemetry.ramPercent.roundToInt()}%",
                             quickApps = quickApps,
@@ -600,6 +699,11 @@ class FloatingGameHudService : Service() {
                             onToggleFpsHud = {
                                 serviceScope.launch {
                                     prefs.setFpsOverlayEnabled(!cfg.fpsOverlayEnabled)
+                                }
+                            },
+                            onToggleTouchThrough = {
+                                serviceScope.launch {
+                                    prefs.setOverlayTouchThrough(!cfg.overlayTouchThrough)
                                 }
                             },
                             onBoostRam = { runMiniRamClean() },
@@ -907,6 +1011,7 @@ class FloatingGameHudService : Service() {
         private const val NOTIFICATION_ID = 4409
         const val ACTION_STOP_OVERLAY = "com.example.action.STOP_FLOATING_HUD"
         const val ACTION_TRIGGER_GAME_ENTRY = "com.example.action.TRIGGER_GAME_ENTRY"
+        const val ACTION_UNLOCK_TOUCH_THROUGH = "com.example.action.UNLOCK_TOUCH_THROUGH"
         const val EXTRA_APP_NAME = "extra_app_name"
         const val EXTRA_IS_GAME = "extra_is_game"
 

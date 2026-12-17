@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -55,6 +56,11 @@ class AppPreferencesRepository(private val context: Context) {
         val TOUCH_BOOST_ENABLED = booleanPreferencesKey("touch_boost_enabled")
         val MOTION_TRACE_BOOST_ENABLED = booleanPreferencesKey("motion_trace_boost_enabled")
         val PINNED_OVERLAY_APPS = stringSetPreferencesKey("pinned_overlay_apps")
+        val OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
+        val OVERLAY_POSITION_PRESET = stringPreferencesKey("overlay_position_preset")
+        val OVERLAY_POS_X = intPreferencesKey("overlay_pos_x")
+        val OVERLAY_POS_Y = intPreferencesKey("overlay_pos_y")
+        val OVERLAY_TOUCH_THROUGH = booleanPreferencesKey("overlay_touch_through")
         val WIFI_LOW_LATENCY_LOCK = booleanPreferencesKey("wifi_low_latency_lock")
         val WIFI_DNS_PRESET = stringPreferencesKey("wifi_dns_preset")
         val CHARGE_BOOSTER_ENABLED = booleanPreferencesKey("charge_booster_enabled")
@@ -131,6 +137,9 @@ class AppPreferencesRepository(private val context: Context) {
         val fg = runCatching { FrameGenLevel.valueOf(fgName) }.getOrDefault(FrameGenLevel.X2_SMOOTH)
         val upName = prefs[Keys.UPSCALE_TECH_MODE] ?: UpscaleTechMode.FSR_QUALITY.name
         val up = runCatching { UpscaleTechMode.valueOf(upName) }.getOrDefault(UpscaleTechMode.FSR_QUALITY)
+        val posName = prefs[Keys.OVERLAY_POSITION_PRESET] ?: OverlayPositionPreset.TOP_START.name
+        val posPreset = runCatching { OverlayPositionPreset.valueOf(posName) }
+            .getOrDefault(OverlayPositionPreset.TOP_START)
         GameGraphicsConfig(
             fpsOverlayEnabled = prefs[Keys.HUD_OVERLAY_ENABLED] ?: false,
             fpsOverlayCompact = prefs[Keys.HUD_OVERLAY_COMPACT] ?: false,
@@ -147,8 +156,33 @@ class AppPreferencesRepository(private val context: Context) {
             touchBoostEnabled = prefs[Keys.TOUCH_BOOST_ENABLED] ?: true,
             motionTraceBoostEnabled = prefs[Keys.MOTION_TRACE_BOOST_ENABLED] ?: true,
             pinnedOverlayApps = prefs[Keys.PINNED_OVERLAY_APPS] ?: emptySet(),
-            showMiniFloatingTools = prefs[Keys.SHOW_MINI_FLOATING_TOOLS] ?: true
+            showMiniFloatingTools = prefs[Keys.SHOW_MINI_FLOATING_TOOLS] ?: true,
+            overlayOpacity = (prefs[Keys.OVERLAY_OPACITY] ?: 0.90f).coerceIn(0.25f, 1.0f),
+            overlayPositionPreset = posPreset,
+            overlayPosX = (prefs[Keys.OVERLAY_POS_X] ?: 24).coerceAtLeast(0),
+            overlayPosY = (prefs[Keys.OVERLAY_POS_Y] ?: 140).coerceAtLeast(0),
+            overlayTouchThrough = prefs[Keys.OVERLAY_TOUCH_THROUGH] ?: false
         )
+    }
+
+    suspend fun setOverlayOpacity(opacity: Float) {
+        context.dataStore.edit { it[Keys.OVERLAY_OPACITY] = opacity.coerceIn(0.25f, 1.0f) }
+    }
+
+    suspend fun setOverlayPositionPreset(preset: OverlayPositionPreset) {
+        context.dataStore.edit { it[Keys.OVERLAY_POSITION_PRESET] = preset.name }
+    }
+
+    suspend fun setOverlayCustomCoordinates(x: Int, y: Int) {
+        context.dataStore.edit {
+            it[Keys.OVERLAY_POSITION_PRESET] = OverlayPositionPreset.CUSTOM.name
+            it[Keys.OVERLAY_POS_X] = x.coerceAtLeast(0)
+            it[Keys.OVERLAY_POS_Y] = y.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setOverlayTouchThrough(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.OVERLAY_TOUCH_THROUGH] = enabled }
     }
 
     suspend fun setMotionTraceBoostEnabled(enabled: Boolean) {

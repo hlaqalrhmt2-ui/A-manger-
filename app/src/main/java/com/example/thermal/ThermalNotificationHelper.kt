@@ -62,7 +62,7 @@ object ThermalNotificationHelper {
 
     fun buildGuardNotification(
         context: Context,
-        cpuTempC: Float,
+        cpuTempC: Float?,
         batteryTempC: Float,
         antiLagLabel: String? = null
     ): Notification {
@@ -95,11 +95,16 @@ object ThermalNotificationHelper {
         } else {
             "مراقب حرارة الألعاب نشط"
         }
+        val textLine = if (cpuTempC != null) {
+            "المعالج ${cpuTempC.roundToInt()}°C • البطارية ${batteryTempC.roundToInt()}°C"
+        } else {
+            "البطارية ${batteryTempC.roundToInt()}°C • مراقبة الحرارة النشطة"
+        }
 
         return NotificationCompat.Builder(context, CHANNEL_GUARD)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle(title)
-            .setContentText("المعالج ${cpuTempC.roundToInt()}°C • البطارية ${batteryTempC.roundToInt()}°C")
+            .setContentText(textLine)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -111,7 +116,7 @@ object ThermalNotificationHelper {
 
     fun postOverheatAlertNotification(
         context: Context,
-        cpuTempC: Float,
+        cpuTempC: Float?,
         batteryTempC: Float,
         isTest: Boolean = false
     ) {
@@ -139,7 +144,11 @@ object ThermalNotificationHelper {
         } else {
             "تنبيه ارتفاع الحرارة أثناء اللعب!"
         }
-        val body = "المعالج ${cpuTempC.roundToInt()}°C • البطارية ${batteryTempC.roundToInt()}°C — اضغط «تبريد سريع» لتخفيف الحمل دون مغادرة اللعبة."
+        val body = if (cpuTempC != null) {
+            "المعالج ${cpuTempC.roundToInt()}°C • البطارية ${batteryTempC.roundToInt()}°C — اضغط «تبريد سريع» لتخفيف الحمل دون مغادرة اللعبة."
+        } else {
+            "حرارة البطارية ${batteryTempC.roundToInt()}°C — اضغط «تبريد سريع» لتخفيف الحمل دون مغادرة اللعبة."
+        }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERT)
             .setSmallIcon(R.mipmap.ic_launcher_round)

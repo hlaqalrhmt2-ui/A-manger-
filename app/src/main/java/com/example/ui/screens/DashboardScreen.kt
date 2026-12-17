@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import com.example.ui.localization.appText
 import com.example.ui.components.ElevatedPermissionsCard
+import com.example.ui.components.TurboBoostButton
 
 @Composable
 fun DashboardScreen(
@@ -346,44 +347,12 @@ fun DashboardScreen(
                             }
                         }
 
-                        Button(
-                            onClick = onSmartBoost,
-                            enabled = !uiState.isBoosting,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("smart_boost_button"),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            if (uiState.isBoosting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("جاري التحسين...")
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.RocketLaunch,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (root.isRootGranted) {
-                                        "تنظيف الرام العميق Mem Reduct (Root)"
-                                    } else {
-                                        "تنظيف الرام العميق (Mem Reduct)"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
+                        TurboBoostButton(
+                            isBoosting = uiState.isBoosting,
+                            isRootGranted = root.isRootGranted,
+                            liteAnimations = liteAnimations,
+                            onClick = onSmartBoost
+                        )
 
                         AnimatedVisibility(visible = uiState.lastBoostOutcome != null) {
                             uiState.lastBoostOutcome?.let { outcome ->
@@ -534,7 +503,7 @@ fun DashboardScreen(
                         )
                         DashboardPowerTile(
                             title = appText("تبريد جليدي", "Cooler"),
-                            subtitle = "${telemetry.cpuTempCelsius.roundToInt()}°C",
+                            subtitle = (telemetry.realCpuTempCelsius ?: telemetry.batteryTempCelsius).let { "${it.roundToInt()}°C" },
                             accent = tc.cpuAccent,
                             onClick = onRunThermalCooler,
                             modifier = Modifier
@@ -636,10 +605,10 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val gpuLatest = telemetry.gpuHistory.lastOrNull() ?: 0f
+                    val gpuPercent = telemetry.gpuUsagePercent
                     TelemetryBentoCard(
                         title = "الرسوميات GPU",
-                        primaryMetric = formatPercent(gpuLatest),
+                        primaryMetric = gpuPercent?.let { formatPercent(it) } ?: appText("مقفل • Shizuku/Root", "Locked"),
                         subtitle = specs.gpuRenderer.take(18),
                         icon = Icons.Rounded.VideogameAsset,
                         accentColor = tc.storageAccent,
@@ -650,13 +619,13 @@ fun DashboardScreen(
                             .testTag("bento_gpu_card")
                     )
                     TelemetryBentoCard(
-                        title = "البطارية",
+                        title = appText("البطارية", "Battery"),
                         primaryMetric = "${telemetry.batteryLevel}%",
-                        subtitle = "${telemetry.batteryTempCelsius.roundToInt()}°C • ${if (telemetry.isCharging) "يشحن" else "تفريغ"}",
+                        subtitle = "${telemetry.batteryTempCelsius.roundToInt()}°C • ${if (telemetry.isCharging) appText("يشحن", "Charging") else appText("تفريغ", "Discharging")}",
                         icon = if (telemetry.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                         accentColor = if (telemetry.batteryTempCelsius >= 40f) tc.dangerAccent else tc.batteryAccent,
                         history = telemetry.batteryHistory,
-                        onClick = { onOpenPerformance(PerformanceComponent.BATTERY) },
+                        onClick = { onNavigateTab(MainTab.BATTERY) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("bento_battery_card")

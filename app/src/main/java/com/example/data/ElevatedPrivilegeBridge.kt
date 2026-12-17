@@ -725,6 +725,213 @@ class ElevatedPrivilegeBridge(
         }.getOrDefault(false)
     }
 
+    data class PrivilegedTelemetrySample(
+        val procStatLine: String? = null,
+        val coreCurMhz: List<Int> = emptyList(),
+        val coreMaxMhz: List<Int> = emptyList(),
+        val governor: String = "",
+        val gpuUsagePercent: Float? = null,
+        val gpuLabel: String = "",
+        val thermalZones: List<ThermalZoneReading> = emptyList(),
+        val usedTier: PrivilegeTier = PrivilegeTier.STANDARD
+    )
+
+    data class PrivilegedFpsSample(
+        val measuredFps: Int,
+        val avgFrameTimeMs: Float,
+        val onePercentLowFps: Int,
+        val droppedFrames: Int,
+        val sourceLabel: String
+    )
+
+    /**
+     * Unified single-IPC batch telemetry collector for Root (`su`) and Shizuku (`UID 2000`).
+     * Never fabricates clock speeds, GPU loads, or temperatures.
+     */
+    fun collectPrivilegedTelemetrySample(cores: Int): PrivilegedTelemetrySample? {
+        if (!isShellPrivileged()) return null
+        val safeCores = cores.coerceIn(1, 16)
+        val cmd = """
+            head -n1 /proc/stat 2>/dev/null
+            echo "==FREQ=="
+            for i in $(seq 0 ${safeCores - 1}); do
+                p="/sys/devices/system/cpu/cpu${'$'}i/cpufreq"
+                if [ -d "${'$'}p" ]; then
+                    echo "${'$'}i|$(cat "${'$'}p/scaling_cur_freq" 2>/dev/null)|$(cat "${'$'}p/cpuinfo_max_freq" 2>/dev/null)"
+                fi
+            done
+            echo "==GOV=="
+            cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null
+            echo "==GPU=="
+            echo "KGSL_BUSY=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)"
+            echo "KGSL_CLK=$(cat /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)"
+            echo "MALI_UTIL=$(cat /sys/class/misc/mali0/device/utilization 2>/dev/null)"
+            echo "==THERM=="
+            for z in /sys/class/thermal/thermal_zone*; do
+                if [ -e "${'$'}z/temp" ]; then
+                    echo "$(cat "${'$'}z/type" 2>/dev/null)|$(cat "${'$'}z/temp" 2>/dev/null)"
+                fi
+            done
+        """.trimIndent()
+
+        val res = execPrivileged(cmd, timeoutMs = 1800L)
+        if (!res.success && res.output.isBlank()) return null
+
+        val curList = MutableList(safeCores) { 0 }
+        val maxList = MutableList(safeCores) { 0 }
+        var procStat: String? = null
+        var governor = ""
+        var kgslBusy: Float? = null
+        var kgslClk: Int? = null
+        var maliUtil: Float? = null
+        val zones = mutableListOf<ThermalZoneReading>()
+
+        var section = "STAT"
+        res.output.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            when {
+                line == "==FREQ==" -> section = "FREQ"
+                line == "==GOV==" -> section = "GOV"
+                line == "==GPU==" -> section = "GPU"
+                line == "==THERM==" -> section = "THERM"
+                line.isBlank() -> Unit
+                section == "STAT" && line.startsWith("cpu ") -> procStat = line
+                section == "FREQ" -> {
+                    val parts = line.split("|")
+                    if (parts.size == 3) {
+                        val idx = parts[0].toIntOrNull()
+                        val curKhz = parts[1].trim().toIntOrNull()
+                        val maxKhz = parts[2].trim().toIntOrNull()
+                        if (idx != null && idx in 0 until safeCores) {
+                            if (curKhz != null && curKhz > 0) curList[idx] = curKhz / 1000
+                            if (maxKhz != null && maxKhz > 0) maxList[idx] = maxKhz / 1000
+                        }
+                    }
+                }
+                section == "GOV" -> {
+                    if (governor.isBlank()) governor = line
+                }
+                section == "GPU" -> {
+                    when {
+                        line.startsWith("KGSL_BUSY=") -> {
+                            kgslBusy = line.removePrefix("KGSL_BUSY=").replace("%", "").trim().toFloatOrNull()
+                        }
+                        line.startsWith("KGSL_CLK=") -> {
+                            kgslClk = line.removePrefix("KGSL_CLK=").trim().toIntOrNull()
+                        }
+                        line.startsWith("MALI_UTIL=") -> {
+                            maliUtil = line.removePrefix("MALI_UTIL=").trim().toFloatOrNull()
+                        }
+                    }
+                }
+                section == "THERM" -> {
+                    val parts = line.split("|")
+                    if (parts.size == 2) {
+                        val type = parts[0].trim()
+                        val raw = parts[1].trim().toFloatOrNull()
+                        if (type.isNotBlank() && raw != null) {
+                            val celsius = if (raw > 200f) raw / 1000f else raw
+                            if (celsius in 5f..110f) zones.add(ThermalZoneReading(type, celsius))
+                        }
+                    }
+                }
+            }
+        }
+
+        val gpuPercent = (kgslBusy ?: maliUtil)?.coerceIn(0f, 100f)
+        val gpuLabel = when {
+            kgslBusy != null || kgslClk != null -> buildString {
+                append("Adreno GPU")
+                if (kgslClk != null) append(" • ${kgslClk} MHz")
+            }
+            maliUtil != null -> "ARM Mali GPU"
+            else -> ""
+        }
+
+        return PrivilegedTelemetrySample(
+            procStatLine = procStat,
+            coreCurMhz = curList,
+            coreMaxMhz = maxList,
+            governor = governor,
+            gpuUsagePercent = gpuPercent,
+            gpuLabel = gpuLabel,
+            thermalZones = zones.take(12),
+            usedTier = res.usedTier
+        )
+    }
+
+    /**
+     * Reads real compositor frame timestamps via `dumpsys SurfaceFlinger --latency` (with
+     * per-app `gfxinfo framestats` fallback) when Root or Shizuku is granted.
+     */
+    fun sampleRealForegroundFps(targetPackage: String?, targetHz: Int): PrivilegedFpsSample? {
+        if (!isShellPrivileged()) return null
+        val safePkg = targetPackage?.replace(Regex("[^a-zA-Z0-9._]"), "")?.takeIf { it.isNotBlank() }
+        val sfRes = execPrivileged("dumpsys SurfaceFlinger --latency 2>/dev/null | tail -n 128", timeoutMs = 1300L)
+        val timestampsNs = mutableListOf<Long>()
+
+        if (sfRes.success || sfRes.output.isNotBlank()) {
+            sfRes.output.lineSequence().forEach { line ->
+                val cols = line.trim().split(Regex("\\s+"))
+                if (cols.size >= 3) {
+                    val presentNs = cols[1].toLongOrNull()
+                    if (presentNs != null && presentNs > 0L && presentNs < 9_000_000_000_000_000_000L) {
+                        timestampsNs.add(presentNs)
+                    }
+                }
+            }
+        }
+
+        val sourcePrefix = if (rootManager.rootGranted) "SurfaceFlinger (Root)" else "SurfaceFlinger (Shizuku)"
+
+        if (timestampsNs.size < 5 && safePkg != null) {
+            val gfxRes = execPrivileged(
+                "dumpsys gfxinfo $safePkg framestats 2>/dev/null | grep -E '^[0-9]+,' | tail -n 70",
+                timeoutMs = 1300L
+            )
+            gfxRes.output.lineSequence().forEach { line ->
+                val cols = line.split(',')
+                // Column 1 (INTENDED_VSYNC) or 2 (VSYNC) / 13 (FRAME_COMPLETED) in framestats
+                val ts = cols.getOrNull(13)?.trim()?.toLongOrNull() ?: cols.getOrNull(2)?.trim()?.toLongOrNull()
+                if (ts != null && ts > 0L && ts < 9_000_000_000_000_000_000L) {
+                    timestampsNs.add(ts)
+                }
+            }
+        }
+
+        if (timestampsNs.size < 5) return null
+
+        timestampsNs.sort()
+        val deltasMs = mutableListOf<Float>()
+        val budgetMs = 1000f / targetHz.coerceAtLeast(30)
+        var dropped = 0
+        for (i in 1 until timestampsNs.size) {
+            val dMs = (timestampsNs[i] - timestampsNs[i - 1]) / 1_000_000f
+            if (dMs in 2.5f..500f) {
+                deltasMs.add(dMs)
+                if (dMs > budgetMs * 1.45f) dropped++
+            }
+        }
+        if (deltasMs.size < 3) return null
+
+        val avgMs = deltasMs.average().toFloat().coerceAtLeast(1f)
+        val measuredFps = (1000f / avgMs).roundToIntCompat().coerceIn(1, targetHz.coerceAtLeast(60))
+        val worstSlice = deltasMs.sortedDescending().take((deltasMs.size / 10).coerceAtLeast(1))
+        val onePercentLow = (1000f / worstSlice.average().toFloat().coerceAtLeast(1f))
+            .roundToIntCompat()
+            .coerceIn(1, measuredFps)
+
+        return PrivilegedFpsSample(
+            measuredFps = measuredFps,
+            avgFrameTimeMs = avgMs,
+            onePercentLowFps = onePercentLow,
+            droppedFrames = dropped,
+            sourceLabel = sourcePrefix
+        )
+    }
+
+    private fun Float.roundToIntCompat(): Int = kotlin.math.round(this).toInt()
+
     companion object {
         const val SHIZUKU_PACKAGE = ShizukuProvider.MANAGER_APPLICATION_ID
         private const val SHIZUKU_REQ_CODE = 8241

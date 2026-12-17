@@ -59,7 +59,8 @@ fun CpuSpeedBoosterCard(
         CpuBoostProfile.HIGH_SPEED -> tc.ramAccent
         CpuBoostProfile.BALANCED -> tc.cpuAccent
     }
-    val liveMhz = telemetry.cpuPeakCurrentMhz.takeIf { it > 0 } ?: telemetry.cpuAvgClockMhz
+    val hasClocks = telemetry.hasRealCpuClocks && (telemetry.cpuPeakCurrentMhz > 0 || telemetry.cpuAvgClockMhz > 0 || telemetry.cpuMaxPossibleMhz > 0)
+    val liveMhz = if (hasClocks) (telemetry.cpuPeakCurrentMhz.takeIf { it > 0 } ?: telemetry.cpuAvgClockMhz) else 0
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -143,20 +144,20 @@ fun CpuSpeedBoosterCard(
             ) {
                 ClockStatTile(
                     label = "السرعة الحالية",
-                    value = formatClockMhz(liveMhz),
-                    accent = tc.cpuAccent,
+                    value = if (liveMhz > 0) formatClockMhz(liveMhz) else "مقفل",
+                    accent = if (liveMhz > 0) tc.cpuAccent else tc.mutedText,
                     modifier = Modifier.weight(1f)
                 )
                 ClockStatTile(
                     label = "التردد الأقصى",
-                    value = formatClockMhz(telemetry.cpuMaxPossibleMhz),
-                    accent = tc.ramAccent,
+                    value = if (telemetry.cpuMaxPossibleMhz > 0) formatClockMhz(telemetry.cpuMaxPossibleMhz) else "مقفل",
+                    accent = if (telemetry.cpuMaxPossibleMhz > 0) tc.ramAccent else tc.mutedText,
                     modifier = Modifier.weight(1f)
                 )
                 ClockStatTile(
                     label = "حاكم المعالج",
-                    value = telemetry.cpuGovernorLabel.ifBlank { "تلقائي" },
-                    accent = accent,
+                    value = telemetry.cpuGovernorLabel.ifBlank { "مقفل" },
+                    accent = if (telemetry.cpuGovernorLabel.isNotBlank()) accent else tc.mutedText,
                     modifier = Modifier.weight(1f)
                 )
             }
