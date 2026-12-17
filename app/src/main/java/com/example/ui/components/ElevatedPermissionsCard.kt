@@ -59,11 +59,18 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.BuiltInAdbState
+import com.example.data.RootReadinessReport
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +82,11 @@ fun ElevatedPermissionsCard(
     hasOverlayPermission: Boolean = false,
     hasDndAccess: Boolean = false,
     hasNotificationPermission: Boolean = true,
+    builtInAdbState: BuiltInAdbState = BuiltInAdbState(),
+    rootReadiness: RootReadinessReport = RootReadinessReport(),
+    onStartBuiltInAdbDiscovery: () -> Unit = {},
+    onStopBuiltInAdbDiscovery: () -> Unit = {},
+    onPairBuiltInAdb: (String, Int?) -> Unit = { _, _ -> },
     onRequestRoot: () -> Unit,
     onForceEscalatePrivileges: () -> Unit = onRequestRoot,
     onRequestShizuku: () -> Unit,
@@ -93,6 +105,7 @@ fun ElevatedPermissionsCard(
 ) {
     val tc = LocalTelemetryColors.current
     var showNoPcWizard by remember { mutableStateOf(false) }
+    var showBuiltInAdbDialog by remember { mutableStateOf(false) }
 
     val tierColor = when (status.activeTier) {
         PrivilegeTier.ROOT_SU -> tc.ramAccent
@@ -109,6 +122,21 @@ fun ElevatedPermissionsCard(
         onOpenDeveloperOptions = onOpenDeveloperSettings,
         onConnectShizuku = onRequestShizuku,
         onDismiss = { showNoPcWizard = false }
+    )
+
+    BuiltInWirelessAdbDialog(
+        isOpen = showBuiltInAdbDialog,
+        adbState = builtInAdbState,
+        rootReadiness = rootReadiness,
+        onStartDiscovery = onStartBuiltInAdbDiscovery,
+        onStopDiscovery = onStopBuiltInAdbDiscovery,
+        onPairAndConnect = onPairBuiltInAdb,
+        onOpenDeveloperOptions = onOpenDeveloperSettings,
+        onOpenRootManager = onOpenRootManager,
+        onDismiss = {
+            onStopBuiltInAdbDiscovery()
+            showBuiltInAdbDialog = false
+        }
     )
 
     Surface(
@@ -343,6 +371,33 @@ fun ElevatedPermissionsCard(
                         Text(appText("خيارات المطور", "Developer"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+
+            // Built-In Wireless ADB & Bootloader Root Readiness Assistant (works without external Shizuku!)
+            FilledTonalButton(
+                onClick = {
+                    showBuiltInAdbDialog = true
+                    onStartBuiltInAdbDiscovery()
+                },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = tc.ramAccent.copy(alpha = 0.16f),
+                    contentColor = tc.ramAccent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("built_in_wireless_adb_button")
+            ) {
+                Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = appText(
+                        "المحرك اللاسلكي المدمج (بدون Shizuku) + مساعد الروت",
+                        "Built-In Wireless ADB (No Shizuku) & Root Assistant"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             HorizontalDivider(color = tc.cardBorder)
@@ -806,4 +861,222 @@ private fun PrivilegeRowItem(
             )
         }
     }
+}
+
+@Composable
+private fun BuiltInWirelessAdbDialog(
+    isOpen: Boolean,
+    adbState: BuiltInAdbState,
+    rootReadiness: RootReadinessReport,
+    onStartDiscovery: () -> Unit,
+    onStopDiscovery: () -> Unit,
+    onPairAndConnect: (String, Int?) -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onOpenRootManager: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!isOpen) return
+    val tc = LocalTelemetryColors.current
+    var pairingCode by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("") }
+
+    DisposableEffect(isOpen) {
+        onDispose { onStopDiscovery() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tc.ramAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Radar, contentDescription = null, tint = tc.ramAccent)
+                }
+                Text(
+                    text = appText("المحرك اللاسلكي ومساعد الروت", "Built-In ADB & Root Assistant"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Live mDNS Discovery & Key Fingerprint Panel
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tc.cpuAccent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = appText(adbState.lastStatusMessageAr, adbState.lastStatusMessageEn),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val pairingText = adbState.pairingPort?.let {
+                            "${adbState.pairingHost ?: "127.0.0.1"}:$it"
+                        } ?: appText("بانتظار الاكتشاف...", "Scanning...")
+                        val connectText = adbState.connectPort?.let {
+                            "${adbState.connectHost ?: "127.0.0.1"}:$it"
+                        } ?: "—"
+                        Text(
+                            text = appText(
+                                "منفذ الاقتران: $pairingText • التصحيح: $connectText",
+                                "Pairing: $pairingText • Connect: $connectText"
+                            ),
+                            style = MonoMetricSmall,
+                            color = tc.cpuAccent
+                        )
+                        if (adbState.keyFingerprint.isNotBlank()) {
+                            Text(
+                                text = "RSA-2048: ${adbState.keyFingerprint}",
+                                style = MonoMetricSmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = pairingCode,
+                        onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) pairingCode = it },
+                        label = { Text(appText("رمز 6 أرقام", "6-Digit Code")) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("builtin_adb_pairing_code_input")
+                    )
+                    OutlinedTextField(
+                        value = manualPort,
+                        onValueChange = { if (it.length <= 5 && it.all { ch -> ch.isDigit() }) manualPort = it },
+                        label = { Text(appText("المنفذ", "Port")) },
+                        placeholder = { Text(adbState.pairingPort?.toString() ?: "37000") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("builtin_adb_port_input")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onStartDiscovery,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("builtin_adb_scan_button")
+                    ) {
+                        Text(
+                            text = if (adbState.isDiscovering) appText("جاري البحث...", "Scanning...") else appText("فحص المنافذ", "Scan Ports"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { onPairAndConnect(pairingCode, manualPort.toIntOrNull()) },
+                        enabled = !adbState.isConnectingInProgress,
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("builtin_adb_pair_button")
+                    ) {
+                        Text(appText("إقران وتشغيل", "Pair & Run"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenDeveloperOptions,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(appText("فتح خيارات المطور (التصحيح اللاسلكي)", "Open Developer Options"))
+                }
+
+                HorizontalDivider(color = tc.cardBorder)
+
+                // Root Readiness & Bootloader Inspector Panel
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("root_readiness_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = appText("مساعد جاهزية الروت والـ Bootloader", "Root & Bootloader Readiness"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tc.batteryAccent
+                        )
+                        Text(
+                            text = appText(
+                                "Bootloader: ${rootReadiness.bootloaderLocked} • القطاع: ${rootReadiness.partitionScheme} (${rootReadiness.abSlotSuffix})",
+                                "Bootloader: ${rootReadiness.bootloaderLocked} • Image: ${rootReadiness.partitionScheme} (${rootReadiness.abSlotSuffix})"
+                            ),
+                            style = MonoMetricSmall,
+                            color = tc.cpuAccent
+                        )
+                        Text(
+                            text = appText(
+                                "المعمارية: ${rootReadiness.architectureAbi} • مدير الروت: ${rootReadiness.detectedRootManagerAr}",
+                                "ABI: ${rootReadiness.architectureAbi} • Manager: ${rootReadiness.detectedRootManagerEn}"
+                            ),
+                            style = MonoMetricSmall,
+                            color = tc.mutedText
+                        )
+                        Text(
+                            text = appText(rootReadiness.readinessSummaryAr, rootReadiness.readinessSummaryEn),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (rootReadiness.detectedRootManagerAr != "غير مثبت") {
+                            TextButton(
+                                onClick = onOpenRootManager,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(appText("فتح مدير الروت", "Open Root Manager"))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(appText("إغلاق", "Close"))
+            }
+        }
+    )
 }

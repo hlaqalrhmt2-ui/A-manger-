@@ -175,11 +175,12 @@ fun FloatingHudOverlayContent(
     val bgAlpha = graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f)
 
     if (!isExpanded) {
+        // Ultra-Light Zero-Lag Game Pill: zero Canvas/gradient overhead, minimal elevation
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha),
-            border = BorderStroke(1.2.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.78f)),
-            shadowElevation = 8.dp
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha.coerceAtLeast(0.72f)),
+            border = BorderStroke(1.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.72f)),
+            shadowElevation = 2.dp
         ) {
             Row(
                 modifier = Modifier
@@ -191,49 +192,34 @@ fun FloatingHudOverlayContent(
                             }
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(fpsColor)
                 )
                 Text(
-                    text = "${fpsStats.currentFps}/${fpsStats.targetHz} FPS",
+                    text = "${fpsStats.currentFps} FPS",
                     style = MonoMetricMedium,
                     fontWeight = FontWeight.Bold,
                     color = fpsColor
                 )
+                val compactGpu = gpuPercent?.let { " • GPU ${it.roundToInt()}%" } ?: ""
                 val compactTemp = telemetry.realCpuTempCelsius?.let { "CPU ${it.roundToInt()}°" }
-                    ?: "Bat ${telemetry.batteryTempCelsius.roundToInt()}°"
+                    ?: "${telemetry.batteryTempCelsius.roundToInt()}°C"
                 Text(
-                    text = "${String.format("%.1f", fpsStats.frameTimeMs)}ms • RAM ${telemetry.ramPercent.roundToInt()}% • $compactTemp",
+                    text = "${String.format("%.1f", fpsStats.frameTimeMs)}ms$compactGpu • RAM ${telemetry.ramPercent.roundToInt()}% • $compactTemp",
                     style = MonoMetricSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                IconButton(onClick = onOpenDeviceStatusPopup) {
-                    Icon(
-                        imageVector = Icons.Rounded.MonitorHeart,
-                        contentDescription = "حالة الجهاز والرام",
-                        tint = tc.cpuAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
                 IconButton(
-                    onClick = onTogglePin,
-                    modifier = Modifier.testTag("hud_compact_pin_button")
+                    onClick = onCleanRam,
+                    modifier = Modifier.testTag("hud_compact_clean_button")
                 ) {
-                    Icon(
-                        imageVector = if (pinned) Icons.Rounded.Lock else Icons.Rounded.PushPin,
-                        contentDescription = if (pinned) "إلغاء التثبيت" else "تثبيت الشريط",
-                        tint = if (pinned) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = onCleanRam) {
                     Icon(
                         imageVector = Icons.Rounded.CleaningServices,
                         contentDescription = "تنظيف الرام",
@@ -241,7 +227,10 @@ fun FloatingHudOverlayContent(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onToggleExpand) {
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.testTag("hud_compact_expand_button")
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = "توسيع النافذة",
@@ -736,6 +725,7 @@ fun SideMiniToolsDockOverlay(
     isPinned: Boolean,
     fpsOverlayEnabled: Boolean,
     overlayTouchThrough: Boolean = false,
+    isAnchoredOnStart: Boolean = false,
     renderBadge: String,
     ramPercentText: String,
     quickApps: List<ManagedAppInfo>,
@@ -744,6 +734,8 @@ fun SideMiniToolsDockOverlay(
     pendingPopupApp: ManagedAppInfo? = null,
     onExpandedChanged: (Boolean) -> Unit = {},
     onDragY: (Float) -> Unit,
+    onFreeDrag: (Float, Float) -> Unit = { _, dy -> onDragY(dy) },
+    onSnapHorizontalEdge: () -> Unit = {},
     onToggleFpsHud: () -> Unit,
     onToggleTouchThrough: () -> Unit = {},
     onBoostRam: () -> Unit,
@@ -759,7 +751,6 @@ fun SideMiniToolsDockOverlay(
     onOpenDeviceStatusPopup: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
-    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var expanded by remember { mutableStateOf(false) }
     var customizingApps by remember { mutableStateOf(false) }
     val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else Color(0xFF3DDC84)
@@ -768,15 +759,91 @@ fun SideMiniToolsDockOverlay(
         onExpandedChanged(expanded)
     }
 
+    val semiCircleHandle: @Composable () -> Unit = {
+        val handleShape = if (isAnchoredOnStart) {
+            RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 28.dp, bottomEnd = 28.dp)
+        } else {
+            RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 2.dp, bottomEnd = 2.dp)
+        }
+        val handleAlign = if (isAnchoredOnStart) Alignment.CenterStart else Alignment.CenterEnd
+
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .width(48.dp)
+                .height(64.dp)
+                .pointerInput(expanded) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            if (!expanded) {
+                                onSnapHorizontalEdge()
+                            }
+                        },
+                        onDragCancel = {
+                            if (!expanded) {
+                                onSnapHorizontalEdge()
+                            }
+                        }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        if (!expanded) {
+                            onFreeDrag(dragAmount.x, dragAmount.y)
+                        } else {
+                            onDragY(dragAmount.y)
+                        }
+                    }
+                }
+                .clickable {
+                    if (expanded) customizingApps = false
+                    expanded = !expanded
+                }
+                .testTag("edge_swipe_handle"),
+            contentAlignment = handleAlign
+        ) {
+            Surface(
+                shape = handleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = if (expanded) 0.96f else 0.88f),
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.92f)),
+                modifier = Modifier
+                    .width(26.dp)
+                    .height(52.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = "A",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accent
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (isAnchoredOnStart) {
+            semiCircleHandle()
+        }
         AnimatedVisibility(visible = expanded) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
                 border = BorderStroke(1.3.dp, accent.copy(alpha = 0.72f)),
-                shadowElevation = 16.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
-                    .padding(end = 6.dp)
+                    .padding(horizontal = 6.dp)
                     .width(264.dp)
             ) {
                 Column(
@@ -1133,83 +1200,8 @@ fun SideMiniToolsDockOverlay(
                 }
             }
         }
-
-        // Sleek Glowing Green Edge Handle Line ("سحب للداخل للفتح وسحب للأعلى والأسفل للتحريك")
-        var accumDx by remember { mutableFloatStateOf(0f) }
-        var accumDy by remember { mutableFloatStateOf(0f) }
-        var axisLock by remember { mutableIntStateOf(0) } // 0 = undecided, 1 = horizontal, 2 = vertical
-        var swipeHandled by remember { mutableStateOf(false) }
-
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .width(if (expanded) 32.dp else 48.dp)
-                .height(96.dp)
-                .pointerInput(expanded, isRtl) {
-                    detectDragGestures(
-                        onDragStart = {
-                            accumDx = 0f
-                            accumDy = 0f
-                            axisLock = 0
-                            swipeHandled = false
-                        },
-                        onDragCancel = {
-                            accumDx = 0f
-                            accumDy = 0f
-                            axisLock = 0
-                            swipeHandled = false
-                        },
-                        onDragEnd = {
-                            accumDx = 0f
-                            accumDy = 0f
-                            axisLock = 0
-                            swipeHandled = false
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            accumDx += dragAmount.x
-                            accumDy += dragAmount.y
-                            if (axisLock == 0 && (abs(accumDx) > 8f || abs(accumDy) > 8f)) {
-                                axisLock = if (abs(accumDx) >= abs(accumDy)) 1 else 2
-                            }
-                            when (axisLock) {
-                                2 -> {
-                                    // Smoothly move bar up & down on screen edge
-                                    onDragY(dragAmount.y)
-                                }
-                                1 -> if (!swipeHandled) {
-                                    // Dock is anchored on END edge (Right in LTR -> inward < 0; Left in RTL -> inward > 0)
-                                    val inwardTriggered = if (isRtl) accumDx > 14f else accumDx < -14f
-                                    val outwardTriggered = if (isRtl) accumDx < -16f else accumDx > 16f
-                                    if (!expanded && (inwardTriggered || abs(accumDx) > 28f)) {
-                                        expanded = true
-                                        swipeHandled = true
-                                    } else if (expanded && (outwardTriggered || abs(accumDx) > 28f)) {
-                                        customizingApps = false
-                                        expanded = false
-                                        swipeHandled = true
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-                .clickable {
-                    if (expanded) customizingApps = false
-                    expanded = !expanded
-                }
-                .testTag("edge_swipe_handle"),
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 2.dp, bottomEnd = 2.dp),
-                color = accent.copy(alpha = if (expanded) 0.96f else 0.84f),
-                shadowElevation = 6.dp,
-                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .width(if (expanded) 8.dp else 6.dp)
-                    .height(if (expanded) 54.dp else 72.dp)
-            ) {}
+        if (!isAnchoredOnStart) {
+            semiCircleHandle()
         }
     }
 }

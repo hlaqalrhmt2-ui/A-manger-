@@ -13,6 +13,9 @@ import com.example.data.AntiLagMode
 import com.example.data.AppPreferencesRepository
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
+import com.example.data.BatteryDiagnosisState
+import com.example.data.BuiltInAdbState
+import com.example.data.RootReadinessReport
 import com.example.data.BenchmarkResult
 import com.example.data.BoostOutcome
 import com.example.data.CleanScanResult
@@ -121,7 +124,13 @@ data class SystemPulseUiState(
     val displayTuningState: SystemDisplayTuningState = SystemDisplayTuningState(),
     val dnsShieldState: DnsShieldState = DnsShieldState(),
     val safeResolutionState: SafeResolutionState = SafeResolutionState(),
-    val isForceEscalating: Boolean = false
+    val isForceEscalating: Boolean = false,
+    val showBatteryDiagnosisScreen: Boolean = false,
+    val batteryDiagnosisState: BatteryDiagnosisState = BatteryDiagnosisState(),
+    val builtInAdbState: BuiltInAdbState = BuiltInAdbState(),
+    val rootReadiness: RootReadinessReport = RootReadinessReport(),
+    val isTrimmingStorage: Boolean = false,
+    val lastFstrimSummary: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -248,10 +257,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val tuning = engine.powerTools.readSystemDisplayTuningState()
+            val readiness = engine.builtInAdb.inspectRootReadiness(engine.rootAccessManager)
             _uiState.update {
                 it.copy(
                     displayTuningState = tuning,
-                    fastAnimationsActive = tuning.animationScale in 0.01f..0.75f
+                    fastAnimationsActive = tuning.animationScale in 0.01f..0.75f,
+                    rootReadiness = readiness
                 )
             }
         }
@@ -311,6 +322,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            engine.builtInAdb.state.collect { adbState ->
+                _uiState.update { it.copy(builtInAdbState = adbState) }
             }
         }
 
@@ -440,7 +457,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             activeDnsHostname = wifiSnap.privateDnsHost ?: wifiSnap.selectedDnsPreset.hostname,
                             resolvedQueriesCount = LocalDnsVpnService.runtimeStatus.value.queriesResolved
                         ),
-                        batteryChargerState = chargerSnap
+                        batteryChargerState = chargerSnap,
+                        batteryDiagnosisState = batteryEngine.buildBatteryDiagnosisSnapshot(
+                            chargerState = chargerSnap,
+                            telemetry = snapshot,
+                            previousDiag = it.batteryDiagnosisState
+                        )
                     )
                 }
                 delay(if (snapshot.isLowRamDevice) 2000L else 1000L)
@@ -507,7 +529,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(currentTab = tab, selectedAppForDetails = null) }
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                selectedAppForDetails = null,
+                showBatteryDiagnosisScreen = if (tab == MainTab.BATTERY) it.showBatteryDiagnosisScreen else false
+            )
+        }
     }
 
     fun selectPerformanceComponent(component: PerformanceComponent) {
@@ -2150,6 +2178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         safeResolutionTimerJob?.cancel()
+        engine.builtInAdb.stopDiscovery()
         wifiEngine.setLowLatencyWifiLock(false)
         engine.privilegeBridge.destroy()
         fpsTracker.stop()
@@ -2298,9 +2327,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 privSnap.isShizukuBinderAlive ->
                     "نافذة موافقة Shizuku مفتوحة — اضغط «السماح دائماً» ليتم فك جميع الأقفال تلقائياً"
                 privSnap.rootFailureReason == RootFailureReason.NO_SU_BINARY ->
-                    "الهاتف بدون روت بالنظام (حجم التطبيق لا يضيف روت) — فعّل Shizuku بدون كمبيوتر بالأعلى أو استخدم VPN الـ DNS والرام الآن"
+                    "الهاتف بدون روت بالنظام (حجم التطبيق لا يضيف روت) — فعّل المحرك اللاسلكي المدمج أو Shizuku بالأعلى أو استخدم VPN الـ DNS والرام الآن"
                 else ->
-                    privSnap.rootDiagnosticMessageAr.ifBlank { "فعّل Shizuku أو افتح مدير الروت لمنح الإذن" }
+                    privSnap.rootDiagnosticMessageAr.ifBlank { "فعّل المحرك اللاسلكي المدمج أو Shizuku أو افتح مدير الروت" }
             }
 
             _uiState.update {
@@ -2533,6 +2562,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 _uiState.update { it.copy(statusBannerMessage = "تعذر إنهاء العملية $name") }
             }
+        }
+    }
+
+    fun openBatteryDiagnosisScreen() {
+        _uiState.update { it.copy(showBatteryDiagnosisScreen = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = engine.readTelemetrySnapshot()
+            val charger = batteryEngine.readBatteryChargerState(
+                previous = _uiState.value.batteryChargerState,
+                chargeBoosterActive = latestChargeBoosterEnabled
+            )
+            val diag = batteryEngine.buildBatteryDiagnosisSnapshot(
+                chargerState = charger,
+                telemetry = snapshot,
+                previousDiag = _uiState.value.batteryDiagnosisState
+            )
+            _uiState.update {
+                it.copy(
+                    telemetry = snapshot,
+                    batteryChargerState = charger,
+                    batteryDiagnosisState = diag
+                )
+            }
+        }
+    }
+
+    fun closeBatteryDiagnosisScreen() {
+        _uiState.update { it.copy(showBatteryDiagnosisScreen = false) }
+    }
+
+    fun runLiveBatteryDiagnosis() {
+        if (_uiState.value.batteryDiagnosisState.isRunningLiveCheck) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    batteryDiagnosisState = it.batteryDiagnosisState.copy(
+                        isRunningLiveCheck = true,
+                        diagnosticProgress = 0.05f
+                    )
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                batteryEngine.runLiveBatteryHealthDiagnosis(
+                    currentCharger = _uiState.value.batteryChargerState,
+                    telemetry = _uiState.value.telemetry,
+                    onProgress = { progress ->
+                        _uiState.update { state ->
+                            state.copy(
+                                batteryDiagnosisState = state.batteryDiagnosisState.copy(
+                                    isRunningLiveCheck = true,
+                                    diagnosticProgress = progress
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    batteryDiagnosisState = result,
+                    statusBannerMessage = "اكتمل تشخيص البطارية (${result.overallGrade.badge}) • التآكل المقدر ${result.degradationPercent}%"
+                )
+            }
+            appendOptimizationLog(
+                title = "تشخيص صحة البطارية (${result.overallGrade.badge})",
+                detail = "الصحة ${result.estimatedHealthPercent}% • التآكل ${result.degradationPercent}% • الحرارة ${result.batteryTempC}°C",
+                freedBytes = 0L
+            )
+        }
+    }
+
+    fun startBuiltInAdbDiscovery() {
+        engine.builtInAdb.startDiscovery()
+        refreshRootReadiness()
+    }
+
+    fun stopBuiltInAdbDiscovery() {
+        engine.builtInAdb.stopDiscovery()
+    }
+
+    fun pairBuiltInAdb(pairingCode: String, manualPort: Int?) {
+        viewModelScope.launch {
+            val res = engine.builtInAdb.attemptPairAndConnect(
+                pairingCode = pairingCode,
+                manualPort = manualPort,
+                privilegeBridge = engine.privilegeBridge
+            )
+            val privSnap = engine.privilegeBridge.refreshStatus()
+            _uiState.update {
+                it.copy(
+                    builtInAdbState = res,
+                    privilegeStatus = privSnap,
+                    statusBannerMessage = res.lastStatusMessageAr
+                )
+            }
+        }
+    }
+
+    fun refreshRootReadiness() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = engine.builtInAdb.inspectRootReadiness(engine.rootAccessManager)
+            _uiState.update { it.copy(rootReadiness = report) }
+        }
+    }
+
+    fun runStorageTrim() {
+        if (_uiState.value.isTrimmingStorage) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTrimmingStorage = true) }
+            val outcome = withContext(Dispatchers.IO) {
+                engine.powerTools.runStorageTrimAndCacheFlush()
+            }
+            val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
+            _uiState.update {
+                it.copy(
+                    isTrimmingStorage = false,
+                    telemetry = snapshot,
+                    lastFstrimSummary = outcome.summaryAr,
+                    statusBannerMessage = outcome.summaryAr
+                )
+            }
+            appendOptimizationLog(
+                title = "تحسين قطاعات التخزين (TRIM)",
+                detail = outcome.summaryAr,
+                freedBytes = outcome.reclaimedCacheBytes
+            )
         }
     }
 }

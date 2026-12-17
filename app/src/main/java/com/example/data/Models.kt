@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.graphics.drawable.Drawable
+import android.os.Build
 
 enum class MainTab {
     DASHBOARD,
@@ -179,7 +180,9 @@ data class GameGraphicsConfig(
     val overlayPositionPreset: OverlayPositionPreset = OverlayPositionPreset.TOP_START,
     val overlayPosX: Int = 24,
     val overlayPosY: Int = 140,
-    val overlayTouchThrough: Boolean = false
+    val overlayTouchThrough: Boolean = false,
+    val floatingDockEdgeStart: Boolean = false,
+    val floatingDockPosY: Int = 360
 )
 
 data class FpsLiveStats(
@@ -662,4 +665,80 @@ data class SafeResolutionState(
     val isReverting: Boolean = false,
     val nativeDimensionsLabel: String = "",
     val previewDimensionsLabel: String = ""
+)
+
+enum class BatteryDiagnosisGrade(
+    val badge: String,
+    val labelAr: String,
+    val labelEn: String
+) {
+    A_PLUS("A+", "ممتازة كالجديدة", "Excellent"),
+    A("A", "صحية وقوية", "Healthy"),
+    B("B", "تآكل متوسط مقبول", "Moderate Wear"),
+    C("C", "تآكل ملحوظ - راقب الشحن", "Noticeable Degradation"),
+    REPLACE("D", "تحتاج فحص أو استبدال", "Service / Replace")
+}
+
+data class BatteryDiagnosisState(
+    val overallGrade: BatteryDiagnosisGrade = BatteryDiagnosisGrade.A,
+    val estimatedHealthPercent: Int = 100,
+    val degradationPercent: Int = 0,
+    val degradationMahLost: Int = 0,
+    val designCapacityMah: Int = 0,
+    val actualOrEstimatedMah: Int = 0,
+    val currentStoredMah: Int = 0,
+    val isCapacityEstimated: Boolean = true,
+    val cycleCount: Int? = null,
+    val cycleSourceLabelAr: String = "غير متاح من النظام",
+    val cycleSourceLabelEn: String = "Not exposed by ROM",
+    val batteryTempC: Float = 30f,
+    val cpuTempC: Float? = null,
+    val thermalStatusLabelAr: String = "مثالية",
+    val thermalStatusLabelEn: String = "Optimal",
+    val thermalSeverity: ThermalSeverity = ThermalSeverity.NORMAL,
+    val voltageMv: Int = 3900,
+    val voltageSagMv: Int = 0,
+    val currentMa: Float = 0f,
+    val chargingWatts: Float = 0f,
+    val batteryTechnology: String = "Li-ion",
+    val isRunningLiveCheck: Boolean = false,
+    val diagnosticProgress: Float = 0f,
+    val lastDiagnosisTimeMs: Long = 0L,
+    val recommendationsAr: List<String> = emptyList(),
+    val recommendationsEn: List<String> = emptyList()
+)
+
+data class BuiltInAdbState(
+    val isDiscovering: Boolean = false,
+    val pairingHost: String? = null,
+    val pairingPort: Int? = null,
+    val connectHost: String? = null,
+    val connectPort: Int? = null,
+    val isPairingInProgress: Boolean = false,
+    val isConnectingInProgress: Boolean = false,
+    val isConnected: Boolean = false,
+    val keyFingerprint: String = "",
+    val lastStatusMessageAr: String = "المحرك اللاسلكي المدمج جاهز للبحث عن تصحيح Wi-Fi بدون Shizuku",
+    val lastStatusMessageEn: String = "Built-in Wireless ADB engine ready (no external Shizuku app required)"
+)
+
+data class RootReadinessReport(
+    val architectureAbi: String = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+    val bootloaderLocked: String = "unknown",
+    val verifiedBootState: String = "unknown",
+    val partitionScheme: String = "boot.img",
+    val abSlotSuffix: String = "—",
+    val dynamicPartitions: Boolean = false,
+    val oemUnlockAllowed: String = "unknown",
+    val detectedRootManagerAr: String = "غير مثبت",
+    val detectedRootManagerEn: String = "None",
+    val readinessSummaryAr: String = "",
+    val readinessSummaryEn: String = ""
+)
+
+data class FstrimOutcome(
+    val usedPrivilegedTrim: Boolean = false,
+    val reclaimedCacheBytes: Long = 0L,
+    val summaryAr: String = "",
+    val summaryEn: String = ""
 )

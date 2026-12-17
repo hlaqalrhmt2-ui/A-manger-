@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/amanager_pro_logo_1797238391762"
+        android:drawable="@drawable/amanager_modern_logo_1797522302476"
         android:gravity="center" />
 </layer-list>

@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -312,6 +314,7 @@ class FloatingGameHudService : Service() {
         serviceScope.launch(Dispatchers.IO) {
             val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRam = am?.isLowRamDevice == true
+            var loopTick = 0
             while (isActive) {
                 if (powerManager.isInteractive) {
                     val detectedPkg = engine.detectForegroundPackage()
@@ -320,10 +323,15 @@ class FloatingGameHudService : Service() {
                             handleForegroundPackageChanged(detectedPkg)
                         }
                     }
-                    if (hudOverlayView != null || miniPopupView != null || isSideDockExpandedFlow.value) {
+                    val needsFullSnapshot = miniPopupView != null ||
+                        isSideDockExpandedFlow.value ||
+                        isExpandedFlow.value
+                    if (needsFullSnapshot) {
                         telemetryFlow.value = engine.readTelemetrySnapshot()
+                    } else if (hudOverlayView != null) {
+                        telemetryFlow.value = engine.readFastHudTelemetrySnapshot(telemetryFlow.value)
                     }
-                    if (hudOverlayView != null && engine.privilegeBridge.isShellPrivileged()) {
+                    if (hudOverlayView != null && (loopTick % 2 == 0) && engine.privilegeBridge.isShellPrivileged()) {
                         val targetHz = fpsTracker.stats.value.targetHz
                         val privFps = engine.privilegeBridge.sampleRealForegroundFps(
                             targetPackage = lastDetectedForegroundPkg,
@@ -333,8 +341,9 @@ class FloatingGameHudService : Service() {
                             fpsTracker.ingestPrivilegedSample(privFps)
                         }
                     }
+                    loopTick++
                 }
-                delay(if (isLowRam) 2800L else 1400L)
+                delay(if (isLowRam) 2800L else 1800L)
             }
         }
     }
@@ -682,6 +691,7 @@ class FloatingGameHudService : Service() {
         val owner = OverlayLifecycleOwner().also { it.onCreate() }
         sideDockLifecycleOwner = owner
 
+        val initCfg = graphicsConfigFlow.value
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -689,9 +699,9 @@ class FloatingGameHudService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
+            gravity = Gravity.TOP or if (initCfg.floatingDockEdgeStart) Gravity.START else Gravity.END
             x = 0
-            y = 360
+            y = initCfg.floatingDockPosY.coerceAtLeast(48)
         }
         sideDockLayoutParams = params
 
@@ -723,6 +733,7 @@ class FloatingGameHudService : Service() {
                             isPinned = cfg.fpsOverlayPinned,
                             fpsOverlayEnabled = cfg.fpsOverlayEnabled,
                             overlayTouchThrough = cfg.overlayTouchThrough,
+                            isAnchoredOnStart = cfg.floatingDockEdgeStart,
                             renderBadge = cfg.upscaleTech.badge,
                             ramPercentText = "${telemetry.ramPercent.roundToInt()}%",
                             quickApps = quickApps,
@@ -738,6 +749,41 @@ class FloatingGameHudService : Service() {
                                     val maxY = (resources.displayMetrics.heightPixels - 180).coerceAtLeast(160)
                                     lp.y = (lp.y + dy.roundToInt()).coerceIn(48, maxY)
                                     runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onFreeDrag = { dx, dy ->
+                                sideDockLayoutParams?.let { lp ->
+                                    val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(480)
+                                    val maxY = (resources.displayMetrics.heightPixels - 180).coerceAtLeast(160)
+                                    if (lp.gravity != (Gravity.TOP or Gravity.START)) {
+                                        val screenLoc = IntArray(2)
+                                        getLocationOnScreen(screenLoc)
+                                        lp.gravity = Gravity.TOP or Gravity.START
+                                        lp.x = screenLoc[0].coerceIn(0, (screenW - width).coerceAtLeast(0))
+                                        lp.y = screenLoc[1].coerceIn(48, maxY)
+                                    }
+                                    lp.x = (lp.x + dx.roundToInt()).coerceIn(0, (screenW - width).coerceAtLeast(0))
+                                    lp.y = (lp.y + dy.roundToInt()).coerceIn(48, maxY)
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onSnapHorizontalEdge = {
+                                sideDockLayoutParams?.let { lp ->
+                                    val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(480)
+                                    val screenLoc = IntArray(2)
+                                    getLocationOnScreen(screenLoc)
+                                    val centerX = screenLoc[0] + (width / 2)
+                                    val isRtl = TextUtils.getLayoutDirectionFromLocale(java.util.Locale.getDefault()) == View.LAYOUT_DIRECTION_RTL
+                                    val snapLeft = centerX < (screenW / 2)
+                                    val snapStart = if (isRtl) !snapLeft else snapLeft
+                                    lp.gravity = Gravity.TOP or if (snapStart) Gravity.START else Gravity.END
+                                    lp.x = 0
+                                    val maxY = (resources.displayMetrics.heightPixels - 180).coerceAtLeast(160)
+                                    lp.y = lp.y.coerceIn(48, maxY)
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                    serviceScope.launch {
+                                        prefs.setFloatingDockPlacement(snapStart, lp.y)
+                                    }
                                 }
                             },
                             onToggleFpsHud = {

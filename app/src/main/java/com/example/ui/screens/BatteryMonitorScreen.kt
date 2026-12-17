@@ -71,6 +71,7 @@ fun BatteryMonitorScreen(
     onRunResidualDischarge: () -> Unit,
     onToggleChargeBooster: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenBatteryDiagnosis: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -155,6 +156,32 @@ fun BatteryMonitorScreen(
                 healthAccent = healthAccent,
                 liteAnimations = liteAnimations
             )
+        }
+
+        // Dedicated Full Battery Diagnosis CTA Card
+        item {
+            Button(
+                onClick = onOpenBatteryDiagnosis,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = healthAccent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("open_battery_diagnosis_button")
+            ) {
+                Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = appText(
+                        "فتح شاشة تشخيص صحة البطارية الشامل",
+                        "Open Full Battery Health Diagnosis"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // 2. Charging Speed Monitor Card

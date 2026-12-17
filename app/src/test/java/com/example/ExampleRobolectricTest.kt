@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AntiLagConfig
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
+import com.example.data.BatteryDiagnosisGrade
+import com.example.data.BuiltInAdbEngine
 import com.example.data.DeepStorageCleaner
 import com.example.data.ElevatedPrivilegeBridge
 import com.example.data.FpsMeterTracker
@@ -24,6 +26,8 @@ import com.example.data.RootFailureReason
 import com.example.data.RootManagerType
 import com.example.data.SystemPowerToolsEngine
 import com.example.data.SystemTelemetryEngine
+import com.example.data.TelemetrySnapshot
+import com.example.data.ThermalSeverity
 import com.example.data.UpscaleTechMode
 import com.example.net.LocalDnsVpnService
 import com.example.overlay.resolveActiveModeHeadline
@@ -406,5 +410,88 @@ class ExampleRobolectricTest {
         // Preserved DNS payload bytes
         assertEquals(0x12.toByte(), resp[28])
         assertEquals(0x34.toByte(), resp[29])
+    }
+
+    @Test
+    fun `battery diagnosis computes capacity degradation, thermal severity, and grades accurately`() {
+        assertEquals(
+            BatteryDiagnosisGrade.A_PLUS,
+            BatteryChargerEngine.resolveDiagnosisGrade(
+                healthCode = BatteryManager.BATTERY_HEALTH_GOOD,
+                estimatedHealthPercent = 96,
+                cycleCount = 120,
+                tempCelsius = 31.5f
+            )
+        )
+        assertEquals(
+            BatteryDiagnosisGrade.B,
+            BatteryChargerEngine.resolveDiagnosisGrade(
+                healthCode = BatteryManager.BATTERY_HEALTH_GOOD,
+                estimatedHealthPercent = 82,
+                cycleCount = 620,
+                tempCelsius = 34.0f
+            )
+        )
+        assertEquals(
+            BatteryDiagnosisGrade.REPLACE,
+            BatteryChargerEngine.resolveDiagnosisGrade(
+                healthCode = BatteryManager.BATTERY_HEALTH_DEAD,
+                estimatedHealthPercent = 52,
+                cycleCount = 980,
+                tempCelsius = 36.0f
+            )
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = BatteryChargerEngine(context, RootAccessManager())
+        val chargerState = BatteryChargerState(
+            designCapacityMah = 5000,
+            estimatedCapacityMah = 4250,
+            estimatedHealthPercent = 85,
+            cycleCount = 310,
+            tempCelsius = 43.5f,
+            healthCode = BatteryManager.BATTERY_HEALTH_OVERHEAT,
+            voltageRippleMv = 240
+        )
+        val diag = engine.buildBatteryDiagnosisSnapshot(chargerState, TelemetrySnapshot())
+        assertEquals(15, diag.degradationPercent)
+        assertEquals(750, diag.degradationMahLost)
+        assertEquals(310, diag.cycleCount)
+        assertEquals(ThermalSeverity.OVERHEAT, diag.thermalSeverity)
+        assertTrue(diag.recommendationsAr.isNotEmpty())
+        assertTrue(diag.recommendationsEn.isNotEmpty())
+    }
+
+    @Test
+    fun `built in wireless adb engine generates rsa identity and inspects root readiness safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val adbEngine = BuiltInAdbEngine(context)
+        val initial = adbEngine.state.value
+        assertTrue(initial.keyFingerprint.isNotBlank())
+        assertFalse(initial.isConnected)
+
+        val report = adbEngine.inspectRootReadiness(RootAccessManager())
+        assertTrue(report.architectureAbi.isNotBlank())
+        assertTrue(report.partitionScheme.contains("boot.img"))
+        assertTrue(report.readinessSummaryAr.isNotBlank())
+        assertTrue(report.readinessSummaryEn.isNotBlank())
+    }
+
+    @Test
+    fun `storage trim and cache flush cleans temp leftovers without failing on non privileged devices`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
+        val powerTools = SystemPowerToolsEngine(context, bridge)
+        val tempLeftover = File(context.cacheDir, "a_manager_test_tmp.log").apply {
+            writeText("temporary benchmark output")
+        }
+        assertTrue(tempLeftover.exists())
+
+        val outcome = powerTools.runStorageTrimAndCacheFlush()
+        assertTrue(outcome.reclaimedCacheBytes >= 0L)
+        assertTrue(outcome.summaryAr.isNotBlank())
+        assertTrue(outcome.summaryEn.isNotBlank())
+        assertFalse(tempLeftover.exists())
+        bridge.destroy()
     }
 }

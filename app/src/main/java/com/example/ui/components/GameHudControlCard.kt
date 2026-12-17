@@ -282,8 +282,8 @@ fun FloatingFpsHudCard(
             )
 
             HudSwitchRow(
-                title = "الوضع المصغر (شريط FPS رفيع)",
-                subtitle = "شريط قابل للتثبيت والسحب والتوسيع بلمسة واحدة",
+                title = "الوضع الخفيف (شريط FPS/النسبة بلا تقطيع)",
+                subtitle = "شريط موحد فائق الخفة داخل الألعاب بدون رسم ثقيل أو ظلال",
                 checked = graphicsConfig.fpsOverlayCompact,
                 onCheckedChange = onSetOverlayCompact,
                 tag = "fps_overlay_compact_switch"
@@ -306,8 +306,8 @@ fun FloatingFpsHudCard(
             )
 
             HudSwitchRow(
-                title = "شريط الحافة السريع الدائم (سحب من الجانب)",
-                subtitle = "خط صغير ثابت على الحافة — اسحبه لفتح تطبيقاتك المخصصة فوق أي شاشة",
+                title = "الشريط العائم نصف الدائري (حر السحب)",
+                subtitle = "شبه دائرة خضراء اسحبها لأي مكان على الحواف واضغط لفتح أدوات الألعاب",
                 checked = graphicsConfig.showSideMiniToolsBar,
                 onCheckedChange = onSetShowSideMiniToolsBar,
                 tag = "show_side_mini_tools_switch"

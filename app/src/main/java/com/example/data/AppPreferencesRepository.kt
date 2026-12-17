@@ -68,6 +68,8 @@ class AppPreferencesRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language") // ARABIC, ENGLISH
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
         val ROOT_WAS_GRANTED = booleanPreferencesKey("root_was_granted")
+        val FLOATING_DOCK_EDGE_START = booleanPreferencesKey("floating_dock_edge_start")
+        val FLOATING_DOCK_POS_Y = intPreferencesKey("floating_dock_pos_y")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -162,7 +164,9 @@ class AppPreferencesRepository(private val context: Context) {
             overlayPositionPreset = posPreset,
             overlayPosX = (prefs[Keys.OVERLAY_POS_X] ?: 24).coerceAtLeast(0),
             overlayPosY = (prefs[Keys.OVERLAY_POS_Y] ?: 140).coerceAtLeast(0),
-            overlayTouchThrough = prefs[Keys.OVERLAY_TOUCH_THROUGH] ?: false
+            overlayTouchThrough = prefs[Keys.OVERLAY_TOUCH_THROUGH] ?: false,
+            floatingDockEdgeStart = prefs[Keys.FLOATING_DOCK_EDGE_START] ?: false,
+            floatingDockPosY = (prefs[Keys.FLOATING_DOCK_POS_Y] ?: 360).coerceAtLeast(48)
         )
     }
 
@@ -184,6 +188,13 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setOverlayTouchThrough(enabled: Boolean) {
         context.dataStore.edit { it[Keys.OVERLAY_TOUCH_THROUGH] = enabled }
+    }
+
+    suspend fun setFloatingDockPlacement(edgeStart: Boolean, posY: Int) {
+        context.dataStore.edit {
+            it[Keys.FLOATING_DOCK_EDGE_START] = edgeStart
+            it[Keys.FLOATING_DOCK_POS_Y] = posY.coerceAtLeast(48)
+        }
     }
 
     suspend fun setMotionTraceBoostEnabled(enabled: Boolean) {

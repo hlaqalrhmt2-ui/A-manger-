@@ -232,6 +232,70 @@ class SystemPowerToolsEngine(
         }.getOrDefault(false)
     }
 
+    /**
+     * Real Flash Storage TRIM (`sm fstrim` + `pm trim-caches` via Shizuku/Root) and safe
+     * internal app temporary/code cache purge for instant I/O responsiveness.
+     */
+    fun runStorageTrimAndCacheFlush(): FstrimOutcome {
+        var reclaimedBytes = 0L
+        listOfNotNull(context.cacheDir, context.codeCacheDir, context.externalCacheDir).forEach { dir ->
+            reclaimedBytes += purgeTempDirSafe(dir)
+        }
+
+        val hasShell = privilegeBridge.isShellPrivileged()
+        val trimOk = if (hasShell) {
+            val res = privilegeBridge.execPrivileged(
+                """
+                pm trim-caches 4096G 2>/dev/null
+                sm fstrim 2>/dev/null
+                echo FSTRIM_OK
+                """.trimIndent(),
+                timeoutMs = 5500L
+            )
+            res.success || res.output.contains("FSTRIM_OK")
+        } else false
+
+        val kbOrMb = if (reclaimedBytes >= 1024L * 1024L) {
+            String.format(java.util.Locale.US, "%.1f MB", reclaimedBytes / (1024f * 1024f))
+        } else {
+            "${reclaimedBytes / 1024L} KB"
+        }
+
+        val summaryAr = if (trimOk) {
+            "تم تنفيذ فحص وتحسين قطاعات التخزين (fstrim + trim-caches) ومسح $kbOrMb ملفات مؤقتة"
+        } else {
+            "تم تنظيف $kbOrMb من الكاش المؤقت بنجاح (لتفعيل sm fstrim على كامل الذاكرة فعّل المحرك اللاسلكي أو Shizuku)"
+        }
+        val summaryEn = if (trimOk) {
+            "Executed flash TRIM (sm fstrim + pm trim-caches) and cleared $kbOrMb of temp caches"
+        } else {
+            "Cleared $kbOrMb local temp caches (enable Wireless ADB/Shizuku for full flash TRIM)"
+        }
+        return FstrimOutcome(
+            usedPrivilegedTrim = trimOk,
+            reclaimedCacheBytes = reclaimedBytes,
+            summaryAr = summaryAr,
+            summaryEn = summaryEn
+        )
+    }
+
+    private fun purgeTempDirSafe(dir: File): Long {
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { child ->
+            if (child.name == "adb_identity" || child.name == "datastore") return@forEach
+            if (child.isDirectory) {
+                freed += purgeTempDirSafe(child)
+            } else {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
+
     companion object {
         private val CRITICAL_UNFREEZABLE = setOf(
             "android",

@@ -31,6 +31,7 @@ class SystemTelemetryEngine(private val context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val rootManager = RootAccessManager()
     val privilegeBridge = ElevatedPrivilegeBridge(context, rootManager)
+    val builtInAdb = BuiltInAdbEngine(context)
     val deepCleaner = DeepStorageCleaner(context, privilegeBridge)
     val powerTools = SystemPowerToolsEngine(context, privilegeBridge)
     private val hardwareInspector = DeviceHardwareInspector(context)
@@ -473,6 +474,53 @@ class SystemTelemetryEngine(private val context: Context) {
             rootSnapshot = effectiveRootSnapshot,
             componentSpecs = specs,
             privilegedSourceLabel = privilegeBridge.status.value.activeTier.badge
+        )
+    }
+
+    /**
+     * Ultra-lightweight in-game HUD fast telemetry reader (< 1ms overhead):
+     * Avoids heavy StatFs, PackageManager, sysfs tree walks, and hardware spec lookups
+     * while the user is actively playing a 3D game.
+     */
+    fun readFastHudTelemetrySnapshot(previous: TelemetrySnapshot): TelemetrySnapshot {
+        val memInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memInfo)
+
+        val ramTotal = memInfo.totalMem.coerceAtLeast(1L)
+        val ramAvail = memInfo.availMem.coerceIn(0L, ramTotal)
+        val ramUsed = (ramTotal - ramAvail).coerceAtLeast(0L)
+        val ramPercent = ((ramUsed.toDouble() / ramTotal.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
+
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, previous.batteryLevel)
+            ?: previous.batteryLevel
+        val scale = (batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100).coerceAtLeast(1)
+        val batteryPercent = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+        val tempTenths = batteryIntent?.getIntExtra(
+            BatteryManager.EXTRA_TEMPERATURE,
+            (previous.batteryTempCelsius * 10f).roundToInt()
+        ) ?: 300
+        val tempCelsius = tempTenths / 10f
+
+        val cores = previous.cpuCores.coerceAtLeast(1)
+        val cpuPercent = readCpuUtilization(
+            cores = cores,
+            coreCurMhz = previous.cpuCoreCurrentMhz,
+            coreMaxMhz = previous.cpuCoreMaxMhz,
+            ramPercent = ramPercent,
+            privSample = null
+        )
+
+        return previous.copy(
+            cpuUsagePercent = cpuPercent,
+            ramUsedBytes = ramUsed,
+            ramTotalBytes = ramTotal,
+            ramAvailableBytes = ramAvail,
+            ramPercent = ramPercent,
+            isLowMemory = memInfo.lowMemory,
+            batteryLevel = batteryPercent,
+            batteryTempCelsius = tempCelsius,
+            cpuTempCelsius = previous.realCpuTempCelsius ?: 0f
         )
     }
 

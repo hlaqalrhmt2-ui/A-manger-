@@ -74,6 +74,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,6 +128,7 @@ fun ToolsScreen(
     onToggleFastAnimations: () -> Unit = {},
     onRunSmartBoost: () -> Unit = {},
     onRunDiskBenchmark: () -> Unit = {},
+    onRunStorageTrim: () -> Unit = {},
     onSelectSystemRefreshRate: (Int) -> Unit = {},
     onSelectAnimationScale: (Float) -> Unit = {},
     modifier: Modifier = Modifier
@@ -196,6 +200,7 @@ fun ToolsScreen(
                 onToggleFastAnimations = onToggleFastAnimations,
                 onRunSmartBoost = onRunSmartBoost,
                 onRunDiskBenchmark = onRunDiskBenchmark,
+                onRunStorageTrim = onRunStorageTrim,
                 onSelectSystemRefreshRate = onSelectSystemRefreshRate,
                 onSelectAnimationScale = onSelectAnimationScale
             )
@@ -426,6 +431,7 @@ private fun AdvancedToolboxSection(
     onToggleFastAnimations: () -> Unit = {},
     onRunSmartBoost: () -> Unit = {},
     onRunDiskBenchmark: () -> Unit = {},
+    onRunStorageTrim: () -> Unit = {},
     onSelectSystemRefreshRate: (Int) -> Unit = {},
     onSelectAnimationScale: (Float) -> Unit = {}
 ) {
@@ -530,7 +536,7 @@ private fun AdvancedToolboxSection(
                         onClick = onToggleFastAnimations,
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("tools_fast_anim_button")
                     ) {
                         Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -543,6 +549,81 @@ private fun AdvancedToolboxSection(
                     }
                 }
             }
+        }
+
+        // Flash Storage TRIM (fstrim + pm trim-caches) Card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tools_storage_trim_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appText("تحسين ذاكرة التخزين والـ TRIM", "Flash Storage TRIM & Cache Flush"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = appText(
+                                    "تصفية الكاش المؤقت وإعادة تنظيم قطاعات UFS/eMMC لتقليل التقطيع",
+                                    "Reclaim temp caches and run flash fstrim to reduce I/O stutter"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                    uiState.lastFstrimSummary?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tc.ramAccent
+                        )
+                    }
+                    Button(
+                        onClick = onRunStorageTrim,
+                        enabled = !uiState.isTrimmingStorage,
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("tools_storage_trim_button")
+                    ) {
+                        if (uiState.isTrimmingStorage) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSecondary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(appText("جاري تحسين القطاعات...", "Running TRIM..."))
+                        } else {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appText("تنفيذ تحسين TRIM ومسح المؤقت", "Run Flash TRIM & Cache Flush"))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Interactive 120Hz Refresh Rate & Touch Response Latency Tester
+        item {
+            TouchAndRefreshTesterCard(
+                maxSupportedHz = uiState.displayTuningState.availableHzOptions.maxOrNull() ?: 60
+            )
         }
 
         // 0. CPU Speed Booster Card
@@ -995,6 +1076,108 @@ private fun AdvancedToolboxSection(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TouchAndRefreshTesterCard(maxSupportedHz: Int) {
+    val tc = LocalTelemetryColors.current
+    var touchHz by remember { mutableIntStateOf(0) }
+    var lastTouchDeltaMs by remember { mutableStateOf(0f) }
+    var lastEventNs by remember { mutableStateOf(0L) }
+    var trailPoint by remember { mutableStateOf<Offset?>(null) }
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tools_touch_refresh_tester_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = appText("اختبار استجابة اللمس والتردد (${maxSupportedHz}Hz)", "Live Touch & ${maxSupportedHz}Hz Response Tester"),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = appText("اسحب إصبعك داخل المربع لقياس معدل أخذ عينات اللمس بالمللي ثانية", "Drag inside the pad to measure real touch sampling rate"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.mutedText
+                    )
+                }
+                Text(
+                    text = if (touchHz > 0) "${touchHz}Hz" else "—",
+                    style = MonoMetricSmall,
+                    color = tc.ramAccent
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: continue
+                                trailPoint = change.position
+                                val nowNs = System.nanoTime()
+                                if (lastEventNs > 0L) {
+                                    val deltaNs = (nowNs - lastEventNs).coerceAtLeast(1_000_000L)
+                                    val ms = deltaNs / 1_000_000f
+                                    if (ms in 1f..200f) {
+                                        lastTouchDeltaMs = ms
+                                        touchHz = (1000f / ms).toInt().coerceIn(30, 1000)
+                                    }
+                                }
+                                lastEventNs = nowNs
+                            }
+                        }
+                    }
+                    .testTag("touch_response_pad"),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    trailPoint?.let { pt ->
+                        drawCircle(
+                            color = tc.ramAccent.copy(alpha = 0.35f),
+                            radius = 28.dp.toPx(),
+                            center = pt
+                        )
+                        drawCircle(
+                            color = tc.ramAccent,
+                            radius = 9.dp.toPx(),
+                            center = pt
+                        )
+                    }
+                }
+                Text(
+                    text = if (touchHz > 0) {
+                        appText(
+                            "زمن الاستجابة: ${String.format("%.1f", lastTouchDeltaMs)} ms • $touchHz Hz",
+                            "Touch latency: ${String.format("%.1f", lastTouchDeltaMs)} ms • $touchHz Hz"
+                        )
+                    } else {
+                        appText("المس واسحب هنا للاختبار الفعلي", "Touch & drag here to measure")
+                    },
+                    style = MonoMetricSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

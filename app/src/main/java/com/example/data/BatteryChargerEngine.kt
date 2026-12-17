@@ -142,6 +142,11 @@ class BatteryChargerEngine(
             pluggedCode = pluggedCode
         )
 
+        val android14CycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it in 0..10_000 }
+        } else null
+        val effectiveCycleCount = sysfsDetails.cycleCount ?: android14CycleCount
+
         return previous.copy(
             batteryPercent = percent,
             isCharging = isCharging,
@@ -165,7 +170,7 @@ class BatteryChargerEngine(
             designCapacityMah = designCapacityMah,
             estimatedCapacityMah = estimatedCapacityMah,
             currentChargeMah = currentChargeMah,
-            cycleCount = sysfsDetails.cycleCount,
+            cycleCount = effectiveCycleCount,
             batteryTechnology = technology ?: sysfsDetails.technology ?: previous.batteryTechnology,
             chargingSpeedLabel = speedLabelAr,
             chargingSpeedLabelEn = speedLabelEn,
@@ -334,6 +339,144 @@ class BatteryChargerEngine(
             "تيار منتظم وآمن على البورد بقدرة ${String.format("%.1f", watts)}W (${voltageMv}mV)"
     }
 
+    fun buildBatteryDiagnosisSnapshot(
+        chargerState: BatteryChargerState,
+        telemetry: TelemetrySnapshot,
+        previousDiag: BatteryDiagnosisState = BatteryDiagnosisState()
+    ): BatteryDiagnosisState {
+        val design = chargerState.designCapacityMah
+        val actual = chargerState.estimatedCapacityMah
+        val healthPct = chargerState.estimatedHealthPercent.coerceIn(20, 100)
+        val degradationPct = if (design > 0 && actual > 0) {
+            (100 - healthPct).coerceIn(0, 80)
+        } else 0
+        val mahLost = if (design > 0 && actual > 0) {
+            (design - actual).coerceAtLeast(0)
+        } else 0
+
+        val tempC = chargerState.tempCelsius
+        val (thermLabelAr, thermLabelEn, thermSeverity) = when {
+            chargerState.healthCode == BatteryManager.BATTERY_HEALTH_OVERHEAT || tempC >= 43f ->
+                Triple("خطر حرارة زائدة", "Overheat Risk", ThermalSeverity.OVERHEAT)
+            tempC >= 37.5f ->
+                Triple("دافئة — راقب الشحن", "Warm", ThermalSeverity.WARM)
+            tempC < 15f ->
+                Triple("باردة جداً", "Very Cold", ThermalSeverity.WARM)
+            else ->
+                Triple("حرارة مثالية وآمنة", "Optimal Thermal", ThermalSeverity.NORMAL)
+        }
+
+        val cycleSourceAr = when {
+            chargerState.cycleCount != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                "مستشعر أندرويد الرسمي / النواة"
+            chargerState.cycleCount != null -> "قراءة النواة المباشرة (sysfs)"
+            else -> "غير مكشوف من نواة الجهاز بدون صلاحيات"
+        }
+        val cycleSourceEn = when {
+            chargerState.cycleCount != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                "Android 14+ Fuel Gauge / Kernel"
+            chargerState.cycleCount != null -> "Direct Kernel Fuel Gauge"
+            else -> "Hidden by vendor kernel"
+        }
+
+        val grade = resolveDiagnosisGrade(
+            healthCode = chargerState.healthCode,
+            estimatedHealthPercent = healthPct,
+            cycleCount = chargerState.cycleCount,
+            tempCelsius = tempC
+        )
+
+        val recsAr = buildList {
+            if (thermSeverity != ThermalSeverity.NORMAL) {
+                add("الحرارة الحالية (${String.format("%.1f", tempC)}°C) تسرّع تآكل البطارية — تجنب اللعب أثناء الشحن.")
+            }
+            if (degradationPct >= 15) {
+                add("تقدير التآكل وصل إلى $degradationPct% (~${mahLost}mAh مفقودة) — اشحن بين 20% و 85% لإطالة العمر.")
+            } else {
+                add("سعة الخلية متماسكة (تآكل تقديري $degradationPct%) — استمر في استخدام شاحن أصلي ثابت الجهد.")
+            }
+            if (chargerState.voltageRippleMv > 200) {
+                add("تم رصد تذبذب جهد (${chargerState.voltageRippleMv}mV) — اختبر كابل شحن آخر لحماية منظم الطاقة.")
+            }
+            if (chargerState.cycleCount == null) {
+                add("لإظهار عداد دورات الشحن إذا حظرته الشركة المصنعة، فعّل المحرك اللاسلكي أو الصلاحيات المتقدمة.")
+            }
+        }
+        val recsEn = buildList {
+            if (thermSeverity != ThermalSeverity.NORMAL) {
+                add("Current temp (${String.format("%.1f", tempC)}°C) accelerates cell wear — avoid heavy gaming while charging.")
+            }
+            if (degradationPct >= 15) {
+                add("Estimated wear is $degradationPct% (~${mahLost}mAh lost) — keep daily charge between 20% and 85%.")
+            } else {
+                add("Cell capacity remains healthy (est. wear $degradationPct%) — continue using a stable certified adapter.")
+            }
+            if (chargerState.voltageRippleMv > 200) {
+                add("Voltage ripple detected (${chargerState.voltageRippleMv}mV) — inspect charging cable/brick.")
+            }
+            if (chargerState.cycleCount == null) {
+                add("Cycle count is masked by this vendor kernel; enable Wireless ADB/Root to probe sysfs nodes.")
+            }
+        }
+
+        return previousDiag.copy(
+            overallGrade = grade,
+            estimatedHealthPercent = healthPct,
+            degradationPercent = degradationPct,
+            degradationMahLost = mahLost,
+            designCapacityMah = design,
+            actualOrEstimatedMah = actual,
+            currentStoredMah = chargerState.currentChargeMah,
+            isCapacityEstimated = chargerState.isCapacityEstimated,
+            cycleCount = chargerState.cycleCount,
+            cycleSourceLabelAr = cycleSourceAr,
+            cycleSourceLabelEn = cycleSourceEn,
+            batteryTempC = tempC,
+            cpuTempC = telemetry.realCpuTempCelsius,
+            thermalStatusLabelAr = thermLabelAr,
+            thermalStatusLabelEn = thermLabelEn,
+            thermalSeverity = thermSeverity,
+            voltageMv = chargerState.voltageMv,
+            voltageSagMv = maxOf(previousDiag.voltageSagMv, chargerState.voltageRippleMv),
+            currentMa = chargerState.currentMa,
+            chargingWatts = chargerState.chargingWatts,
+            batteryTechnology = chargerState.batteryTechnology,
+            recommendationsAr = recsAr,
+            recommendationsEn = recsEn
+        )
+    }
+
+    suspend fun runLiveBatteryHealthDiagnosis(
+        currentCharger: BatteryChargerState,
+        telemetry: TelemetrySnapshot,
+        onProgress: (Float) -> Unit
+    ): BatteryDiagnosisState {
+        cachedSysfsDetails = null // Force fresh fuel-gauge sysfs probe
+        val sampledVoltages = mutableListOf<Int>()
+        val sampledTemps = mutableListOf<Float>()
+        var latestState = currentCharger
+
+        val totalSteps = 10
+        for (i in 1..totalSteps) {
+            latestState = readBatteryChargerState(latestState, latestState.chargeBoosterActive)
+            sampledVoltages.add(latestState.voltageMv)
+            sampledTemps.add(latestState.tempCelsius)
+            onProgress(i / totalSteps.toFloat())
+            kotlinx.coroutines.delay(350L)
+        }
+
+        val sagMv = if (sampledVoltages.size >= 2) {
+            (sampledVoltages.max() - sampledVoltages.min()).coerceAtLeast(0)
+        } else 0
+
+        return buildBatteryDiagnosisSnapshot(latestState, telemetry).copy(
+            voltageSagMv = maxOf(sagMv, latestState.voltageRippleMv),
+            isRunningLiveCheck = false,
+            diagnosticProgress = 1f,
+            lastDiagnosisTimeMs = System.currentTimeMillis()
+        )
+    }
+
     companion object {
         fun estimateBatteryHealthPercent(
             healthCode: Int,
@@ -353,6 +496,27 @@ class BatteryChargerEngine(
                 BatteryManager.BATTERY_HEALTH_DEAD -> 20
                 else -> 95
             }
+        }
+
+        fun resolveDiagnosisGrade(
+            healthCode: Int,
+            estimatedHealthPercent: Int,
+            cycleCount: Int?,
+            tempCelsius: Float
+        ): BatteryDiagnosisGrade {
+            if (healthCode == BatteryManager.BATTERY_HEALTH_DEAD || estimatedHealthPercent < 60) {
+                return BatteryDiagnosisGrade.REPLACE
+            }
+            if (tempCelsius >= 44f || healthCode == BatteryManager.BATTERY_HEALTH_OVERHEAT || estimatedHealthPercent < 75) {
+                return BatteryDiagnosisGrade.C
+            }
+            if (estimatedHealthPercent >= 93 && (cycleCount == null || cycleCount < 200)) {
+                return BatteryDiagnosisGrade.A_PLUS
+            }
+            if (estimatedHealthPercent >= 84 && (cycleCount == null || cycleCount < 500)) {
+                return BatteryDiagnosisGrade.A
+            }
+            return BatteryDiagnosisGrade.B
         }
     }
 }

@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -20,7 +24,10 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URL
+import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,10 +41,13 @@ data class DnsVpnRuntimeStatus(
 )
 
 /**
- * Lightweight DNS-only Local VpnService (no Root required):
- * Routes ONLY virtual DNS endpoint (`10.111.222.2/32`) through the TUN interface so regular
- * game/video TCP & UDP packets bypass VPN overhead completely while all DNS queries resolve
- * directly via Cloudflare (1.1.1.1), Google (8.8.8.8), AdGuard, or Quad9.
+ * Reliable Split-Tunnel DNS-Only Local VpnService (no Root required):
+ * 1) Excludes this app (`addDisallowedApplication`) and binds physical `underlyingNetworks`
+ *    so OS internet validation & app sockets never loop or drop connectivity.
+ * 2) Routes ONLY virtual DNS endpoint `10.111.222.2/32` (`allowBypass()`), leaving all
+ *    game/video/browser traffic directly on the fast physical Wi-Fi / 5G interface.
+ * 3) Resolves via Protected UDP-53 + Direct DNS-over-HTTPS (RFC 8484 over port 443) fallback
+ *    + in-memory TTL response cache so carrier UDP-53 blocks never disconnect the internet.
  */
 class LocalDnsVpnService : VpnService() {
 
@@ -54,6 +64,22 @@ class LocalDnsVpnService : VpnService() {
     @Volatile
     private var activeUpstreamIp: String = WifiDnsPreset.CLOUDFLARE.ipPrimary
 
+    @Volatile
+    private var activePhysicalNetwork: Network? = null
+
+    private data class CachedDnsEntry(
+        val responseWithoutTxId: ByteArray,
+        val expiresAtMs: Long
+    )
+
+    private val dnsCache: MutableMap<String, CachedDnsEntry> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, CachedDnsEntry>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDnsEntry>?): Boolean {
+                return size > 256
+            }
+        }
+    )
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -68,6 +94,7 @@ class LocalDnsVpnService : VpnService() {
                 } ?: WifiDnsPreset.CLOUDFLARE
                 activePreset = preset
                 activeUpstreamIp = preset.ipPrimary
+                dnsCache.clear()
                 startForegroundNotification(preset)
                 startOrRestartTunnel()
             }
@@ -94,7 +121,7 @@ class LocalDnsVpnService : VpnService() {
                 "A Manager DNS Shield",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "DNS-only local accelerator for lower latency"
+                description = "DNS-only local accelerator with DoH fallback"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(ch)
@@ -116,18 +143,47 @@ class LocalDnsVpnService : VpnService() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("A Manager • DNS ${preset.badge}")
-            .setContentText("مسرّع DNS المحلي نشط (${preset.ipPrimary}) بدون إبطاء السرعة")
+            .setContentText("مسرّع DNS المحلي نشط (${preset.ipPrimary}) عبر UDP + DoH الآمن")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
             .addAction(0, "إيقاف DNS", stopIntent)
             .build()
 
-        runCatching { startForeground(NOTIF_ID, notification) }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findActivePhysicalNetwork(): Network? {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        val candidates = cm.allNetworks.filter { net ->
+            val caps = cm.getNetworkCapabilities(net) ?: return@filter false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        return candidates.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        } ?: candidates.firstOrNull()
     }
 
     private fun startOrRestartTunnel() {
+        val physNet = findActivePhysicalNetwork()
+        activePhysicalNetwork = physNet
+
         if (running.get() && vpnInterface != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && physNet != null) {
+                runCatching { setUnderlyingNetworks(arrayOf(physNet)) }
+            }
             _runtimeStatus.value = DnsVpnRuntimeStatus(
                 isRunning = true,
                 preset = activePreset,
@@ -138,6 +194,8 @@ class LocalDnsVpnService : VpnService() {
         }
 
         stopTunnel()
+        activePhysicalNetwork = physNet
+
         val pfd = runCatching {
             Builder().apply {
                 setSession("A Manager DNS")
@@ -146,6 +204,11 @@ class LocalDnsVpnService : VpnService() {
                 addDnsServer(VIRTUAL_DNS_IP)
                 setMtu(1500)
                 allowBypass()
+                // Critical: exclude own app so DoH/UDP upstream forwarding uses physical network directly
+                runCatching { addDisallowedApplication(packageName) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && physNet != null) {
+                    runCatching { setUnderlyingNetworks(arrayOf(physNet)) }
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     setMetered(false)
                 }
@@ -153,6 +216,7 @@ class LocalDnsVpnService : VpnService() {
         }.getOrNull()
 
         if (pfd == null) {
+            _runtimeStatus.value = DnsVpnRuntimeStatus(isRunning = false)
             stopSelf()
             return
         }
@@ -205,12 +269,15 @@ class LocalDnsVpnService : VpnService() {
 
     private fun handleDnsUdpPacket(reqPacket: ByteArray, ihl: Int, tunOut: FileOutputStream) {
         if (!running.get()) return
-        val udpOffset = ihl
-        val payloadOffset = udpOffset + 8
+        val payloadOffset = ihl + 8
         val payloadLen = reqPacket.size - payloadOffset
-        if (payloadLen <= 0) return
+        if (payloadLen < 12) return
 
-        val dnsResponse = forwardDnsQuery(reqPacket, payloadOffset, payloadLen) ?: return
+        val queryPayload = reqPacket.copyOfRange(payloadOffset, reqPacket.size)
+        val dnsResponse = resolveDnsWithCacheAndDohFallback(queryPayload)
+            ?: buildFastServfailPayload(queryPayload)
+            ?: return
+
         val respPacket = buildIpv4UdpResponse(reqPacket, ihl, dnsResponse) ?: return
 
         synchronized(writeLock) {
@@ -228,38 +295,140 @@ class LocalDnsVpnService : VpnService() {
         )
     }
 
-    private fun forwardDnsQuery(reqPacket: ByteArray, payloadOffset: Int, payloadLen: Int): ByteArray? {
-        val primaryIp = activeUpstreamIp
-        val fallbackIp = when (activePreset) {
-            WifiDnsPreset.CLOUDFLARE -> "1.0.0.1"
-            WifiDnsPreset.GOOGLE -> "8.8.4.4"
-            WifiDnsPreset.ADGUARD -> "94.140.15.15"
-            WifiDnsPreset.QUAD9 -> "149.112.112.112"
+    private fun resolveDnsWithCacheAndDohFallback(queryPayload: ByteArray): ByteArray? {
+        val cacheKey = extractDnsCacheKey(queryPayload)
+        val now = System.currentTimeMillis()
+        if (cacheKey != null) {
+            val hit = dnsCache[cacheKey]
+            if (hit != null && hit.expiresAtMs > now && hit.responseWithoutTxId.size >= 12) {
+                val cloned = hit.responseWithoutTxId.copyOf()
+                cloned[0] = queryPayload[0]
+                cloned[1] = queryPayload[1]
+                return cloned
+            }
         }
-        return querySingleResolver(primaryIp, reqPacket, payloadOffset, payloadLen)
-            ?: querySingleResolver(fallbackIp, reqPacket, payloadOffset, payloadLen)
+
+        val (secondaryIp, dohUrl, secondaryDohUrl) = when (activePreset) {
+            WifiDnsPreset.CLOUDFLARE -> Triple("1.0.0.1", "https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query")
+            WifiDnsPreset.GOOGLE -> Triple("8.8.4.4", "https://dns.google/dns-query", "https://8.8.8.8/dns-query")
+            WifiDnsPreset.ADGUARD -> Triple("94.140.15.15", "https://dns.adguard-dns.com/dns-query", "https://1.1.1.1/dns-query")
+            WifiDnsPreset.QUAD9 -> Triple("149.112.112.112", "https://dns.quad9.net:5053/dns-query", "https://1.1.1.1/dns-query")
+        }
+
+        val resolved =
+            querySingleUdpResolver(activeUpstreamIp, queryPayload)
+                ?: queryViaDoh(dohUrl, queryPayload)
+                ?: querySingleUdpResolver(secondaryIp, queryPayload)
+                ?: queryViaDoh(secondaryDohUrl, queryPayload)
+                ?: querySingleUdpResolver("8.8.8.8", queryPayload)
+
+        if (resolved != null && resolved.size >= 12 && cacheKey != null) {
+            val rcode = resolved[3].toInt() and 0x0F
+            if (rcode == 0 || rcode == 3) {
+                dnsCache[cacheKey] = CachedDnsEntry(
+                    responseWithoutTxId = resolved.copyOf(),
+                    expiresAtMs = now + 45_000L
+                )
+            }
+        }
+        return resolved
     }
 
-    private fun querySingleResolver(
-        resolverIp: String,
-        reqPacket: ByteArray,
-        payloadOffset: Int,
-        payloadLen: Int
-    ): ByteArray? {
+    private fun querySingleUdpResolver(resolverIp: String, queryPayload: ByteArray): ByteArray? {
         return runCatching {
+            val addr = parseNumericIpv4(resolverIp) ?: InetAddress.getByName(resolverIp)
             DatagramSocket().use { socket ->
+                val phys = activePhysicalNetwork ?: findActivePhysicalNetwork()
+                if (phys != null) {
+                    runCatching { phys.bindSocket(socket) }
+                }
                 if (!protect(socket)) return@use null
-                socket.soTimeout = 2400
-                val upstreamAddr = InetAddress.getByName(resolverIp)
-                val outDgram = DatagramPacket(reqPacket, payloadOffset, payloadLen, upstreamAddr, 53)
+                socket.soTimeout = 1100
+                val outDgram = DatagramPacket(queryPayload, 0, queryPayload.size, addr, 53)
                 socket.send(outDgram)
 
                 val recvBuf = ByteArray(1500)
                 val inDgram = DatagramPacket(recvBuf, recvBuf.size)
                 socket.receive(inDgram)
-                recvBuf.copyOf(inDgram.length)
+                if (inDgram.length >= 12) recvBuf.copyOf(inDgram.length) else null
             }
         }.getOrNull()
+    }
+
+    private fun queryViaDoh(dohEndpoint: String, queryPayload: ByteArray): ByteArray? {
+        return runCatching {
+            val url = URL(dohEndpoint)
+            val phys = activePhysicalNetwork ?: findActivePhysicalNetwork()
+            val conn = (if (phys != null) phys.openConnection(url) else url.openConnection()) as HttpURLConnection
+            conn.apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 2000
+                readTimeout = 2200
+                useCaches = false
+                setRequestProperty("Content-Type", "application/dns-message")
+                setRequestProperty("Accept", "application/dns-message")
+                setFixedLengthStreamingMode(queryPayload.size)
+            }
+            conn.outputStream.use { out ->
+                out.write(queryPayload)
+                out.flush()
+            }
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                if (bytes.size >= 12) bytes else null
+            } else {
+                conn.disconnect()
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun parseNumericIpv4(ip: String): InetAddress? {
+        val parts = ip.split('.')
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for (i in 0 until 4) {
+            val v = parts[i].toIntOrNull() ?: return null
+            if (v !in 0..255) return null
+            bytes[i] = v.toByte()
+        }
+        return runCatching { InetAddress.getByAddress(bytes) }.getOrNull()
+    }
+
+    private fun extractDnsCacheKey(queryPayload: ByteArray): String? {
+        if (queryPayload.size <= 16) return null
+        val qdCount = ((queryPayload[4].toInt() and 0xFF) shl 8) or (queryPayload[5].toInt() and 0xFF)
+        if (qdCount != 1) return null
+        val sb = StringBuilder(48)
+        var pos = 12
+        while (pos < queryPayload.size) {
+            val labelLen = queryPayload[pos].toInt() and 0xFF
+            pos++
+            if (labelLen == 0) break
+            if (labelLen > 63 || pos + labelLen > queryPayload.size) return null
+            if (sb.isNotEmpty()) sb.append('.')
+            for (k in 0 until labelLen) {
+                sb.append((queryPayload[pos + k].toInt() and 0xFF).toChar().lowercaseChar())
+            }
+            pos += labelLen
+        }
+        if (pos + 4 > queryPayload.size) return null
+        val qType = ((queryPayload[pos].toInt() and 0xFF) shl 8) or (queryPayload[pos + 1].toInt() and 0xFF)
+        val qClass = ((queryPayload[pos + 2].toInt() and 0xFF) shl 8) or (queryPayload[pos + 3].toInt() and 0xFF)
+        sb.append('#').append(qType).append('#').append(qClass)
+        return sb.toString()
+    }
+
+    private fun buildFastServfailPayload(queryPayload: ByteArray): ByteArray? {
+        if (queryPayload.size < 12) return null
+        val resp = queryPayload.copyOf()
+        resp[2] = ((queryPayload[2].toInt() and 0x01) or 0x80).toByte() // QR=1, preserve RD
+        resp[3] = 0x82.toByte() // RA=1, RCODE=2 (SERVFAIL)
+        // Clear Answer/Authority/Additional counts
+        for (i in 6 until 12) resp[i] = 0
+        return resp
     }
 
     private fun stopTunnel() {
@@ -327,20 +496,18 @@ class LocalDnsVpnService : VpnService() {
             if (totalLen > 65535) return null
 
             val pkt = ByteArray(totalLen)
-            // IPv4 header
-            pkt[0] = 0x45.toByte() // Version 4, IHL 5 (20 bytes)
+            pkt[0] = 0x45.toByte()
             pkt[1] = 0x00
             pkt[2] = ((totalLen ushr 8) and 0xFF).toByte()
             pkt[3] = (totalLen and 0xFF).toByte()
             pkt[4] = reqPacket[4]
             pkt[5] = reqPacket[5]
-            pkt[6] = 0x40 // Don't Fragment
+            pkt[6] = 0x40
             pkt[7] = 0x00
-            pkt[8] = 64 // TTL
-            pkt[9] = 17 // UDP
+            pkt[8] = 64
+            pkt[9] = 17
             pkt[10] = 0
             pkt[11] = 0
-            // Swap src (12..15) and dst (16..19) IPv4 addresses
             System.arraycopy(reqPacket, 16, pkt, 12, 4)
             System.arraycopy(reqPacket, 12, pkt, 16, 4)
 
@@ -348,7 +515,6 @@ class LocalDnsVpnService : VpnService() {
             pkt[10] = ((ipCsum ushr 8) and 0xFF).toByte()
             pkt[11] = (ipCsum and 0xFF).toByte()
 
-            // UDP header: swap src port and dst port
             pkt[20] = reqPacket[reqIhl + 2]
             pkt[21] = reqPacket[reqIhl + 3]
             pkt[22] = reqPacket[reqIhl]
@@ -392,7 +558,6 @@ class LocalDnsVpnService : VpnService() {
             udpLen: Int
         ): Int {
             var sum = 0L
-            // Pseudo-header: srcIP + dstIP + proto(17) + udpLen
             for (i in 0 until 4 step 2) {
                 sum += ((pkt[srcIpOffset + i].toInt() and 0xFF) shl 8) or (pkt[srcIpOffset + i + 1].toInt() and 0xFF)
                 sum += ((pkt[dstIpOffset + i].toInt() and 0xFF) shl 8) or (pkt[dstIpOffset + i + 1].toInt() and 0xFF)

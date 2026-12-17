@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,10 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.DeviceTier
 import com.example.data.GameModeConfig
 import com.example.data.MainTab
@@ -94,6 +98,9 @@ fun DashboardScreen(
     onOpenDndSettings: () -> Unit = {},
     onOpenBatteryUnrestricted: () -> Unit = {},
     onRequestNotifications: () -> Unit = {},
+    onStartBuiltInAdbDiscovery: () -> Unit = {},
+    onStopBuiltInAdbDiscovery: () -> Unit = {},
+    onPairBuiltInAdb: (String, Int?) -> Unit = { _, _ -> },
     onToggleFastAnimations: () -> Unit = {},
     onRunThermalCooler: () -> Unit = {},
     onTestNetworkLatency: () -> Unit = {},
@@ -132,22 +139,20 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Brand Emblem matching the white + Android-green 'A' launcher icon
+                    // Brand Emblem matching the modern green Android 'A' launcher icon
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.5.dp, Color(0xFF3DDC84).copy(alpha = 0.85f)),
+                        color = Color(0xFF0B1512),
+                        border = BorderStroke(1.4.dp, Color(0xFF3DDC84).copy(alpha = 0.85f)),
                         shadowElevation = 6.dp,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(46.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "A",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF3DDC84)
-                            )
-                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.amanager_modern_logo_1797522302476),
+                            contentDescription = appText("شعار A Manager", "A Manager Logo"),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -456,6 +461,11 @@ fun DashboardScreen(
                 hasOverlayPermission = uiState.hasOverlayPermission,
                 hasDndAccess = uiState.hasDndAccess,
                 hasNotificationPermission = uiState.hasNotificationPermission,
+                builtInAdbState = uiState.builtInAdbState,
+                rootReadiness = uiState.rootReadiness,
+                onStartBuiltInAdbDiscovery = onStartBuiltInAdbDiscovery,
+                onStopBuiltInAdbDiscovery = onStopBuiltInAdbDiscovery,
+                onPairBuiltInAdb = onPairBuiltInAdb,
                 onRequestRoot = onRequestRoot,
                 onForceEscalatePrivileges = onForceEscalatePrivileges,
                 onOpenRootManager = onOpenRootManager,

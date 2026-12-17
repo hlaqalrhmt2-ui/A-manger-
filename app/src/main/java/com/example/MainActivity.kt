@@ -426,6 +426,9 @@ private fun SystemPulseAppShell(
                             onOpenDndSettings = { viewModel.openDndSettings() },
                             onOpenBatteryUnrestricted = { viewModel.openBatteryUnrestrictedSettings() },
                             onRequestNotifications = onRequestNotifications,
+                            onStartBuiltInAdbDiscovery = { viewModel.startBuiltInAdbDiscovery() },
+                            onStopBuiltInAdbDiscovery = { viewModel.stopBuiltInAdbDiscovery() },
+                            onPairBuiltInAdb = { code, port -> viewModel.pairBuiltInAdb(code, port) },
                             onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
                             onRunThermalCooler = { viewModel.runThermalCooler() },
                             onTestNetworkLatency = { viewModel.testNetworkLatency() },
@@ -478,14 +481,26 @@ private fun SystemPulseAppShell(
                             onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() }
                         )
 
-                        MainTab.BATTERY -> BatteryMonitorScreen(
-                            uiState = uiState,
-                            liteAnimations = liteAnimations,
-                            onRunThermalCooler = { viewModel.runThermalCooler() },
-                            onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
-                            onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
-                            onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() }
-                        )
+                        MainTab.BATTERY -> {
+                            if (uiState.showBatteryDiagnosisScreen) {
+                                com.example.ui.screens.BatteryDiagnosisScreen(
+                                    diagnosis = uiState.batteryDiagnosisState,
+                                    liteAnimations = liteAnimations,
+                                    onRunLiveDiagnosis = { viewModel.runLiveBatteryDiagnosis() },
+                                    onBack = { viewModel.closeBatteryDiagnosisScreen() }
+                                )
+                            } else {
+                                BatteryMonitorScreen(
+                                    uiState = uiState,
+                                    liteAnimations = liteAnimations,
+                                    onRunThermalCooler = { viewModel.runThermalCooler() },
+                                    onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
+                                    onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
+                                    onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() },
+                                    onOpenBatteryDiagnosis = { viewModel.openBatteryDiagnosisScreen() }
+                                )
+                            }
+                        }
 
                         MainTab.TASK_MANAGER -> TaskManagerScreen(
                             uiState = uiState,
@@ -593,6 +608,7 @@ private fun SystemPulseAppShell(
                             onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
                             onRunSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRunDiskBenchmark = { viewModel.runDiskSpeedBenchmark() },
+                            onRunStorageTrim = { viewModel.runStorageTrim() },
                             onSelectSystemRefreshRate = { viewModel.setSystemRefreshRateHz(it) },
                             onSelectAnimationScale = { viewModel.setSystemAnimationScale(it) }
                         )
