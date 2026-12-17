@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ fun ElevatedPermissionsCard(
     onOpenDndSettings: () -> Unit = {},
     onOpenBatteryUnrestricted: () -> Unit = {},
     onRequestNotifications: () -> Unit = {},
+    onOpenRootManager: () -> Unit = {},
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
     modifier: Modifier = Modifier
@@ -339,15 +341,40 @@ fun ElevatedPermissionsCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
-            // 3. Root (su) Access (Magisk / KernelSU / APatch)
+            // 3. Root (su) Access (Magisk / KernelSU / KernelSU Next / APatch)
+            val rootDiagSubtitle = when {
+                status.isRootGranted -> appText(
+                    "ممنوح (${status.detectedRootManagerLabel.ifBlank { "su" }}) • تنظيف النواة والتحكم الكامل بالمعالج",
+                    "Granted (${status.detectedRootManagerLabel.ifBlank { "su" }}) • Kernel drop_caches & full governor lock"
+                )
+                status.rootDiagnosticMessageAr.isNotBlank() -> appText(
+                    status.rootDiagnosticMessageAr,
+                    status.rootDiagnosticMessageEn
+                )
+                status.isRootAvailable -> appText(
+                    "تم رصد su — اضغط لمنح صلاحية الروت من Magisk / KernelSU",
+                    "su detected — tap to grant via Magisk / KernelSU"
+                )
+                else -> appText(
+                    "لا يوجد روت على النظام (أندرويد يمنع إنشاء su بدون تعديل الإقلاع) — استخدم Shizuku بدون كمبيوتر بالأعلى",
+                    "Stock device has no su binary — use No-PC Shizuku above instead"
+                )
+            }
             PrivilegeRowItem(
                 icon = Icons.Rounded.AdminPanelSettings,
-                title = appText("صلاحية الروت (Magisk / KernelSU / su)", "Root Superuser (su)"),
-                subtitle = when {
-                    status.isRootGranted -> appText("ممنوح • تنظيف النواة drop_caches والتحكم الكامل بالمعالج", "Granted • Kernel drop_caches & full governor lock")
-                    status.isRootAvailable -> appText("تم رصد su — اضغط لمنح صلاحية الروت من Magisk / KernelSU", "su detected — tap to grant via Magisk / KernelSU")
-                    else -> appText("لا يوجد روت على النظام (أندرويد يمنع إنشاء su بدون تعديل الإقلاع) — استخدم Shizuku بدون كمبيوتر بالأعلى", "Stock device has no su binary — use No-PC Shizuku above instead")
-                },
+                title = appText(
+                    if (status.detectedRootManagerLabel.isNotBlank()) {
+                        "صلاحية الروت (${status.detectedRootManagerLabel})"
+                    } else {
+                        "صلاحية الروت (Magisk / KernelSU / APatch)"
+                    },
+                    if (status.detectedRootManagerLabel.isNotBlank()) {
+                        "Root Superuser (${status.detectedRootManagerLabel})"
+                    } else {
+                        "Root Superuser (Magisk / KernelSU / su)"
+                    }
+                ),
+                subtitle = rootDiagSubtitle,
                 isActive = status.isRootGranted,
                 accent = tc.ramAccent,
                 actionLabel = when {
@@ -359,6 +386,27 @@ fun ElevatedPermissionsCard(
                 testTag = "privilege_root_button",
                 onAction = onRequestRoot
             )
+
+            if (!status.isRootGranted && status.rootManagerPackage != null) {
+                OutlinedButton(
+                    onClick = onOpenRootManager,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_root_manager_app_button")
+                ) {
+                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp), tint = tc.ramAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = appText(
+                            "فتح ${status.detectedRootManagerLabel.ifBlank { "مدير الروت" }} لمنح صلاحية A Manager",
+                            "Open ${status.detectedRootManagerLabel.ifBlank { "Root Manager" }} to Allow A Manager"
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             HorizontalDivider(color = tc.cardBorder)
 
@@ -438,7 +486,9 @@ private fun PermissionStatusChip(
         shape = RoundedCornerShape(10.dp),
         color = chipColor.copy(alpha = if (granted) 0.16f else 0.10f),
         border = BorderStroke(1.dp, chipColor.copy(alpha = if (granted) 0.55f else 0.35f)),
-        modifier = Modifier.testTag(testTag)
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),

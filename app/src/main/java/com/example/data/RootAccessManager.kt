@@ -1,9 +1,35 @@
 package com.example.data
 
-import java.io.BufferedReader
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import java.io.File
-import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+enum class RootManagerType(
+    val labelAr: String,
+    val labelEn: String,
+    val packageNames: List<String>
+) {
+    MAGISK("Magisk", "Magisk", listOf("com.topjohnwu.magisk", "io.github.vvb2060.magisk")),
+    KERNELSU("KernelSU", "KernelSU", listOf("me.weishu.kernelsu")),
+    KERNELSU_NEXT("KernelSU Next", "KernelSU Next", listOf("com.rifsxd.ksunext")),
+    APATCH("APatch", "APatch", listOf("me.bmax.apatch")),
+    SUPERSU("SuperSU", "SuperSU", listOf("eu.chainfire.supersu")),
+    GENERIC_SU("صلاحية su بالنظام", "System su", emptyList()),
+    NONE("غير مثبت", "Not detected", emptyList())
+}
+
+data class RootProbeDiagnostics(
+    val suBinaryPath: String?,
+    val managerType: RootManagerType,
+    val managerPackage: String?,
+    val isGranted: Boolean,
+    val failureReasonAr: String,
+    val failureReasonEn: String
+)
 
 data class RootProcessItem(
     val pid: Int,
@@ -55,61 +81,218 @@ class RootAccessManager {
     var rootGranted: Boolean = false
         private set
 
+    @Volatile
+    var lastFailureReasonAr: String = ""
+        private set
+
+    @Volatile
+    var lastFailureReasonEn: String = ""
+        private set
+
     fun findSuBinary(): String? {
         for (path in knownSuPaths) {
             if (runCatching { File(path).exists() }.getOrDefault(false)) {
                 return path
             }
         }
-        val pathEnv = System.getenv("PATH") ?: return null
-        for (dir in pathEnv.split(":")) {
-            val candidate = File(dir, "su")
-            if (runCatching { candidate.exists() && candidate.canExecute() }.getOrDefault(false)) {
-                return candidate.absolutePath
+        val pathEnv = System.getenv("PATH")
+        if (!pathEnv.isNullOrBlank()) {
+            for (dir in pathEnv.split(":")) {
+                val candidate = File(dir, "su")
+                if (runCatching { candidate.exists() && candidate.canExecute() }.getOrDefault(false)) {
+                    return candidate.absolutePath
+                }
             }
+        }
+        // Fallback via shell lookup for hidden/namespace-mounted su binaries
+        val whichOut = execStandardCommand("command -v su 2>/dev/null || which su 2>/dev/null", 700L)?.trim()
+        if (!whichOut.isNullOrBlank() && whichOut.startsWith("/")) {
+            return whichOut.lineSequence().firstOrNull()?.trim()
         }
         return null
     }
 
+    fun detectInstalledRootManager(context: Context): Pair<RootManagerType, String?> {
+        val pm = context.packageManager
+        val types = listOf(
+            RootManagerType.KERNELSU_NEXT,
+            RootManagerType.KERNELSU,
+            RootManagerType.APATCH,
+            RootManagerType.MAGISK,
+            RootManagerType.SUPERSU
+        )
+        for (type in types) {
+            for (pkg in type.packageNames) {
+                val installed = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                    true
+                }.getOrDefault(false)
+                if (installed) {
+                    return type to pkg
+                }
+            }
+        }
+        return if (findSuBinary() != null) {
+            RootManagerType.GENERIC_SU to null
+        } else {
+            RootManagerType.NONE to null
+        }
+    }
+
+    fun openRootManagerApp(context: Context): Boolean {
+        val (_, pkg) = detectInstalledRootManager(context)
+        if (pkg.isNullOrBlank()) return false
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun probeRootDiagnostics(context: Context): RootProbeDiagnostics {
+        val suBin = findSuBinary()
+        val (mgrType, mgrPkg) = detectInstalledRootManager(context)
+        val granted = rootGranted
+        val (reasonAr, reasonEn) = when {
+            granted -> "صلاحية الروت مفعّلة وتعمل بالكامل" to "Root (uid=0) granted and active"
+            lastFailureReasonAr.isNotBlank() -> lastFailureReasonAr to lastFailureReasonEn
+            mgrType == RootManagerType.KERNELSU || mgrType == RootManagerType.KERNELSU_NEXT || mgrType == RootManagerType.APATCH ->
+                "تم رصد ${mgrType.labelAr} — افتحه ومنح صلاحية Superuser لتطبيق A Manager" to
+                    "${mgrType.labelEn} detected — open it and allow Superuser for A Manager"
+            mgrType == RootManagerType.MAGISK ->
+                "تم رصد Magisk — اضغط «منح روت» ثم وافق على نافذة الصلاحية" to
+                    "Magisk detected — tap Grant su and approve the Superuser prompt"
+            suBin != null ->
+                "تم العثور على $suBin — اضغط لمنح الصلاحية" to "Found $suBin — tap to grant"
+            else ->
+                "لا يوجد روت على النظام — استخدم Shizuku (بدون كمبيوتر)" to
+                    "No root binary or manager detected — use No-PC Shizuku instead"
+        }
+        return RootProbeDiagnostics(
+            suBinaryPath = suBin,
+            managerType = mgrType,
+            managerPackage = mgrPkg,
+            isGranted = granted,
+            failureReasonAr = reasonAr,
+            failureReasonEn = reasonEn
+        )
+    }
+
+    /**
+     * Interactive root request with 15s timeout so user has ample time to approve
+     * Magisk / KernelSU / APatch prompts without premature cancellation.
+     */
     fun requestRootAccess(): Boolean {
-        // Probe both standard `su` (KernelSU/APatch namespace hook) and explicit su binary paths
-        val output = execRootCommand("id", timeoutMs = 4500L)
+        val output = execRootCommand("id", timeoutMs = 15_000L, tryMountMaster = false)
+        val granted = output != null && output.contains("uid=0")
+        rootGranted = granted
+        if (granted) {
+            lastFailureReasonAr = ""
+            lastFailureReasonEn = ""
+        } else if (lastFailureReasonAr.isBlank()) {
+            lastFailureReasonAr = "تم رفض الطلب أو لم تتم تهيئة تطبيق الروت (Magisk / KernelSU / APatch) لهذا التطبيق"
+            lastFailureReasonEn = "Root prompt denied/timed out or app not allowlisted in Magisk/KernelSU/APatch"
+        }
+        return granted
+    }
+
+    /**
+     * Fast silent probe when root was previously granted.
+     */
+    fun silentCheckRootGranted(): Boolean {
+        val output = execRootCommand("id", timeoutMs = 1800L, tryMountMaster = false)
         val granted = output != null && output.contains("uid=0")
         rootGranted = granted
         return granted
     }
 
-    fun execRootCommand(command: String, timeoutMs: Long = 2500L): String? {
-        val candidates = listOfNotNull(findSuBinary(), "su").distinct()
+    fun execRootCommand(
+        command: String,
+        timeoutMs: Long = 3500L,
+        tryMountMaster: Boolean = true
+    ): String? {
+        // Note: "su" is tried directly as well as explicit paths because KernelSU/APatch
+        // hide `su` from File.exists() via kernel namespace hooks until `execve("su")` is called!
+        val candidates = listOfNotNull(
+            findSuBinary(),
+            "su",
+            "/debug_ramdisk/su",
+            "/sbin/su",
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/data/adb/ksu/bin/su",
+            "/data/adb/ap/bin/su"
+        ).distinct()
+
+        val flagVariants = if (tryMountMaster) {
+            listOf(arrayOf("--mount-master", "-c"), arrayOf("-mm", "-c"), arrayOf("-c"))
+        } else {
+            listOf(arrayOf("-c"))
+        }
+
         for (suBin in candidates) {
-            val result = runCatching {
-                val process = ProcessBuilder(suBin, "-c", command)
-                    .redirectErrorStream(true)
-                    .start()
-                val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-                if (!finished) {
-                    process.destroyForcibly()
-                    return@runCatching null
+            for (flags in flagVariants) {
+                val cmdArgs = mutableListOf(suBin)
+                cmdArgs.addAll(flags)
+                cmdArgs.add(command)
+                val attempt = runBoundedProcess(cmdArgs, timeoutMs)
+                if (attempt != null) {
+                    val (exitCode, text) = attempt
+                    if (exitCode == 0) {
+                        return text
+                    }
+                    // If `id` fails or permission denied cleanly, no need to retry mount-master flags for same denied binary
+                    if (text.contains("Permission denied", ignoreCase = true) ||
+                        text.contains("not allowed", ignoreCase = true)
+                    ) {
+                        lastFailureReasonAr = "تم رفض صلاحية الروت من مدير السوبر يوزر — اسمح للتطبيق من إعدادات الروت"
+                        lastFailureReasonEn = "Superuser denied permission — allow A Manager in your Root Manager"
+                        return null
+                    }
                 }
-                val text = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-                if (process.exitValue() == 0) text else null
-            }.getOrNull()
-            if (result != null) return result
+            }
         }
         return null
     }
 
     fun execStandardCommand(command: String, timeoutMs: Long = 1200L): String? {
+        val attempt = runBoundedProcess(listOf("sh", "-c", command), timeoutMs) ?: return null
+        return attempt.second
+    }
+
+    private fun runBoundedProcess(args: List<String>, timeoutMs: Long): Pair<Int, String>? {
         return runCatching {
-            val process = ProcessBuilder("sh", "-c", command)
+            val process = ProcessBuilder(args)
                 .redirectErrorStream(true)
                 .start()
+            val outBuffer = StringBuilder()
+            val readerThread = thread(start = true, isDaemon = true, name = "su-drain") {
+                runCatching {
+                    process.inputStream.bufferedReader().use { br ->
+                        val chunk = CharArray(2048)
+                        var read: Int
+                        while (br.read(chunk).also { read = it } != -1) {
+                            if (outBuffer.length < 262_144) {
+                                outBuffer.append(chunk, 0, read)
+                            }
+                        }
+                    }
+                }
+            }
             val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
                 process.destroyForcibly()
-                return null
+                readerThread.join(150L)
+                return@runCatching null
             }
-            BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
+            readerThread.join(350L)
+            process.exitValue() to outBuffer.toString()
         }.getOrNull()
     }
 

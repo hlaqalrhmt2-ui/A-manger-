@@ -67,6 +67,7 @@ class AppPreferencesRepository(private val context: Context) {
         val CPU_BOOST_PROFILE = stringPreferencesKey("cpu_boost_profile")
         val APP_LANGUAGE = stringPreferencesKey("app_language") // ARABIC, ENGLISH
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+        val ROOT_WAS_GRANTED = booleanPreferencesKey("root_was_granted")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -430,5 +431,13 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setGithubRepoSlug(repoSlug: String) {
         context.dataStore.edit { it[Keys.GITHUB_REPO_SLUG] = repoSlug.trim() }
+    }
+
+    val rootWasGranted: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.ROOT_WAS_GRANTED] ?: false
+    }
+
+    suspend fun setRootWasGranted(granted: Boolean) {
+        context.dataStore.edit { it[Keys.ROOT_WAS_GRANTED] = granted }
     }
 }

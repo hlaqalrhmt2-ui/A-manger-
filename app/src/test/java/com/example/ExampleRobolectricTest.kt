@@ -6,20 +6,27 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AntiLagConfig
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
+import com.example.data.DeepStorageCleaner
 import com.example.data.ElevatedPrivilegeBridge
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
+import com.example.data.JunkCategoryGroup
+import com.example.data.JunkCategoryType
+import com.example.data.JunkScanItem
 import com.example.data.MainTab
 import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeTier
 import com.example.data.RootAccessManager
+import com.example.data.RootManagerType
+import com.example.data.SystemPowerToolsEngine
 import com.example.data.SystemTelemetryEngine
 import com.example.data.UpscaleTechMode
 import com.example.overlay.resolveActiveModeHeadline
 import com.example.ui.components.normalizeGitHubRepoSlug
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -223,5 +230,121 @@ class ExampleRobolectricTest {
         assertEquals(1.0f, stats.frameGenMultiplier, 0.001f)
         assertEquals(18.5f, stats.frameTimeMs, 0.01f)
         assertEquals("SurfaceFlinger", stats.fpsSourceLabel)
+    }
+
+    @Test
+    fun `deep storage cleaner classifies junk safely and leaves APKs unchecked by default`() {
+        assertEquals(JunkCategoryType.OBSOLETE_APKS, DeepStorageCleaner.classifySafFile("game_installer.apk", 24_000_000L))
+        assertEquals(JunkCategoryType.OBSOLETE_APKS, DeepStorageCleaner.classifySafFile("bundle.xapk", 48_000_000L))
+        assertEquals(JunkCategoryType.TEMP_AND_LOGS, DeepStorageCleaner.classifySafFile("crash.log", 12_000L))
+        assertEquals(JunkCategoryType.TEMP_AND_LOGS, DeepStorageCleaner.classifySafFile("download.crdownload", 5_000L))
+        assertEquals(JunkCategoryType.THUMBNAIL_CACHES, DeepStorageCleaner.classifySafFile("thumbdata4-123", 900_000L))
+        assertEquals(JunkCategoryType.RESIDUAL_AND_EMPTY, DeepStorageCleaner.classifySafFile("empty.dat", 0L))
+        assertNull(DeepStorageCleaner.classifySafFile("vacation_photo.jpg", 2_400_000L))
+
+        assertFalse(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/Android/data/../DCIM/Camera"))
+        assertFalse(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/DCIM/Camera/img.jpg;rm -rf /"))
+        assertFalse(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/Documents/work.pdf"))
+        assertTrue(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/Android/data/com.demo.app/cache"))
+        assertTrue(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/DCIM/.thumbnails"))
+        assertTrue(DeepStorageCleaner.isSafeShellDeleteTarget("/sdcard/Download/temp_file.tmp"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
+        val cleaner = DeepStorageCleaner(context, bridge)
+        val safGroups = listOf(
+            JunkCategoryGroup(
+                type = JunkCategoryType.OBSOLETE_APKS,
+                items = listOf(
+                    JunkScanItem(
+                        id = "apk_1",
+                        category = JunkCategoryType.OBSOLETE_APKS,
+                        title = "old.apk",
+                        subtitle = "Downloads",
+                        sizeBytes = 10_000_000L,
+                        isSelected = JunkCategoryType.OBSOLETE_APKS.isSafeDefault,
+                        safUriString = "content://demo/apk_1"
+                    )
+                )
+            ),
+            JunkCategoryGroup(
+                type = JunkCategoryType.TEMP_AND_LOGS,
+                items = listOf(
+                    JunkScanItem(
+                        id = "tmp_1",
+                        category = JunkCategoryType.TEMP_AND_LOGS,
+                        title = "debug.log",
+                        subtitle = "Downloads",
+                        sizeBytes = 50_000L,
+                        isSelected = JunkCategoryType.TEMP_AND_LOGS.isSafeDefault,
+                        safUriString = "content://demo/tmp_1"
+                    )
+                )
+            )
+        )
+        val scan = cleaner.buildCategorizedScan(
+            apps = emptyList(),
+            reclaimableRamBytes = 128_000_000L,
+            existingCategories = safGroups,
+            includePrivilegedDiskProbe = false
+        )
+        val apkCat = scan.categories.first { it.type == JunkCategoryType.OBSOLETE_APKS }
+        val tmpCat = scan.categories.first { it.type == JunkCategoryType.TEMP_AND_LOGS }
+        assertEquals(0, apkCat.selectedCount)
+        assertEquals(1, tmpCat.selectedCount)
+        assertTrue(scan.totalFoundBytes >= 128_000_000L + 10_050_000L)
+        assertTrue(scan.totalSelectedBytes < scan.totalFoundBytes)
+    }
+
+    @Test
+    fun `root access manager probes diagnostics safely and enumerates modern root managers`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rootManager = RootAccessManager()
+        val diag = rootManager.probeRootDiagnostics(context)
+        assertFalse(diag.isGranted)
+        assertTrue(diag.failureReasonAr.isNotBlank())
+        assertTrue(diag.failureReasonEn.isNotBlank())
+        assertTrue(RootManagerType.entries.contains(RootManagerType.MAGISK))
+        assertTrue(RootManagerType.entries.contains(RootManagerType.KERNELSU))
+        assertTrue(RootManagerType.entries.contains(RootManagerType.KERNELSU_NEXT))
+        assertTrue(RootManagerType.entries.contains(RootManagerType.APATCH))
+    }
+
+    @Test
+    fun `foreground game guard runs non-destructively when game is already in foreground`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SystemTelemetryEngine(context)
+        val outcome = engine.runSmartBoost(
+            apps = emptyList(),
+            protectedSet = setOf("com.pubg.imobile"),
+            restrictedSet = setOf("com.pubg.imobile"),
+            clearOwnCache = false,
+            activeForegroundPackage = "com.pubg.imobile",
+            allowGlobalKillAll = false
+        )
+        assertTrue(outcome.trimmedProcessCount >= 0)
+        val (_, _, receipt) = engine.applyProGameGraphicsProfile(
+            apps = emptyList(),
+            protectedSet = emptySet(),
+            restrictedSet = emptySet(),
+            graphicsConfig = GameGraphicsConfig(),
+            targetGamePackage = "com.pubg.imobile",
+            isGameAlreadyForeground = true
+        )
+        assertTrue(receipt.actionName.isNotBlank())
+    }
+
+    @Test
+    fun `system power tools disk speed benchmark measures real io and removes temp file`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bridge = ElevatedPrivilegeBridge(context, RootAccessManager())
+        val powerTools = SystemPowerToolsEngine(context, bridge)
+        val res = powerTools.runDiskSpeedBenchmark()
+        assertTrue(res.sequentialReadMbps > 0f)
+        assertTrue(res.sequentialWriteMbps > 0f)
+        assertTrue(res.randomReadIops >= 100)
+        assertTrue(res.ratingAr.isNotBlank())
+        assertTrue(res.ratingEn.isNotBlank())
+        assertFalse(File(context.cacheDir, "a_manager_disk_bench.tmp").exists())
     }
 }

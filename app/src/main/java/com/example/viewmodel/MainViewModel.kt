@@ -17,6 +17,7 @@ import com.example.data.BoostOutcome
 import com.example.data.CleanScanResult
 import com.example.data.CpuBoostProfile
 import com.example.data.CpuSpeedBoostState
+import com.example.data.DiskBenchmarkResult
 import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FpsMeterTracker
@@ -25,14 +26,16 @@ import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
 import com.example.data.HardwareDiagnosticItem
+import com.example.data.JunkCategoryGroup
+import com.example.data.JunkCategoryType
 import com.example.data.MainTab
 import com.example.data.ManagedAppInfo
 import com.example.data.OptimizationLogEntry
 import com.example.data.OverlayPositionPreset
 import com.example.data.PerformanceComponent
 import com.example.data.RootProcessItem
-import com.example.data.SafJunkFile
 import com.example.data.SpeedTestState
+import com.example.data.SystemDisplayTuningState
 import com.example.data.SystemTelemetryEngine
 import com.example.data.TelemetrySnapshot
 import com.example.data.ThermalAlertConfig
@@ -52,6 +55,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -103,7 +107,10 @@ data class SystemPulseUiState(
     val isOverlayBlockedByGo: Boolean = false,
     val showInAppMiniBrowser: Boolean = false,
     val showRestrictedSettingsGuide: Boolean = false,
-    val fastAnimationsActive: Boolean = false
+    val fastAnimationsActive: Boolean = false,
+    val isDiskBenchmarking: Boolean = false,
+    val diskBenchmarkResult: DiskBenchmarkResult? = null,
+    val displayTuningState: SystemDisplayTuningState = SystemDisplayTuningState()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -215,6 +222,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissionsAndApps()
         refreshOverlayPermissionState()
         loadDiagnostics()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (prefs.rootWasGranted.first() && !engine.isRootGranted()) {
+                val reconnected = engine.rootAccessManager.silentCheckRootGranted()
+                if (reconnected) {
+                    engine.privilegeBridge.refreshStatus()
+                    val procs = engine.readRootProcesses()
+                    _uiState.update { it.copy(rootProcesses = procs) }
+                }
+            }
+            val tuning = engine.powerTools.readSystemDisplayTuningState()
+            _uiState.update {
+                it.copy(
+                    displayTuningState = tuning,
+                    fastAnimationsActive = tuning.animationScale in 0.01f..0.75f
+                )
+            }
+        }
     }
 
     private fun observePreferences() {
@@ -390,19 +414,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
             val privStatus = engine.privilegeBridge.refreshStatus()
+            val prevScan = _uiState.value.cleanScan
             val loaded = withContext(Dispatchers.IO) {
                 engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
             }
             val scan = withContext(Dispatchers.IO) {
-                engine.scanCleanableStorage(loaded)
+                engine.scanCleanableStorage(
+                    apps = loaded,
+                    existingCategories = prevScan.categories,
+                    existingSafFolderLabel = prevScan.safFolderLabel,
+                    includePrivilegedDiskProbe = prevScan.hasScanned
+                )
+            }
+            val tuning = withContext(Dispatchers.IO) {
+                engine.powerTools.readSystemDisplayTuningState()
             }
             _uiState.update { state ->
                 state.copy(
                     apps = loaded,
                     privilegeStatus = privStatus,
+                    displayTuningState = tuning,
+                    fastAnimationsActive = tuning.animationScale in 0.01f..0.75f,
                     cleanScan = scan.copy(
-                        safJunkFiles = state.cleanScan.safJunkFiles,
-                        safFolderLabel = state.cleanScan.safFolderLabel,
                         lastCleanedBytes = state.cleanScan.lastCleanedBytes,
                         lastFreedRamBytes = state.cleanScan.lastFreedRamBytes,
                         lastTrimmedCount = state.cleanScan.lastTrimmedCount,
@@ -483,6 +516,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAppDetailsSheet(app: ManagedAppInfo?) {
         _uiState.update { it.copy(selectedAppForDetails = app) }
+        if (app != null && app.requestedPermissionCount == 0) {
+            viewModelScope.launch {
+                val permCount = withContext(Dispatchers.IO) {
+                    engine.inspectAppRequestedPermissionCount(app.packageName)
+                }
+                _uiState.update { state ->
+                    val current = state.selectedAppForDetails
+                    if (current?.packageName == app.packageName) {
+                        state.copy(selectedAppForDetails = current.copy(requestedPermissionCount = permCount))
+                    } else state
+                }
+            }
+        }
     }
 
     fun clearBannerMessage() {
@@ -502,8 +548,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     clearOwnCache = clearCache
                 )
             }
+            val prevScan = _uiState.value.cleanScan
             val refreshedScan = withContext(Dispatchers.IO) {
-                engine.scanCleanableStorage(_uiState.value.apps)
+                engine.scanCleanableStorage(
+                    apps = _uiState.value.apps,
+                    existingCategories = prevScan.categories,
+                    existingSafFolderLabel = prevScan.safFolderLabel,
+                    includePrivilegedDiskProbe = false
+                )
             }
             val snapshot = withContext(Dispatchers.IO) {
                 engine.readTelemetrySnapshot()
@@ -548,10 +600,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runCleanerScan() {
         if (_uiState.value.cleanScan.isScanning || _uiState.value.cleanScan.isCleaning) return
         viewModelScope.launch {
+            val prevScan = _uiState.value.cleanScan
             val phases = listOf(
-                0.22f to "فحص الذاكرة المؤقتة للنظام...",
-                0.55f to "تحليل مخلفات التطبيقات والسجلات...",
-                0.82f to "فحص استهلاك الذاكرة العشوائية..."
+                0.22f to "فحص الكاش والملفات المؤقتة...",
+                0.55f to "تصنيف المصغّرات وملفات التثبيت (.apk)...",
+                0.84f to "تحليل استهلاك الذاكرة العشوائية..."
             )
             _uiState.update {
                 it.copy(
@@ -559,12 +612,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isScanning = true,
                         showCelebration = false,
                         cleanProgress = 0.08f,
-                        scanPhaseLabel = "بدء الفحص العميق..."
+                        scanPhaseLabel = "بدء الفحص العميق المصنّف..."
                     )
                 )
             }
             for ((progress, label) in phases) {
-                delay(240L)
+                delay(200L)
                 _uiState.update {
                     it.copy(
                         cleanScan = it.cleanScan.copy(
@@ -577,109 +630,139 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) {
                 val apps = engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
                 _uiState.update { it.copy(apps = apps) }
-                engine.scanCleanableStorage(apps)
+                engine.scanCleanableStorage(
+                    apps = apps,
+                    existingCategories = prevScan.categories,
+                    existingSafFolderLabel = prevScan.safFolderLabel,
+                    includePrivilegedDiskProbe = true
+                )
             }
             _uiState.update { state ->
                 state.copy(
                     cleanScan = result.copy(
-                        safJunkFiles = state.cleanScan.safJunkFiles,
-                        safFolderLabel = state.cleanScan.safFolderLabel,
                         cleanProgress = 1f,
-                        scanPhaseLabel = "اكتمل الفحص بنجاح"
+                        scanPhaseLabel = "اكتمل الفحص وتصنيف ${result.categories.size} فئات"
                     )
                 )
             }
         }
     }
 
-    fun executeClean(cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean = true) {
+    fun toggleJunkCategorySelection(type: JunkCategoryType) {
+        _uiState.update { state ->
+            val updated = state.cleanScan.categories.map { group ->
+                if (group.type == type) {
+                    val targetChecked = !group.isAllSelected
+                    group.copy(items = group.items.map { it.copy(isSelected = targetChecked) })
+                } else group
+            }
+            state.copy(cleanScan = state.cleanScan.copy(categories = updated, showCelebration = false))
+        }
+    }
+
+    fun toggleJunkCategoryExpanded(type: JunkCategoryType) {
+        _uiState.update { state ->
+            val updated = state.cleanScan.categories.map { group ->
+                if (group.type == type) group.copy(isExpanded = !group.isExpanded) else group
+            }
+            state.copy(cleanScan = state.cleanScan.copy(categories = updated))
+        }
+    }
+
+    fun toggleJunkItemSelection(itemId: String) {
+        _uiState.update { state ->
+            val updated = state.cleanScan.categories.map { group ->
+                group.copy(
+                    items = group.items.map { item ->
+                        if (item.id == itemId) item.copy(isSelected = !item.isSelected) else item
+                    }
+                )
+            }
+            state.copy(cleanScan = state.cleanScan.copy(categories = updated, showCelebration = false))
+        }
+    }
+
+    fun applyJunkSelectionPreset(mode: String) {
+        _uiState.update { state ->
+            val updated = state.cleanScan.categories.map { group ->
+                val select = when (mode) {
+                    "ALL" -> true
+                    "SAFE" -> group.type.isSafeDefault
+                    else -> false
+                }
+                group.copy(items = group.items.map { it.copy(isSelected = select) })
+            }
+            state.copy(cleanScan = state.cleanScan.copy(categories = updated, showCelebration = false))
+        }
+    }
+
+    fun executeSelectedClean() {
         if (_uiState.value.cleanScan.isScanning || _uiState.value.cleanScan.isCleaning) return
+        val selectedCats = _uiState.value.cleanScan.categories
+        val selectedIds = selectedCats.flatMap { it.items }.filter { it.isSelected }.map { it.id }.toSet()
+        if (selectedIds.isEmpty()) {
+            _uiState.update { it.copy(statusBannerMessage = "يرجى تحديد عنصر أو فئة واحدة على الأقل للتنظيف") }
+            return
+        }
+
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     cleanScan = it.cleanScan.copy(
                         isCleaning = true,
                         showCelebration = false,
-                        cleanProgress = 0.15f,
-                        scanPhaseLabel = "إزالة الملفات المؤقتة وكاش التطبيقات..."
-                    )
-                )
-            }
-            delay(220L)
-
-            var clearedBytes = 0L
-            var trimmedApps = 0
-            var freedRam = 0L
-            var remainingSaf = _uiState.value.cleanScan.safJunkFiles
-            var usedDeepPrivilegedTrim = false
-
-            withContext(Dispatchers.IO) {
-                val beforeFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
-                if (cleanOwnCache) {
-                    clearedBytes += engine.clearOwnCaches()
-                    if (engine.privilegeBridge.isShellPrivileged()) {
-                        usedDeepPrivilegedTrim = engine.privilegeBridge.trimAllAppCachesPrivileged()
-                    }
-                }
-                if (cleanSafJunk && remainingSaf.isNotEmpty()) {
-                    val safDeleted = engine.deleteSafJunkFiles(remainingSaf)
-                    clearedBytes += safDeleted
-                    remainingSaf = emptyList()
-                }
-                val afterFree = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
-                val realFsDelta = (afterFree - beforeFree).coerceAtLeast(0L)
-                if (realFsDelta > clearedBytes) {
-                    clearedBytes = realFsDelta
-                }
-            }
-
-            _uiState.update {
-                it.copy(
-                    cleanScan = it.cleanScan.copy(
-                        cleanProgress = 0.65f,
-                        scanPhaseLabel = "تفريغ الذاكرة وتقليص الخلفية..."
-                    )
-                )
-            }
-            delay(220L)
-
-            withContext(Dispatchers.IO) {
-                if (trimRam) {
-                    val outcome = engine.runSmartBoost(
-                        apps = _uiState.value.apps,
-                        protectedSet = latestProtected,
-                        restrictedSet = latestRestricted,
-                        clearOwnCache = false
-                    )
-                    trimmedApps = outcome.trimmedProcessCount
-                    freedRam = outcome.freedRamBytes
-                }
-            }
-
-            _uiState.update {
-                it.copy(
-                    cleanScan = it.cleanScan.copy(
-                        cleanProgress = 0.95f,
-                        scanPhaseLabel = "إعادة قياس المساحة الفعلية..."
+                        cleanProgress = 0.2f,
+                        scanPhaseLabel = "تنظيف الفئات المحددة يدوياً..."
                     )
                 )
             }
             delay(180L)
 
+            val outcome = withContext(Dispatchers.IO) {
+                engine.executeSelectiveClean(
+                    categories = selectedCats,
+                    protectedSet = latestProtected,
+                    restrictedSet = latestRestricted,
+                    apps = _uiState.value.apps
+                )
+            }
+
+            _uiState.update {
+                it.copy(
+                    cleanScan = it.cleanScan.copy(
+                        cleanProgress = 0.85f,
+                        scanPhaseLabel = "إعادة قياس المساحة بعد التنظيف..."
+                    )
+                )
+            }
+            delay(160L)
+
+            val cleanedCategoriesAfter = selectedCats.mapNotNull { group ->
+                val kept = group.items.filterNot { item ->
+                    item.isSelected && (item.safUriString != null || item.filePath != null || item.shellPath != null)
+                }
+                if (kept.isEmpty()) null else group.copy(items = kept)
+            }
+
             val refreshedApps = withContext(Dispatchers.IO) {
                 engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
             }
             val updatedScan = withContext(Dispatchers.IO) {
-                engine.scanCleanableStorage(refreshedApps)
+                engine.scanCleanableStorage(
+                    apps = refreshedApps,
+                    existingCategories = cleanedCategoriesAfter,
+                    existingSafFolderLabel = _uiState.value.cleanScan.safFolderLabel,
+                    includePrivilegedDiskProbe = true
+                )
             }
             val snapshot = withContext(Dispatchers.IO) {
                 engine.readTelemetrySnapshot()
             }
 
-            val summaryMsg = if (usedDeepPrivilegedTrim) {
-                "تم مسح كاش النظام والتطبيقات بالكامل وتقليص $trimmedApps عملية"
+            val summaryMsg = if (outcome.usedPrivilegedTrim) {
+                "تم تنظيف المحدد (${outcome.deletedItemCount} عنصر) وتقليص ${outcome.trimmedProcessCount} عملية"
             } else {
-                "تم تحرير $trimmedApps عملية ومسح المهملات المتاحة"
+                "تم تنظيف ${outcome.deletedItemCount} عنصر محدد وتحرير ${outcome.trimmedProcessCount} عملية"
             }
 
             _uiState.update { state ->
@@ -687,25 +770,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     apps = refreshedApps,
                     telemetry = snapshot,
                     cleanScan = updatedScan.copy(
-                        safJunkFiles = remainingSaf,
-                        safFolderLabel = state.cleanScan.safFolderLabel,
                         isCleaning = false,
                         cleanProgress = 1f,
-                        scanPhaseLabel = "تم التنظيف بنجاح!",
-                        lastCleanedBytes = clearedBytes,
-                        lastFreedRamBytes = freedRam,
-                        lastTrimmedCount = trimmedApps,
+                        scanPhaseLabel = "اكتمل التنظيف الانتقائي!",
+                        lastCleanedBytes = outcome.clearedStorageBytes,
+                        lastFreedRamBytes = outcome.freedRamBytes,
+                        lastTrimmedCount = outcome.trimmedProcessCount,
                         showCelebration = true
                     ),
                     statusBannerMessage = summaryMsg
                 )
             }
             appendOptimizationLog(
-                title = if (usedDeepPrivilegedTrim) "تنظيف عميق (Root/Shizuku)" else "منظف المهملات",
-                detail = "تنظيف الكاش والمخلفات وتقليص $trimmedApps عملية",
-                freedBytes = clearedBytes + freedRam
+                title = "تنظيف عميق مخصص (${outcome.deletedItemCount} عنصر)",
+                detail = summaryMsg,
+                freedBytes = outcome.clearedStorageBytes + outcome.freedRamBytes
             )
         }
+    }
+
+    fun executeClean(cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean = true) {
+        _uiState.update { state ->
+            val adjusted = state.cleanScan.categories.map { grp ->
+                grp.copy(
+                    items = grp.items.map { item ->
+                        val checked = when {
+                            item.isSystemInternalClean || item.isPrivilegedCacheTrim || item.shellPath != null -> cleanOwnCache
+                            item.isRamTrim -> trimRam
+                            item.safUriString != null -> cleanSafJunk
+                            else -> item.isSelected
+                        }
+                        item.copy(isSelected = checked)
+                    }
+                )
+            }
+            state.copy(cleanScan = state.cleanScan.copy(categories = adjusted))
+        }
+        executeSelectedClean()
     }
 
     private var guidedCacheIndex = 0
@@ -769,24 +870,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cleanScan = it.cleanScan.copy(
                         isScanning = true,
                         cleanProgress = 0.4f,
-                        scanPhaseLabel = "جاري فحص المجلد المحدد للمخلفات..."
+                        scanPhaseLabel = "جاري فحص المجلد وتصنيف المخلفات..."
                     )
                 )
             }
-            val (folderName, junkFiles) = withContext(Dispatchers.IO) {
-                engine.scanSafFolderJunk(treeUri)
+            val (folderName, safItems) = withContext(Dispatchers.IO) {
+                engine.scanSafCategorized(treeUri)
+            }
+            val merged = withContext(Dispatchers.IO) {
+                val safGroups = safItems.groupBy { it.category }.map { (cat, list) ->
+                    JunkCategoryGroup(type = cat, items = list, isExpanded = true)
+                }
+                val nonSafGroups = _uiState.value.cleanScan.categories.mapNotNull { grp ->
+                    val nonSaf = grp.items.filter { it.safUriString == null }
+                    if (nonSaf.isEmpty()) null else grp.copy(items = nonSaf)
+                }
+                engine.scanCleanableStorage(
+                    apps = _uiState.value.apps,
+                    existingCategories = nonSafGroups + safGroups,
+                    existingSafFolderLabel = folderName,
+                    includePrivilegedDiskProbe = true
+                )
             }
             _uiState.update { state ->
                 state.copy(
-                    cleanScan = state.cleanScan.copy(
+                    cleanScan = merged.copy(
                         isScanning = false,
                         cleanProgress = 1f,
-                        scanPhaseLabel = "اكتمل فحص المجلد",
-                        safFolderLabel = folderName,
-                        safJunkFiles = junkFiles
+                        scanPhaseLabel = "اكتمل فحص المجلد وتصنيف الملفات"
                     ),
-                    statusBannerMessage = if (junkFiles.isEmpty()) "المجلد «$folderName» نظيف تماماً"
-                    else "تم العثور على ${junkFiles.size} ملف مؤقت في «$folderName»"
+                    statusBannerMessage = if (safItems.isEmpty()) "المجلد «$folderName» نظيف تماماً"
+                    else "تم العثور على ${safItems.size} ملف مصنّف في «$folderName»"
                 )
             }
         }
@@ -949,6 +1063,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 FloatingGameHudService.triggerGameEntryAnimation(
                     context = getApplication(),
                     appName = app.appName,
+                    packageName = app.packageName,
                     isGame = true
                 )
             }
@@ -959,7 +1074,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         apps = _uiState.value.apps,
                         protectedSet = tempProtected,
                         restrictedSet = latestRestricted,
-                        clearOwnCache = cfg.autoClearCache
+                        clearOwnCache = cfg.autoClearCache,
+                        activeForegroundPackage = app.packageName
                     )
                 }
                 if (engine.privilegeBridge.isShellPrivileged()) {
@@ -968,7 +1084,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         protectedSet = tempProtected,
                         restrictedSet = latestRestricted,
                         graphicsConfig = gfx,
-                        targetGamePackage = app.packageName
+                        targetGamePackage = app.packageName,
+                        isGameAlreadyForeground = false
                     )
                 }
             }
@@ -1842,6 +1959,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isRequestingRoot = true) }
             val granted = withContext(Dispatchers.IO) {
                 val res = engine.requestRootAccess()
+                prefs.setRootWasGranted(res)
                 if (res) {
                     engine.privilegeBridge.unlockRestrictedSettingsPrivileged()
                 }
@@ -1850,21 +1968,178 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val procs = if (granted) {
                 withContext(Dispatchers.IO) { engine.readRootProcesses() }
             } else emptyList()
+            val privSnap = engine.privilegeBridge.refreshStatus()
             val snapshot = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
             _uiState.update {
                 it.copy(
                     isRequestingRoot = false,
                     telemetry = snapshot,
+                    privilegeStatus = privSnap,
                     rootProcesses = procs,
                     statusBannerMessage = if (granted) {
-                        "تم تفعيل صلاحية الروت (SU) وقراءة مكونات النواة"
+                        "تم تفعيل صلاحية الروت (${privSnap.detectedRootManagerLabel.ifBlank { "SU" }}) وقراءة مكونات النواة"
                     } else {
-                        "لم يتم العثور على صلاحية روت — يعمل التطبيق بالوضع القياسي الآمن"
+                        privSnap.rootDiagnosticMessageAr.ifBlank {
+                            "لم يتم تفعيل الروت — تحقق من تطبيق الروت (Magisk / KernelSU / APatch)"
+                        }
                     }
                 )
             }
             if (granted) {
                 appendOptimizationLog("صلاحية الروت", "تفعيل الوصول الكامل للنواة والمستشعرات", 0L)
+            }
+        }
+    }
+
+    fun openRootManagerApp() {
+        val opened = engine.privilegeBridge.openRootManagerApp()
+        if (!opened) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "لم يتم العثور على تطبيق إدارة روت مثبت (Magisk / KernelSU / APatch)")
+            }
+        }
+    }
+
+    fun runDiskSpeedBenchmark() {
+        if (_uiState.value.isDiskBenchmarking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDiskBenchmarking = true) }
+            val result = withContext(Dispatchers.IO) {
+                engine.powerTools.runDiskSpeedBenchmark()
+            }
+            _uiState.update {
+                it.copy(
+                    isDiskBenchmarking = false,
+                    diskBenchmarkResult = result,
+                    statusBannerMessage = "سرعة الذاكرة: قراءة ${result.sequentialReadMbps.toInt()} MB/s • كتابة ${result.sequentialWriteMbps.toInt()} MB/s"
+                )
+            }
+            appendOptimizationLog(
+                title = "اختبار سرعة التخزين UFS/eMMC",
+                detail = "قراءة ${result.sequentialReadMbps.toInt()} MB/s • كتابة ${result.sequentialWriteMbps.toInt()} MB/s • ${result.randomReadIops} IOPS",
+                freedBytes = 0L
+            )
+        }
+    }
+
+    fun setSystemRefreshRateHz(hz: Int) {
+        viewModelScope.launch {
+            val applied = withContext(Dispatchers.IO) {
+                engine.powerTools.applyDisplayRefreshRate(hz)
+            }
+            val tuning = withContext(Dispatchers.IO) {
+                engine.powerTools.readSystemDisplayTuningState()
+            }
+            _uiState.update {
+                it.copy(
+                    displayTuningState = tuning,
+                    statusBannerMessage = if (applied) {
+                        if (hz <= 0) "تمت استعادة معدل التحديث التلقائي" else "تم تثبيت تردد الشاشة على ${hz}Hz"
+                    } else {
+                        "يتطلب تفعيل Shizuku أو Root للتحكم في معدل تحديث الشاشة"
+                    }
+                )
+            }
+            if (applied) {
+                appendOptimizationLog("ضبط تردد الشاشة", if (hz <= 0) "تلقائي" else "${hz}Hz", 0L)
+            }
+        }
+    }
+
+    fun setSystemAnimationScale(scale: Float) {
+        viewModelScope.launch {
+            val disableBlurs = scale < 0.75f
+            val applied = withContext(Dispatchers.IO) {
+                engine.powerTools.applySystemAnimationScale(scale, disableBlurs)
+            }
+            val tuning = withContext(Dispatchers.IO) {
+                engine.powerTools.readSystemDisplayTuningState()
+            }
+            _uiState.update {
+                it.copy(
+                    displayTuningState = tuning,
+                    fastAnimationsActive = scale in 0.0f..0.75f && applied,
+                    statusBannerMessage = if (applied) {
+                        "تم ضبط سرعة حركات النظام إلى ${scale}x"
+                    } else {
+                        "يتطلب تفعيل Shizuku أو Root لتعديل مقياس الحركات"
+                    }
+                )
+            }
+            if (applied) {
+                appendOptimizationLog("مقياس حركات النظام", "${scale}x", 0L)
+            }
+        }
+    }
+
+    fun toggleAppFrozen(app: ManagedAppInfo) {
+        viewModelScope.launch {
+            val targetFreeze = !app.isFrozen
+            val ok = withContext(Dispatchers.IO) {
+                engine.powerTools.setAppFrozen(app.packageName, targetFreeze)
+            }
+            if (ok) {
+                val refreshed = withContext(Dispatchers.IO) {
+                    engine.loadInstalledApps(latestProtected, latestRestricted, latestCustomGames)
+                }
+                _uiState.update { state ->
+                    val updatedSelected = refreshed.find { it.packageName == app.packageName }
+                        ?: state.selectedAppForDetails?.copy(isFrozen = targetFreeze)
+                    state.copy(
+                        apps = refreshed,
+                        selectedAppForDetails = if (state.selectedAppForDetails?.packageName == app.packageName) updatedSelected else state.selectedAppForDetails,
+                        statusBannerMessage = if (targetFreeze) "تم تجميد ${app.appName} بالكامل" else "تم إلغاء تجميد ${app.appName}"
+                    )
+                }
+                appendOptimizationLog(
+                    title = if (targetFreeze) "تجميد تطبيق" else "إلغاء تجميد تطبيق",
+                    detail = app.appName,
+                    freedBytes = 0L
+                )
+            } else {
+                _uiState.update {
+                    it.copy(statusBannerMessage = "يتطلب تجميد التطبيقات تفعيل Shizuku أو Root (وليس تطبيق نظام أساسي)")
+                }
+            }
+        }
+    }
+
+    fun toggleAppBackgroundWakeupRestricted(app: ManagedAppInfo) {
+        viewModelScope.launch {
+            val targetRestrict = !app.isBackgroundRestricted
+            val ok = withContext(Dispatchers.IO) {
+                engine.powerTools.setAppBackgroundWakeupRestricted(app.packageName, targetRestrict)
+            }
+            if (ok) {
+                _uiState.update { state ->
+                    val updatedApps = state.apps.map {
+                        if (it.packageName == app.packageName) it.copy(isBackgroundRestricted = targetRestrict) else it
+                    }
+                    state.copy(
+                        apps = updatedApps,
+                        selectedAppForDetails = state.selectedAppForDetails?.let {
+                            if (it.packageName == app.packageName) it.copy(isBackgroundRestricted = targetRestrict) else it
+                        },
+                        statusBannerMessage = if (targetRestrict) "تم منع ${app.appName} من الاستيقاظ بالخلفية" else "تم السماح لـ ${app.appName} بالعمل بالخلفية"
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(statusBannerMessage = "يتطلب منع الاستيقاظ بالخلفية صلاحية Shizuku أو Root")
+                }
+            }
+        }
+    }
+
+    fun shareAppApk(app: ManagedAppInfo) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                engine.powerTools.shareAppBaseApk(app)
+            }
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (ok) "جاري مشاركة ملف APK لـ ${app.appName}..." else "تعذر تصدير APK لهذا التطبيق"
+                )
             }
         }
     }

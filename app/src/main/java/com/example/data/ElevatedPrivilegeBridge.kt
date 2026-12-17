@@ -57,6 +57,10 @@ data class PrivilegeStatusSnapshot(
     val isLowRamDevice: Boolean = false,
     val isRestrictedSettingsLikely: Boolean = false,
     val isBatteryUnrestricted: Boolean = false,
+    val detectedRootManagerLabel: String = "",
+    val rootManagerPackage: String? = null,
+    val rootDiagnosticMessageAr: String = "",
+    val rootDiagnosticMessageEn: String = "",
     val activeTier: PrivilegeTier = PrivilegeTier.STANDARD
 )
 
@@ -190,7 +194,8 @@ class ElevatedPrivilegeBridge(
     }
 
     fun refreshStatus(): PrivilegeStatusSnapshot {
-        val rootAvailable = rootManager.findSuBinary() != null
+        val rootDiag = rootManager.probeRootDiagnostics(context)
+        val rootAvailable = rootDiag.suBinaryPath != null || rootDiag.managerType != RootManagerType.NONE
         val rootGranted = rootManager.rootGranted
         val shizukuInstalled = isShizukuAppInstalled()
         val shizukuAlive = isShizukuAliveInternal()
@@ -224,11 +229,17 @@ class ElevatedPrivilegeBridge(
             isLowRamDevice = isLowRam,
             isRestrictedSettingsLikely = restrictedLikely,
             isBatteryUnrestricted = batteryUnrestricted,
+            detectedRootManagerLabel = if (rootDiag.managerType != RootManagerType.NONE) rootDiag.managerType.labelEn else "",
+            rootManagerPackage = rootDiag.managerPackage,
+            rootDiagnosticMessageAr = rootDiag.failureReasonAr,
+            rootDiagnosticMessageEn = rootDiag.failureReasonEn,
             activeTier = tier
         )
         _status.value = snap
         return snap
     }
+
+    fun openRootManagerApp(): Boolean = rootManager.openRootManagerApp(context)
 
     fun isShellPrivileged(): Boolean {
         val s = refreshStatus()
@@ -428,7 +439,20 @@ class ElevatedPrivilegeBridge(
                 String::class.java
             ).apply { isAccessible = true }
             val proc = method.invoke(null, arrayOf("sh", "-c", command), null, null) as java.lang.Process
-            val out = BufferedReader(InputStreamReader(proc.inputStream)).use { it.readText() }
+            val outBuffer = StringBuilder()
+            val readerThread = kotlin.concurrent.thread(start = true, isDaemon = true, name = "shizuku-drain") {
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
+                        val chunk = CharArray(2048)
+                        var read: Int
+                        while (br.read(chunk).also { read = it } != -1) {
+                            if (outBuffer.length < 262_144) {
+                                outBuffer.append(chunk, 0, read)
+                            }
+                        }
+                    }
+                }
+            }
             val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             } else {
@@ -436,10 +460,12 @@ class ElevatedPrivilegeBridge(
             }
             if (!finished) {
                 proc.destroyForcibly()
+                readerThread.join(150L)
                 return@runCatching null
             }
+            readerThread.join(350L)
             val exit = proc.exitValue()
-            ShellExecResult(exit == 0, out, PrivilegeTier.SHIZUKU_ADB)
+            ShellExecResult(exit == 0, outBuffer.toString(), PrivilegeTier.SHIZUKU_ADB)
         }.getOrNull()
     }
 
@@ -465,11 +491,12 @@ class ElevatedPrivilegeBridge(
 
     /**
      * Mem Reduct style deep system cache & kernel page reclamation via Root or Shizuku UID 2000.
+     * Note: avoids `am kill-all` so active foreground games and Google Play runtime providers stay alive.
      */
     fun trimAllAppCachesPrivileged(): Boolean {
         if (!isShellPrivileged()) return false
         val res = execPrivileged(
-            "am kill-all 2>/dev/null; cmd activity kill-all 2>/dev/null; pm trim-caches 9999999999G 2>/dev/null; echo TRIM_OK",
+            "pm trim-caches 9999999999G 2>/dev/null; echo TRIM_OK",
             timeoutMs = 5000L
         )
         if (rootManager.rootGranted) {
@@ -479,26 +506,47 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Ultra-fast single-shell-loop Mem Reduct purge:
-     * Sends TRIM_MEMORY_COMPLETE (80) + force-stop to non-whitelisted background packages
-     * and kills all OS cached processes in one shell call (zero timeouts).
+     * Safe single-shell-loop Mem Reduct purge:
+     * Sends TRIM_MEMORY_COMPLETE (80) + force-stop strictly to non-protected, non-foreground
+     * background packages so foreground games, Play Games, WebView, and GMS are NEVER killed.
      */
-    fun forceStopAndRestrictPackages(packages: List<String>): Int {
+    fun forceStopAndRestrictPackages(
+        packages: List<String>,
+        excludedPackages: Set<String> = emptySet(),
+        allowGlobalKillAll: Boolean = false
+    ): Int {
         if (!isShellPrivileged()) return 0
+        val builtInSafe = setOf(
+            context.packageName,
+            "com.android.systemui",
+            "com.android.phone",
+            "com.google.android.gms",
+            "com.google.android.gsf",
+            "com.google.android.play.games",
+            "com.google.android.webview",
+            "com.android.webview",
+            "com.android.vending",
+            SHIZUKU_PACKAGE
+        ) + excludedPackages
+
         val targets = packages
             .asSequence()
             .map { it.replace(Regex("[^a-zA-Z0-9._]"), "") }
-            .filter { it.isNotBlank() && it != context.packageName }
+            .filter { it.isNotBlank() && !builtInSafe.contains(it) }
             .distinct()
             .take(55)
             .toList()
 
+        val globalKillPrefix = if (allowGlobalKillAll && excludedPackages.isEmpty()) {
+            "am kill-all 2>/dev/null\ncmd activity kill-all 2>/dev/null\n"
+        } else {
+            ""
+        }
+
         val pkgListString = targets.joinToString(" ")
         val fullCmd = if (pkgListString.isNotBlank()) {
             """
-            am kill-all 2>/dev/null
-            cmd activity kill-all 2>/dev/null
-            for p in $pkgListString; do
+            ${globalKillPrefix}for p in $pkgListString; do
                 am send-trim-memory "${'$'}p" 80 2>/dev/null
                 am force-stop "${'$'}p" 2>/dev/null
             done
@@ -506,7 +554,7 @@ class ElevatedPrivilegeBridge(
             echo FORCE_DONE
             """.trimIndent()
         } else {
-            "am kill-all 2>/dev/null; cmd activity kill-all 2>/dev/null; pm trim-caches 9999999999G 2>/dev/null; echo FORCE_DONE"
+            "${globalKillPrefix}pm trim-caches 9999999999G 2>/dev/null; echo FORCE_DONE"
         }
         val res = execPrivileged(fullCmd, timeoutMs = 6000L)
         if (rootManager.rootGranted) {
@@ -516,25 +564,30 @@ class ElevatedPrivilegeBridge(
     }
 
     /**
-     * Applies REAL Android Gaming optimizations without causing game lag:
+     * Applies REAL Android Gaming optimizations without crashing or kicking the user out of games:
      * - Fixed Performance Mode (`cmd power set-fixed-performance-mode-enabled`)
-     * - Android Game Intervention (`cmd game mode` + `device_config put game_overlay`)
      * - 120Hz+ panel lock (`peak_refresh_rate` & `min_refresh_rate`)
      * - Fast window/animator speed & disable expensive window blurs
-     * - Explicit Virtual Resolution Multiplier (`150%`/`200%` via wm size) only when chosen
+     * - `cmd game mode` & `device_config game_overlay` + `wm size` ONLY when
+     *   `allowDisruptiveOverlayAndModeChange == true` (pre-launch or manual Apply, never mid-entry!)
      */
     fun applyRealGameIntervention(
         packageName: String?,
         renderScalePercent: Int,
         targetFps: Int,
         performanceMode: Boolean,
-        lockMaxRefresh: Boolean = false
+        lockMaxRefresh: Boolean = false,
+        allowDisruptiveOverlayAndModeChange: Boolean = false
     ): Boolean {
         val clampedScale = renderScalePercent.coerceIn(60, 200)
-        val resolutionCmd = if (clampedScale > 100) {
-            buildResolutionMultiplierCmd(clampedScale)
+        val resolutionCmd = if (allowDisruptiveOverlayAndModeChange) {
+            if (clampedScale > 100) {
+                buildResolutionMultiplierCmd(clampedScale)
+            } else {
+                "if wm size 2>/dev/null | grep -q 'Override size'; then wm size reset 2>/dev/null; wm density reset 2>/dev/null; fi"
+            }
         } else {
-            "wm size reset 2>/dev/null; wm density reset 2>/dev/null"
+            ""
         }
 
         val refreshCmd = if (lockMaxRefresh && targetFps >= 60) {
@@ -565,11 +618,15 @@ class ElevatedPrivilegeBridge(
             val scaleFormatted = String.format(java.util.Locale.US, "%.2f", downscale)
             val modeNum = if (performanceMode) 2 else 1
             val gameModeWord = if (performanceMode) "performance" else "standard"
-            """
+            if (allowDisruptiveOverlayAndModeChange) {
+                """
                 cmd game mode $gameModeWord $safePkg 2>/dev/null
                 device_config put game_overlay $safePkg mode=$modeNum,downscaleFactor=$scaleFormatted,fps=$targetFps 2>/dev/null
                 am set-standby-bucket $safePkg active 2>/dev/null
-            """.trimIndent()
+                """.trimIndent()
+            } else {
+                "am set-standby-bucket $safePkg active 2>/dev/null"
+            }
         } else ""
 
         val cmd = """

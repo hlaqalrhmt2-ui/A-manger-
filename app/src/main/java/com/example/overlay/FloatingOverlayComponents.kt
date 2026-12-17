@@ -211,50 +211,39 @@ fun FloatingHudOverlayContent(
                     style = MonoMetricSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                IconButton(
-                    onClick = onOpenDeviceStatusPopup,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                IconButton(onClick = onOpenDeviceStatusPopup) {
                     Icon(
                         imageVector = Icons.Rounded.MonitorHeart,
                         contentDescription = "حالة الجهاز والرام",
                         tint = tc.cpuAccent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 IconButton(
                     onClick = onTogglePin,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("hud_compact_pin_button")
+                    modifier = Modifier.testTag("hud_compact_pin_button")
                 ) {
                     Icon(
                         imageVector = if (pinned) Icons.Rounded.Lock else Icons.Rounded.PushPin,
                         contentDescription = if (pinned) "إلغاء التثبيت" else "تثبيت الشريط",
                         tint = if (pinned) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(
-                    onClick = onCleanRam,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                IconButton(onClick = onCleanRam) {
                     Icon(
                         imageVector = Icons.Rounded.CleaningServices,
                         contentDescription = "تنظيف الرام",
                         tint = tc.ramAccent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                IconButton(onClick = onToggleExpand) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = "توسيع النافذة",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -324,32 +313,32 @@ fun FloatingHudOverlayContent(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onToggleTouchThrough, modifier = Modifier.size(30.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                        IconButton(onClick = onToggleTouchThrough) {
                             Icon(
                                 imageVector = Icons.Rounded.TouchApp,
                                 contentDescription = "وضع الشبح / تمرير اللمس",
                                 tint = if (graphicsConfig.overlayTouchThrough) tc.batteryAccent else tc.mutedText,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onOpenDeviceStatusPopup, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onOpenDeviceStatusPopup) {
                             Icon(
                                 imageVector = Icons.Rounded.MonitorHeart,
                                 contentDescription = "حالة الجهاز",
                                 tint = tc.cpuAccent,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onTogglePin) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
                                 contentDescription = if (pinned) "إلغاء التثبيت" else "تثبيت",
                                 tint = if (pinned) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onToggleExpand, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onToggleExpand) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "تصغير للشريط",
@@ -357,7 +346,7 @@ fun FloatingHudOverlayContent(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = onCloseOverlay) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "إغلاق",
@@ -505,7 +494,7 @@ fun FloatingHudOverlayContent(
                         color = tc.ramAccent,
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -515,7 +504,7 @@ fun FloatingHudOverlayContent(
                                 imageVector = Icons.Rounded.CleaningServices,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
@@ -533,7 +522,7 @@ fun FloatingHudOverlayContent(
                         border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -822,34 +811,32 @@ fun SideMiniToolsDockOverlay(
                                 color = accent
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                             IconButton(
-                                onClick = { customizingApps = !customizingApps },
-                                modifier = Modifier.size(28.dp)
+                                onClick = { customizingApps = !customizingApps }
                             ) {
                                 Icon(
                                     imageVector = if (customizingApps) Icons.Rounded.CheckCircle else Icons.Rounded.Edit,
                                     contentDescription = "تخصيص التطبيقات",
                                     tint = if (customizingApps) tc.ramAccent else tc.cpuAccent,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            IconButton(onClick = onTogglePin, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = onTogglePin) {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Rounded.Lock else Icons.Rounded.PushPin,
                                     contentDescription = "تثبيت",
                                     tint = if (isPinned) tc.ramAccent else tc.mutedText,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                             IconButton(
                                 onClick = {
                                     customizingApps = false
                                     expanded = false
-                                },
-                                modifier = Modifier.size(28.dp)
+                                }
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "طي", modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = "طي", modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -878,8 +865,8 @@ fun SideMiniToolsDockOverlay(
                                         modifier = Modifier.weight(1f),
                                         maxLines = 2
                                     )
-                                    IconButton(onClick = onDismissPendingPopup, modifier = Modifier.size(22.dp)) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(14.dp))
+                                    IconButton(onClick = onDismissPendingPopup) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(16.dp))
                                     }
                                 }
                                 Row(
@@ -1358,16 +1345,14 @@ fun FloatingMiniPopupWindowContent(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    IconButton(onClick = onToggleMinimize, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.Minimize, contentDescription = "تصغير لفقاعة", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onToggleMinimize) {
+                        Icon(Icons.Rounded.Minimize, contentDescription = "تصغير لفقاعة", modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = onClosePopup,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .testTag("close_mini_status_popup_button")
+                        modifier = Modifier.testTag("close_mini_status_popup_button")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق النافذة", tint = tc.dangerAccent, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق النافذة", tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1553,7 +1538,7 @@ fun FloatingMiniPopupWindowContent(
                         color = tc.ramAccent,
                         modifier = Modifier
                             .weight(1.2f)
-                            .height(42.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("popup_clean_ram_button")
                     ) {
                         Row(
@@ -1577,7 +1562,7 @@ fun FloatingMiniPopupWindowContent(
                         border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .weight(0.8f)
-                            .height(42.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

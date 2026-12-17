@@ -106,8 +106,14 @@ class FloatingGameHudService : Service() {
         val heightDp: Float = 430f
     )
 
+    private val protectedPackagesFlow = MutableStateFlow<Set<String>>(emptySet())
+    private val restrictedPackagesFlow = MutableStateFlow<Set<String>>(emptySet())
+    private val customGamePackagesFlow = MutableStateFlow<Set<String>>(emptySet())
+
     private val miniPopupStateFlow = MutableStateFlow(MiniPopupState())
     private var lastDetectedForegroundPkg: String? = null
+    private var lastLaunchIntentPackage: String? = null
+    private var lastLaunchIntentMs: Long = 0L
     private var cachedLauncherPackages: Set<String> = emptySet()
 
     override fun onCreate() {
@@ -150,7 +156,14 @@ class FloatingGameHudService : Service() {
             startForegroundNotification()
             startCollectors()
             val label = intent.getStringExtra(EXTRA_APP_NAME)?.takeIf { it.isNotBlank() } ?: "وضع الألعاب"
+            val targetPkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)?.takeIf { it.isNotBlank() }
             val isGame = intent.getBooleanExtra(EXTRA_IS_GAME, true)
+            if (targetPkg != null) {
+                lastLaunchIntentPackage = targetPkg
+                lastLaunchIntentMs = System.currentTimeMillis()
+                lastDetectedForegroundPkg = targetPkg
+                foregroundKindFlow.value = if (isGame) ForegroundKind.GAME else ForegroundKind.APP
+            }
             val cfg = graphicsConfigFlow.value
             showEntryAnimationBanner(
                 appName = label,
@@ -232,6 +245,19 @@ class FloatingGameHudService : Service() {
         serviceScope.launch { prefs.themeMode.collect { themeModeFlow.value = it } }
         serviceScope.launch { prefs.appLanguage.collect { appLanguageFlow.value = it } }
         serviceScope.launch { engine.privilegeBridge.status.collect { privilegeStatusFlow.value = it } }
+        serviceScope.launch { prefs.protectedPackages.collect { protectedPackagesFlow.value = it } }
+        serviceScope.launch { prefs.restrictedPackages.collect { restrictedPackagesFlow.value = it } }
+        serviceScope.launch {
+            prefs.customGamePackages.collect { games ->
+                customGamePackagesFlow.value = games
+                val current = allAppsFlow.value
+                if (current.isNotEmpty()) {
+                    allAppsFlow.value = current.map { app ->
+                        app.copy(isGame = app.isGame || games.contains(app.packageName))
+                    }
+                }
+            }
+        }
 
         // Works even if Android 13 Restricted Settings blocked Usage Access!
         serviceScope.launch {
@@ -270,9 +296,13 @@ class FloatingGameHudService : Service() {
             }
         }
 
-        // Load app inventory once
+        // Load app inventory once using saved protection/game sets
         serviceScope.launch(Dispatchers.IO) {
-            val loaded = engine.loadInstalledApps(emptySet(), emptySet(), emptySet())
+            val loaded = engine.loadInstalledApps(
+                protectedSet = protectedPackagesFlow.value,
+                restrictedSet = restrictedPackagesFlow.value,
+                customGames = customGamePackagesFlow.value
+            )
             allAppsFlow.value = loaded
             refreshQuickAppsList(loaded, graphicsConfigFlow.value.pinnedOverlayApps)
         }
@@ -309,6 +339,9 @@ class FloatingGameHudService : Service() {
     }
 
     private fun handleForegroundPackageChanged(pkg: String) {
+        if (TRANSIENT_SYSTEM_DIALOG_PACKAGES.contains(pkg)) {
+            return
+        }
         if (pkg == lastDetectedForegroundPkg) return
         lastDetectedForegroundPkg = pkg
 
@@ -323,14 +356,19 @@ class FloatingGameHudService : Service() {
         }
 
         val appInfo = allAppsFlow.value.firstOrNull { it.packageName == pkg }
-        val isGame = appInfo?.isGame ?: isLikelyGamePackage(pkg)
+        val isGame = appInfo?.isGame == true ||
+            customGamePackagesFlow.value.contains(pkg) ||
+            isLikelyGamePackage(pkg)
         val kind = if (isGame) ForegroundKind.GAME else ForegroundKind.APP
         foregroundKindFlow.value = kind
+
+        val recentlyLaunchedByUs = pkg == lastLaunchIntentPackage &&
+            (System.currentTimeMillis() - lastLaunchIntentMs) < 6000L
 
         val appLabel = appInfo?.appName ?: resolveAppLabel(pkg)
         val cfg = graphicsConfigFlow.value
 
-        if (cfg.autoDetectAppsAndGames && cfg.showEntryAnimations) {
+        if (!recentlyLaunchedByUs && cfg.autoDetectAppsAndGames && cfg.showEntryAnimations) {
             showEntryAnimationBanner(
                 appName = appLabel,
                 isGame = isGame,
@@ -338,14 +376,18 @@ class FloatingGameHudService : Service() {
             )
         }
 
-        if (isGame && (gameModeConfigFlow.value.isActive || antiLagConfigFlow.value.persistentBackground)) {
+        if (!recentlyLaunchedByUs &&
+            isGame &&
+            (gameModeConfigFlow.value.isActive || antiLagConfigFlow.value.persistentBackground)
+        ) {
             serviceScope.launch(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = allAppsFlow.value,
-                    protectedSet = emptySet(),
-                    restrictedSet = emptySet(),
+                    protectedSet = protectedPackagesFlow.value + pkg,
+                    restrictedSet = restrictedPackagesFlow.value,
                     graphicsConfig = cfg,
-                    targetGamePackage = pkg
+                    targetGamePackage = pkg,
+                    isGameAlreadyForeground = true
                 )
             }
         }
@@ -888,13 +930,24 @@ class FloatingGameHudService : Service() {
     }
     // endregion
 
+    private fun currentSafeProtected(): Set<String> {
+        val fg = lastDetectedForegroundPkg
+        return if (!fg.isNullOrBlank()) protectedPackagesFlow.value + fg else protectedPackagesFlow.value
+    }
+
     private fun switchModeFromPopup(profile: GameModeProfile) {
         serviceScope.launch {
             prefs.setGameProfile(profile)
             prefs.setGameModeActive(true)
             withContext(Dispatchers.IO) {
                 if (profile == GameModeProfile.PERFORMANCE) {
-                    engine.runSmartBoost(allAppsFlow.value, emptySet(), emptySet(), clearOwnCache = true)
+                    engine.runSmartBoost(
+                        apps = allAppsFlow.value,
+                        protectedSet = currentSafeProtected(),
+                        restrictedSet = restrictedPackagesFlow.value,
+                        clearOwnCache = true,
+                        activeForegroundPackage = lastDetectedForegroundPkg
+                    )
                 }
                 telemetryFlow.value = engine.readTelemetrySnapshot()
             }
@@ -912,9 +965,10 @@ class FloatingGameHudService : Service() {
             val outcome = withContext(Dispatchers.IO) {
                 engine.runSmartBoost(
                     apps = allAppsFlow.value,
-                    protectedSet = emptySet(),
-                    restrictedSet = emptySet(),
-                    clearOwnCache = true
+                    protectedSet = currentSafeProtected(),
+                    restrictedSet = restrictedPackagesFlow.value,
+                    clearOwnCache = true,
+                    activeForegroundPackage = lastDetectedForegroundPkg
                 )
             }
             telemetryFlow.value = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
@@ -928,9 +982,10 @@ class FloatingGameHudService : Service() {
             val outcome = withContext(Dispatchers.IO) {
                 engine.runSmartBoost(
                     apps = allAppsFlow.value,
-                    protectedSet = emptySet(),
-                    restrictedSet = emptySet(),
-                    clearOwnCache = true
+                    protectedSet = currentSafeProtected(),
+                    restrictedSet = restrictedPackagesFlow.value,
+                    clearOwnCache = true,
+                    activeForegroundPackage = lastDetectedForegroundPkg
                 )
             }
             telemetryFlow.value = withContext(Dispatchers.IO) { engine.readTelemetrySnapshot() }
@@ -946,10 +1001,11 @@ class FloatingGameHudService : Service() {
             withContext(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = allAppsFlow.value,
-                    protectedSet = emptySet(),
-                    restrictedSet = emptySet(),
+                    protectedSet = currentSafeProtected(),
+                    restrictedSet = restrictedPackagesFlow.value,
                     graphicsConfig = graphicsConfigFlow.value.copy(frameGenLevel = next),
-                    targetGamePackage = lastDetectedForegroundPkg
+                    targetGamePackage = lastDetectedForegroundPkg,
+                    isGameAlreadyForeground = true
                 )
             }
             showTransientNote("تثبيت الإطار: ${next.label}")
@@ -973,10 +1029,11 @@ class FloatingGameHudService : Service() {
             withContext(Dispatchers.IO) {
                 engine.applyProGameGraphicsProfile(
                     apps = allAppsFlow.value,
-                    protectedSet = emptySet(),
-                    restrictedSet = emptySet(),
+                    protectedSet = currentSafeProtected(),
+                    restrictedSet = restrictedPackagesFlow.value,
                     graphicsConfig = graphicsConfigFlow.value.copy(upscaleTech = next, renderScalePercent = newScale),
-                    targetGamePackage = lastDetectedForegroundPkg
+                    targetGamePackage = lastDetectedForegroundPkg,
+                    isGameAlreadyForeground = true
                 )
             }
             showTransientNote("دقة الرندر: ${next.label}")
@@ -1013,7 +1070,18 @@ class FloatingGameHudService : Service() {
         const val ACTION_TRIGGER_GAME_ENTRY = "com.example.action.TRIGGER_GAME_ENTRY"
         const val ACTION_UNLOCK_TOUCH_THROUGH = "com.example.action.UNLOCK_TOUCH_THROUGH"
         const val EXTRA_APP_NAME = "extra_app_name"
+        const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_IS_GAME = "extra_is_game"
+
+        private val TRANSIENT_SYSTEM_DIALOG_PACKAGES = setOf(
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.intentresolver",
+            "com.miui.securitycenter",
+            "android"
+        )
 
         fun canDrawOverlays(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -1029,12 +1097,20 @@ class FloatingGameHudService : Service() {
             return am.isLowRamDevice && !canDrawOverlays(context)
         }
 
-        fun triggerGameEntryAnimation(context: Context, appName: String, isGame: Boolean = true) {
+        fun triggerGameEntryAnimation(
+            context: Context,
+            appName: String,
+            isGame: Boolean = true,
+            packageName: String? = null
+        ) {
             if (!canDrawOverlays(context)) return
             val intent = Intent(context, FloatingGameHudService::class.java).apply {
                 action = ACTION_TRIGGER_GAME_ENTRY
                 putExtra(EXTRA_APP_NAME, appName)
                 putExtra(EXTRA_IS_GAME, isGame)
+                if (!packageName.isNullOrBlank()) {
+                    putExtra(EXTRA_PACKAGE_NAME, packageName)
+                }
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -83,6 +83,7 @@ fun DashboardScreen(
     onOpenUpdateDialog: () -> Unit,
     onSmartBoost: () -> Unit,
     onRequestRoot: () -> Unit,
+    onOpenRootManager: () -> Unit = {},
     onRequestShizuku: () -> Unit,
     onOpenShizukuApp: () -> Unit,
     onOpenDeveloperSettings: () -> Unit,
@@ -217,18 +218,18 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Language Switcher Button
+                    // Language Switcher Button (48.dp min touch target)
                     Surface(
                         onClick = onToggleLanguage,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, tc.cardBorder),
                         modifier = Modifier
-                            .height(38.dp)
+                            .height(48.dp)
                             .testTag("language_toggle_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -250,29 +251,25 @@ fun DashboardScreen(
                     // App Update Button
                     FilledTonalIconButton(
                         onClick = onOpenUpdateDialog,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("app_update_button")
+                        modifier = Modifier.testTag("app_update_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SystemUpdate,
                             contentDescription = appText("تحديث التطبيق", "Update App"),
                             tint = tc.ramAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
                     // Theme Toggle Button
                     FilledTonalIconButton(
                         onClick = onToggleTheme,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("theme_toggle_button")
+                        modifier = Modifier.testTag("theme_toggle_button")
                     ) {
                         Icon(
                             imageVector = if (themeMode == "DARK") Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                             contentDescription = appText("تبديل المظهر", "Toggle Theme"),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -458,6 +455,7 @@ fun DashboardScreen(
                 hasDndAccess = uiState.hasDndAccess,
                 hasNotificationPermission = uiState.hasNotificationPermission,
                 onRequestRoot = onRequestRoot,
+                onOpenRootManager = onOpenRootManager,
                 onRequestShizuku = onRequestShizuku,
                 onOpenShizukuApp = onOpenShizukuApp,
                 onOpenDeveloperSettings = onOpenDeveloperSettings,

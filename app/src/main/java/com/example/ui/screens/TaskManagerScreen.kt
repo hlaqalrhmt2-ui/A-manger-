@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Lock
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
@@ -92,6 +95,9 @@ fun TaskManagerScreen(
     onRequestRoot: () -> Unit,
     onKillRootPid: (Int, String) -> Unit,
     onRunGuidedForceStop: () -> Unit,
+    onToggleFrozen: (ManagedAppInfo) -> Unit = {},
+    onToggleBackgroundWakeup: (ManagedAppInfo) -> Unit = {},
+    onShareAppApk: (ManagedAppInfo) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -167,6 +173,9 @@ fun TaskManagerScreen(
                 onToggleProtected = { onToggleProtected(latest.packageName) },
                 onToggleRestricted = { onToggleRestricted(latest.packageName) },
                 onToggleGame = { onToggleGame(latest.packageName) },
+                onToggleFrozen = { onToggleFrozen(latest) },
+                onToggleBackgroundWakeup = { onToggleBackgroundWakeup(latest) },
+                onShareApk = { onShareAppApk(latest) },
                 onTrimNow = {
                     onTrimSingleApp(latest)
                     onSelectApp(null)
@@ -579,12 +588,14 @@ private fun ProcessAppRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (app.isGame) {
+                    if (app.isFrozen) {
+                        StatusTag(text = "مجمّد", color = tc.cpuAccent)
+                    } else if (app.isGame) {
                         StatusTag(text = "لعبة", color = tc.cpuAccent)
                     }
                     if (app.isProtected) {
                         StatusTag(text = "محمي", color = tc.ramAccent)
-                    } else if (app.isRestricted) {
+                    } else if (app.isRestricted || app.isBackgroundRestricted) {
                         StatusTag(text = "مقيد", color = tc.dangerAccent)
                     } else if (app.isActiveRecently) {
                         StatusTag(text = "نشط", color = tc.batteryAccent)
@@ -763,6 +774,9 @@ private fun AppDetailsSheetContent(
     onToggleProtected: () -> Unit,
     onToggleRestricted: () -> Unit,
     onToggleGame: () -> Unit,
+    onToggleFrozen: () -> Unit,
+    onToggleBackgroundWakeup: () -> Unit,
+    onShareApk: () -> Unit,
     onTrimNow: () -> Unit,
     onOpenSystemInfo: () -> Unit
 ) {
@@ -772,7 +786,7 @@ private fun AppDetailsSheetContent(
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -785,20 +799,41 @@ private fun AppDetailsSheetContent(
             }
         }
 
-        if (hasUsageAccess) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
+        // APK & SDK Technical Inspector Strip
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    MetricColumn("حجم التطبيق", formatBytes(app.appBytes), MaterialTheme.colorScheme.onSurface)
-                    MetricColumn("البيانات", formatBytes(app.dataBytes), tc.cpuAccent)
-                    MetricColumn("الكاش", formatBytes(app.cacheBytes), tc.storageAccent)
-                    MetricColumn("الاستخدام", formatDurationArabic(app.totalForegroundTimeMs), tc.ramAccent)
+                    MetricColumn("الإصدار", app.versionName.ifBlank { "—" }, MaterialTheme.colorScheme.onSurface)
+                    MetricColumn("Target SDK", if (app.targetSdk > 0) "API ${app.targetSdk}" else "—", tc.cpuAccent)
+                    MetricColumn("الأذونات", "${app.requestedPermissionCount}", tc.batteryAccent)
+                    val installer = app.installerPackage.orEmpty()
+                    val srcLabel = when (installer) {
+                        "com.android.vending" -> "Play Store"
+                        "" -> "System/ADB"
+                        else -> installer.substringAfterLast('.')
+                    }
+                    MetricColumn("المصدر", srcLabel, tc.ramAccent)
+                }
+                if (hasUsageAccess) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        MetricColumn("التطبيق", formatBytes(app.appBytes), MaterialTheme.colorScheme.onSurface)
+                        MetricColumn("البيانات", formatBytes(app.dataBytes), tc.cpuAccent)
+                        MetricColumn("الكاش", formatBytes(app.cacheBytes), tc.storageAccent)
+                        MetricColumn("التشغيل", formatDurationArabic(app.totalForegroundTimeMs), tc.ramAccent)
+                    }
                 }
             }
         }
@@ -813,7 +848,7 @@ private fun AppDetailsSheetContent(
             ) {
                 Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (app.isProtected) "إلغاء الحماية" else "حماية بالخلفية")
+                Text(if (app.isProtected) "إلغاء الحماية" else "حماية بالخلفية", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = onToggleRestricted,
@@ -821,7 +856,43 @@ private fun AppDetailsSheetContent(
             ) {
                 Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (app.isRestricted) "إلغاء التقييد" else "تقييد الخلفية")
+                Text(if (app.isRestricted) "إلغاء التقييد" else "تقييد الخلفية", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onToggleFrozen,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("toggle_freeze_app_button")
+            ) {
+                Icon(
+                    Icons.Rounded.AcUnit,
+                    contentDescription = null,
+                    tint = if (app.isFrozen) tc.ramAccent else tc.cpuAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (app.isFrozen) "إلغاء التجميد" else "تجميد التطبيق", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onToggleBackgroundWakeup,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("toggle_wakeup_app_button")
+            ) {
+                Icon(
+                    Icons.Rounded.BatterySaver,
+                    contentDescription = null,
+                    tint = if (app.isBackgroundRestricted) tc.dangerAccent else tc.batteryAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (app.isBackgroundRestricted) "السماح بالاستيقاظ" else "منع الاستيقاظ", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -835,31 +906,49 @@ private fun AppDetailsSheetContent(
             ) {
                 Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (app.isGame) "إزالة من الألعاب" else "إضافة للألعاب")
+                Text(if (app.isGame) "إزالة من الألعاب" else "إضافة للألعاب", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
+                onClick = onShareApk,
+                enabled = app.sourceApkPath != null,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("share_app_apk_button")
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("مشاركة APK", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
                 onClick = onOpenSystemInfo,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
             ) {
                 Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("إعدادات النظام")
             }
-        }
-
-        Button(
-            onClick = onTrimNow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = tc.dangerAccent,
-                contentColor = Color.White
-            )
-        ) {
-            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("إيقاف العمليات الخلفية الآن")
+            Button(
+                onClick = onTrimNow,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tc.dangerAccent,
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("إيقاف الآن")
+            }
         }
     }
 }

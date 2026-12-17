@@ -31,6 +31,8 @@ class SystemTelemetryEngine(private val context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val rootManager = RootAccessManager()
     val privilegeBridge = ElevatedPrivilegeBridge(context, rootManager)
+    val deepCleaner = DeepStorageCleaner(context, privilegeBridge)
+    val powerTools = SystemPowerToolsEngine(context, privilegeBridge)
     private val hardwareInspector = DeviceHardwareInspector(context)
 
     private var prevProcCpuTotal = 0L
@@ -102,11 +104,14 @@ class SystemTelemetryEngine(private val context: Context) {
         useRootTurbo: Boolean,
         activeGamePackage: String? = null
     ): Pair<BoostOutcome, String?> {
+        val currentFg = detectForegroundPackage()
+        val effectiveProtected = protectedSet + listOfNotNull(activeGamePackage, currentFg)
         val outcome = runSmartBoost(
             apps = apps,
-            protectedSet = protectedSet,
+            protectedSet = effectiveProtected,
             restrictedSet = restrictedSet,
-            clearOwnCache = true
+            clearOwnCache = true,
+            activeForegroundPackage = activeGamePackage ?: currentFg
         )
         runCatching {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -116,7 +121,8 @@ class SystemTelemetryEngine(private val context: Context) {
                 packageName = activeGamePackage,
                 renderScalePercent = 85,
                 targetFps = if (mode == AntiLagMode.THERMAL_BALANCE) 60 else 120,
-                performanceMode = mode != AntiLagMode.THERMAL_BALANCE
+                performanceMode = mode != AntiLagMode.THERMAL_BALANCE,
+                allowDisruptiveOverlayAndModeChange = activeGamePackage != currentFg
             )
         }
         var savedGov: String? = null
@@ -144,14 +150,20 @@ class SystemTelemetryEngine(private val context: Context) {
         protectedSet: Set<String>,
         restrictedSet: Set<String>,
         graphicsConfig: GameGraphicsConfig,
-        targetGamePackage: String? = null
+        targetGamePackage: String? = null,
+        isGameAlreadyForeground: Boolean = false
     ): Triple<BoostOutcome, String?, ExecutionReceipt> {
         val steps = mutableListOf<String>()
+        val detectedFg = detectForegroundPackage()
+        val activeGame = targetGamePackage
+            ?: detectedFg?.takeIf { fg -> apps.any { it.packageName == fg && it.isGame } }
+        val effectiveProtected = protectedSet + listOfNotNull(targetGamePackage, activeGame, detectedFg)
         val outcome = runSmartBoost(
             apps = apps,
-            protectedSet = protectedSet,
+            protectedSet = effectiveProtected,
             restrictedSet = restrictedSet,
-            clearOwnCache = graphicsConfig.antiFrameDropShield
+            clearOwnCache = graphicsConfig.antiFrameDropShield,
+            activeForegroundPackage = targetGamePackage ?: detectedFg
         )
         steps.add("Mem Reduct (${outcome.trimmedProcessCount} proc)")
         runCatching {
@@ -163,7 +175,7 @@ class SystemTelemetryEngine(private val context: Context) {
         val targetFps = if (graphicsConfig.motionTraceBoostEnabled) {
             readMaxSupportedRefreshRate().roundToInt().coerceAtLeast(60)
         } else 60
-        val gamePkg = targetGamePackage
+        val gamePkg = activeGame
             ?: apps.firstOrNull { it.isGame && it.isActiveRecently }?.packageName
             ?: apps.firstOrNull { it.isGame }?.packageName
 
@@ -174,10 +186,14 @@ class SystemTelemetryEngine(private val context: Context) {
                 renderScalePercent = graphicsConfig.renderScalePercent,
                 targetFps = targetFps,
                 performanceMode = graphicsConfig.frameGenLevel != FrameGenLevel.OFF,
-                lockMaxRefresh = graphicsConfig.motionTraceBoostEnabled || graphicsConfig.frameGenLevel == FrameGenLevel.X3_ULTRA
+                lockMaxRefresh = graphicsConfig.motionTraceBoostEnabled || graphicsConfig.frameGenLevel == FrameGenLevel.X3_ULTRA,
+                allowDisruptiveOverlayAndModeChange = !isGameAlreadyForeground
             )
             if (applied) {
-                steps.add("Game Overlay (${graphicsConfig.renderScalePercent}% • ${targetFps}Hz)")
+                steps.add(
+                    if (isGameAlreadyForeground) "Safe In-Game Perf (${targetFps}Hz)"
+                    else "Game Overlay (${graphicsConfig.renderScalePercent}% • ${targetFps}Hz)"
+                )
             } else {
                 skippedReason = "Shell game_overlay partially unsupported on ROM"
             }
@@ -674,12 +690,14 @@ class SystemTelemetryEngine(private val context: Context) {
     ): List<ManagedAppInfo> {
         val pm = context.packageManager
         val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val disabledFlag = PackageManager.MATCH_DISABLED_COMPONENTS
         val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0L))
+            pm.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(disabledFlag.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launchIntent, 0)
+            pm.queryIntentActivities(launchIntent, disabledFlag)
         }
+        val disabledUserPkgs = powerTools.readDisabledUserPackagesPrivileged()
 
         val now = System.currentTimeMillis()
         val usageMap = mutableMapOf<String, Pair<Long, Long>>() // lastTimeUsed, totalFg
@@ -712,6 +730,26 @@ class SystemTelemetryEngine(private val context: Context) {
             val icon = runCatching { ri.loadIcon(pm) }.getOrNull()
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val isGame = isAppGame(appInfo, pkg, customGames)
+            val isFrozen = !appInfo.enabled || disabledUserPkgs.contains(pkg)
+
+            var versionName = ""
+            runCatching {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, 0)
+                }
+                versionName = pInfo.versionName ?: ""
+            }
+            val installerPkg = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    pm.getInstallSourceInfo(pkg).installingPackageName ?: ""
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstallerPackageName(pkg) ?: ""
+                }
+            }.getOrDefault("")
 
             val usage = usageMap[pkg]
             val lastUsed = usage?.first ?: 0L
@@ -749,7 +787,12 @@ class SystemTelemetryEngine(private val context: Context) {
                     isProtected = protectedSet.contains(pkg),
                     isRestricted = restrictedSet.contains(pkg),
                     isActiveRecently = isRecent,
-                    estimatedMemoryScore = if (isRecent) 2 else 1
+                    estimatedMemoryScore = if (isRecent) 2 else 1,
+                    isFrozen = isFrozen,
+                    targetSdk = appInfo.targetSdkVersion,
+                    versionName = versionName,
+                    sourceApkPath = appInfo.sourceDir,
+                    installerPackage = installerPkg
                 )
             )
         }
@@ -760,6 +803,19 @@ class SystemTelemetryEngine(private val context: Context) {
                 .thenByDescending { it.cacheBytes }
                 .thenBy { it.appName }
         )
+    }
+
+    fun inspectAppRequestedPermissionCount(packageName: String): Int {
+        return runCatching {
+            val pm = context.packageManager
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+            }
+            pInfo.requestedPermissions?.size ?: 0
+        }.getOrDefault(0)
     }
 
     private fun isAppGame(appInfo: ApplicationInfo, pkg: String, customGames: Set<String>): Boolean {
@@ -779,37 +835,50 @@ class SystemTelemetryEngine(private val context: Context) {
         return keywords.any { lower.contains(it) }
     }
 
-    fun scanCleanableStorage(apps: List<ManagedAppInfo>): CleanScanResult {
-        val ownCache = folderSize(context.cacheDir) + (context.externalCacheDir?.let { folderSize(it) } ?: 0L)
-        val codeCache = folderSize(context.codeCacheDir)
-        val tempLogs = findTempFilesSize()
-
-        val heavyCacheApps = apps
-            .filter { it.cacheBytes > 1024L * 512L } // > 512 KB
-            .sortedByDescending { it.cacheBytes }
-            .take(12)
-        val largeApps = apps
-            .filter { (it.appBytes + it.dataBytes) > 10L * 1024L * 1024L }
-            .sortedByDescending { it.appBytes + it.dataBytes }
-            .take(8)
-        val externalTotal = apps.sumOf { it.cacheBytes }
-
+    fun scanCleanableStorage(
+        apps: List<ManagedAppInfo>,
+        existingCategories: List<JunkCategoryGroup> = emptyList(),
+        existingSafFolderLabel: String? = null,
+        includePrivilegedDiskProbe: Boolean = true
+    ): CleanScanResult {
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
         val (memAvailProc, cachedTotalProc) = readProcMemAvailableAndCachedBytes()
         val usedRam = (memInfo.totalMem - memInfo.availMem).coerceAtLeast(0L)
         val reclaimEstimate = if (cachedTotalProc > 0L) cachedTotalProc else (usedRam * 0.16).toLong()
 
-        return CleanScanResult(
-            ownCacheBytes = ownCache,
-            codeCacheBytes = codeCache,
-            tempFilesBytes = tempLogs,
-            externalAppCacheBytes = externalTotal,
-            heavyCacheApps = heavyCacheApps,
-            largeApps = largeApps,
+        return deepCleaner.buildCategorizedScan(
+            apps = apps,
             reclaimableRamBytes = reclaimEstimate.coerceAtLeast(memAvailProc.coerceAtMost(0L)),
-            isScanning = false,
-            hasScanned = true
+            existingCategories = existingCategories,
+            existingSafFolderLabel = existingSafFolderLabel,
+            includePrivilegedDiskProbe = includePrivilegedDiskProbe
+        )
+    }
+
+    fun scanSafCategorized(treeUri: android.net.Uri): Pair<String, List<JunkScanItem>> {
+        return deepCleaner.scanSafTreeCategorized(treeUri)
+    }
+
+    fun executeSelectiveClean(
+        categories: List<JunkCategoryGroup>,
+        activeForegroundPackage: String? = null,
+        protectedSet: Set<String> = emptySet(),
+        restrictedSet: Set<String> = emptySet(),
+        apps: List<ManagedAppInfo> = emptyList()
+    ): SelectiveCleanOutcome {
+        return deepCleaner.executeSelectiveClean(
+            categories = categories,
+            onClearInternalCaches = { clearOwnCaches() },
+            onRunRamTrim = {
+                runSmartBoost(
+                    apps = apps,
+                    protectedSet = protectedSet,
+                    restrictedSet = restrictedSet,
+                    clearOwnCache = false,
+                    activeForegroundPackage = activeForegroundPackage
+                )
+            }
         )
     }
 
@@ -837,7 +906,9 @@ class SystemTelemetryEngine(private val context: Context) {
         apps: List<ManagedAppInfo>,
         protectedSet: Set<String>,
         restrictedSet: Set<String>,
-        clearOwnCache: Boolean = true
+        clearOwnCache: Boolean = true,
+        activeForegroundPackage: String? = null,
+        allowGlobalKillAll: Boolean = false
     ): BoostOutcome {
         val beforeMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(beforeMem)
@@ -846,12 +917,21 @@ class SystemTelemetryEngine(private val context: Context) {
 
         var clearedCache = if (clearOwnCache) clearOwnCaches() else 0L
 
+        val detectedFg = activeForegroundPackage ?: detectForegroundPackage()
         val safeSkip = HashSet<String>().apply {
             add(context.packageName)
             add("com.android.systemui")
             add("com.android.phone")
             add("com.google.android.gms")
+            add("com.google.android.gsf")
+            add("com.google.android.play.games")
+            add("com.google.android.webview")
+            add("com.android.webview")
+            add("com.android.vending")
             add(ElevatedPrivilegeBridge.SHIZUKU_PACKAGE)
+            if (!detectedFg.isNullOrBlank()) {
+                add(detectedFg)
+            }
             // Keep default launcher and active IME alive
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             runCatching {
@@ -862,6 +942,7 @@ class SystemTelemetryEngine(private val context: Context) {
                 imm?.enabledInputMethodList?.forEach { add(it.packageName) }
             }
         }
+        val excludedSet = safeSkip + protectedSet
 
         val runningPkgs = runCatching {
             activityManager.runningAppProcesses
@@ -871,11 +952,11 @@ class SystemTelemetryEngine(private val context: Context) {
         }.getOrDefault(emptySet())
 
         val candidatePackages = LinkedHashSet<String>()
-        apps.filter { !protectedSet.contains(it.packageName) && !safeSkip.contains(it.packageName) }
+        apps.filter { !excludedSet.contains(it.packageName) }
             .sortedByDescending { restrictedSet.contains(it.packageName) || it.isActiveRecently }
             .forEach { candidatePackages.add(it.packageName) }
 
-        runningPkgs.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
+        runningPkgs.filter { !excludedSet.contains(it) }
             .forEach { candidatePackages.add(it) }
 
         // Always include non-system launcher apps so Mem Reduct purge covers all user apps even if apps cache was empty
@@ -896,7 +977,7 @@ class SystemTelemetryEngine(private val context: Context) {
             }
         }.getOrDefault(emptyList())
 
-        installedUserPkgs.filter { !protectedSet.contains(it) && !safeSkip.contains(it) }
+        installedUserPkgs.filter { !excludedSet.contains(it) }
             .forEach { candidatePackages.add(it) }
 
         val targetList = candidatePackages.toList()
@@ -904,7 +985,11 @@ class SystemTelemetryEngine(private val context: Context) {
 
         val isPrivileged = privilegeBridge.isShellPrivileged()
         if (isPrivileged) {
-            trimmedCount = privilegeBridge.forceStopAndRestrictPackages(targetList)
+            trimmedCount = privilegeBridge.forceStopAndRestrictPackages(
+                packages = targetList,
+                excludedPackages = excludedSet,
+                allowGlobalKillAll = allowGlobalKillAll
+            )
             if (clearOwnCache) {
                 privilegeBridge.trimAllAppCachesPrivileged()
             }

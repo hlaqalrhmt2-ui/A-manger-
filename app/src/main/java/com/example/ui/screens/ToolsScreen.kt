@@ -39,12 +39,17 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import com.example.ui.localization.appText
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,6 +122,9 @@ fun ToolsScreen(
     onOpenUpdateDialog: () -> Unit = {},
     onToggleFastAnimations: () -> Unit = {},
     onRunSmartBoost: () -> Unit = {},
+    onRunDiskBenchmark: () -> Unit = {},
+    onSelectSystemRefreshRate: (Int) -> Unit = {},
+    onSelectAnimationScale: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Background, 1 = Advanced, 2 = Wi-Fi, 3 = Charger
@@ -184,7 +192,10 @@ fun ToolsScreen(
                 onBoostCpuSpeedNow = onBoostCpuSpeedNow,
                 onOpenUpdateDialog = onOpenUpdateDialog,
                 onToggleFastAnimations = onToggleFastAnimations,
-                onRunSmartBoost = onRunSmartBoost
+                onRunSmartBoost = onRunSmartBoost,
+                onRunDiskBenchmark = onRunDiskBenchmark,
+                onSelectSystemRefreshRate = onSelectSystemRefreshRate,
+                onSelectAnimationScale = onSelectAnimationScale
             )
             2 -> WifiDoctorSection(
                 uiState = uiState,
@@ -404,7 +415,10 @@ private fun AdvancedToolboxSection(
     onBoostCpuSpeedNow: () -> Unit,
     onOpenUpdateDialog: () -> Unit = {},
     onToggleFastAnimations: () -> Unit = {},
-    onRunSmartBoost: () -> Unit = {}
+    onRunSmartBoost: () -> Unit = {},
+    onRunDiskBenchmark: () -> Unit = {},
+    onSelectSystemRefreshRate: (Int) -> Unit = {},
+    onSelectAnimationScale: (Float) -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     val t = uiState.telemetry
@@ -681,6 +695,199 @@ private fun AdvancedToolboxSection(
                             Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("بدء اختبار السرعة الآن")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2B. Real UFS / eMMC Storage Disk Speed Benchmark Card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = tc.storageAccent)
+                        Column {
+                            Text(
+                                text = appText("اختبار سرعة الذاكرة والتخزين (Disk Benchmark)", "Storage Disk Speed Benchmark"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = appText(
+                                    "قياس فعلي لسرعة القراءة والكتابة المتتابعة و IOPS العشوائي",
+                                    "Measures real sequential read/write MB/s and random 4KB IOPS"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+
+                    uiState.diskBenchmarkResult?.let { disk ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = appText("قراءة: ${disk.sequentialReadMbps.toInt()} MB/s", "Read: ${disk.sequentialReadMbps.toInt()} MB/s"),
+                                        style = MonoMetricSmall,
+                                        color = tc.ramAccent
+                                    )
+                                    Text(
+                                        text = appText("كتابة: ${disk.sequentialWriteMbps.toInt()} MB/s", "Write: ${disk.sequentialWriteMbps.toInt()} MB/s"),
+                                        style = MonoMetricSmall,
+                                        color = tc.storageAccent
+                                    )
+                                    Text(
+                                        text = "${disk.randomReadIops} IOPS",
+                                        style = MonoMetricSmall,
+                                        color = tc.cpuAccent
+                                    )
+                                }
+                                Text(
+                                    text = "${appText(disk.ratingAr, disk.ratingEn)} • ${disk.durationMs}ms",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tc.ramAccent
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onRunDiskBenchmark,
+                        enabled = !uiState.isDiskBenchmarking,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("disk_benchmark_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tc.storageAccent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        if (uiState.isDiskBenchmarking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(appText("جاري قياس سرعة التخزين...", "Benchmarking Disk..."))
+                        } else {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(appText("قياس سرعة القراءة والكتابة الآن", "Run Disk Benchmark"))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2C. Display Refresh Rate (Hz) & Animation Scale Studio
+        item {
+            val priv = uiState.privilegeStatus
+            val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
+            val tuning = uiState.displayTuningState
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("display_hz_studio_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = tc.cpuAccent)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appText("ستوديو التردد (Hz) وسرعة الحركات", "Display Hz & Animation Studio"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (hasDeepShell) appText(
+                                    "تحكم حقيقي عبر ${priv.activeTier.badge} في أقصى تردد ومقياس النظام",
+                                    "Live system tuning via ${priv.activeTier.badge}"
+                                ) else appText(
+                                    "يتطلب Shizuku أو Root لتعديل تردد الشاشة ومقياس الحركات",
+                                    "Requires Shizuku or Root to apply system Hz & animation scale"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = appText("معدل تحديث الشاشة (Hz)", "Display Refresh Rate (Hz)"),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = tuning.currentMaxHzLimit <= 0,
+                            onClick = { onSelectSystemRefreshRate(0) },
+                            label = { Text(appText("تلقائي", "Auto")) },
+                            modifier = Modifier.testTag("hz_option_auto")
+                        )
+                        tuning.availableHzOptions.forEach { hz ->
+                            FilterChip(
+                                selected = tuning.currentMaxHzLimit == hz,
+                                onClick = { onSelectSystemRefreshRate(hz) },
+                                label = { Text("${hz}Hz") },
+                                modifier = Modifier.testTag("hz_option_$hz")
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = appText("مقياس حركات النظام (Animation Scale)", "System Animation Scale"),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0f to "0x", 0.25f to "0.25x", 0.5f to "0.5x", 1.0f to "1.0x").forEach { (scale, label) ->
+                            FilterChip(
+                                selected = kotlin.math.abs(tuning.animationScale - scale) < 0.08f,
+                                onClick = { onSelectAnimationScale(scale) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("anim_scale_$label")
+                            )
                         }
                     }
                 }

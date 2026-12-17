@@ -289,7 +289,14 @@ data class ManagedAppInfo(
     val isProtected: Boolean = false,
     val isRestricted: Boolean = false,
     val isActiveRecently: Boolean = false,
-    val estimatedMemoryScore: Int = 0
+    val estimatedMemoryScore: Int = 0,
+    val isFrozen: Boolean = false,
+    val isBackgroundRestricted: Boolean = false,
+    val targetSdk: Int = 0,
+    val versionName: String = "",
+    val sourceApkPath: String? = null,
+    val installerPackage: String? = null,
+    val requestedPermissionCount: Int = 0
 )
 
 data class GameModeConfig(
@@ -309,6 +316,93 @@ data class SafJunkFile(
     val sizeBytes: Long
 )
 
+enum class JunkCategoryType(
+    val titleAr: String,
+    val titleEn: String,
+    val descAr: String,
+    val descEn: String,
+    val isSafeDefault: Boolean
+) {
+    APP_PRIVATE_CACHE(
+        titleAr = "الكاش الخاص والذاكرة البرمجية",
+        titleEn = "App Private & Code Cache",
+        descAr = "ملفات مؤقتة داخلية وكاش JIT لا تؤثر على أي بيانات",
+        descEn = "Internal app & JIT code cache, 100% safe to wipe",
+        isSafeDefault = true
+    ),
+    INSTALLED_APP_CACHES(
+        titleAr = "كاش التطبيقات المثبتة",
+        titleEn = "Installed App Caches",
+        descAr = "ذاكرة التخزين المؤقت للتطبيقات (تُنظّف عبر Shizuku/Root أو الإعدادات)",
+        descEn = "Per-app system cache (wiped automatically with Shizuku/Root)",
+        isSafeDefault = true
+    ),
+    THUMBNAIL_CACHES(
+        titleAr = "مصغّرات الصور والمهملات المخفية",
+        titleEn = "Thumbnails & Trashed Cache",
+        descAr = "ملفات .thumbnails و thumbdata و .trashed القابلة لإعادة البناء",
+        descEn = "Rebuildable thumbnail & trashed cache files",
+        isSafeDefault = true
+    ),
+    TEMP_AND_LOGS(
+        titleAr = "الملفات المؤقتة والسجلات",
+        titleEn = "Temp, Logs & Partial Downloads",
+        descAr = "ملفات .tmp / .log / .bak / .exo / .part / .crdownload",
+        descEn = "Stale .tmp, .log, .bak, .exo and incomplete downloads",
+        isSafeDefault = true
+    ),
+    OBSOLETE_APKS(
+        titleAr = "حزم التثبيت (APK / XAPK)",
+        titleEn = "APK / XAPK Installers",
+        descAr = "ملفات تثبيت قديمة — محاطة بمراجعة يدوية قبل الحذف",
+        descEn = "Installer packages — unchecked by default for manual review",
+        isSafeDefault = false
+    ),
+    RESIDUAL_AND_EMPTY(
+        titleAr = "مجلدات فارغة وملفات 0 بايت",
+        titleEn = "Empty Folders & 0-Byte Files",
+        descAr = "بقايا فارغة ومجلدات مخلفات خالية من البيانات",
+        descEn = "Zero-byte remnants and empty directories",
+        isSafeDefault = true
+    ),
+    RAM_BACKGROUND(
+        titleAr = "العمليات الخلفية والذاكرة (RAM)",
+        titleEn = "Background RAM Processes",
+        descAr = "تحرير الذاكرة العشوائية من العمليات غير المحمية",
+        descEn = "Reclaim background memory from non-protected apps",
+        isSafeDefault = true
+    )
+}
+
+data class JunkScanItem(
+    val id: String,
+    val category: JunkCategoryType,
+    val title: String,
+    val subtitle: String,
+    val sizeBytes: Long,
+    val isSelected: Boolean,
+    val safUriString: String? = null,
+    val filePath: String? = null,
+    val shellPath: String? = null,
+    val packageName: String? = null,
+    val isSystemInternalClean: Boolean = false,
+    val isPrivilegedCacheTrim: Boolean = false,
+    val isRamTrim: Boolean = false
+)
+
+data class JunkCategoryGroup(
+    val type: JunkCategoryType,
+    val items: List<JunkScanItem>,
+    val isExpanded: Boolean = false
+) {
+    val totalBytes: Long get() = items.sumOf { it.sizeBytes }
+    val selectedBytes: Long get() = items.filter { it.isSelected }.sumOf { it.sizeBytes }
+    val selectedCount: Int get() = items.count { it.isSelected }
+    val totalCount: Int get() = items.size
+    val isAllSelected: Boolean get() = items.isNotEmpty() && items.all { it.isSelected }
+    val isPartiallySelected: Boolean get() = items.any { it.isSelected } && !isAllSelected
+}
+
 data class CleanScanResult(
     val ownCacheBytes: Long = 0L,
     val codeCacheBytes: Long = 0L,
@@ -318,6 +412,7 @@ data class CleanScanResult(
     val largeApps: List<ManagedAppInfo> = emptyList(),
     val safJunkFiles: List<SafJunkFile> = emptyList(),
     val safFolderLabel: String? = null,
+    val categories: List<JunkCategoryGroup> = emptyList(),
     val reclaimableRamBytes: Long = 0L,
     val isScanning: Boolean = false,
     val isCleaning: Boolean = false,
@@ -328,7 +423,14 @@ data class CleanScanResult(
     val lastFreedRamBytes: Long = 0L,
     val lastTrimmedCount: Int = 0,
     val showCelebration: Boolean = false
-)
+) {
+    val totalSelectedBytes: Long
+        get() = categories.sumOf { it.selectedBytes }
+    val totalSelectedItems: Int
+        get() = categories.sumOf { it.selectedCount }
+    val totalFoundBytes: Long
+        get() = categories.sumOf { it.totalBytes }
+}
 
 data class BoostOutcome(
     val trimmedProcessCount: Int,
@@ -342,6 +444,22 @@ data class BenchmarkResult(
     val multiCoreScore: Int,
     val durationMs: Long,
     val ratingLabel: String
+)
+
+data class DiskBenchmarkResult(
+    val sequentialWriteMbps: Float,
+    val sequentialReadMbps: Float,
+    val randomReadIops: Int,
+    val durationMs: Long,
+    val ratingAr: String,
+    val ratingEn: String
+)
+
+data class SystemDisplayTuningState(
+    val availableHzOptions: List<Int> = listOf(60),
+    val currentMaxHzLimit: Int = 0,
+    val animationScale: Float = 1.0f,
+    val disableWindowBlurs: Boolean = false
 )
 
 data class HardwareDiagnosticItem(

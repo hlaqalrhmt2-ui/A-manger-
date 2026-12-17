@@ -395,6 +395,7 @@ private fun SystemPulseAppShell(
                             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRequestRoot = { viewModel.requestRootAccess() },
+                            onOpenRootManager = { viewModel.openRootManagerApp() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onOpenShizukuApp = { viewModel.openShizukuApp() },
                             onOpenDeveloperSettings = { viewModel.openDeveloperOptions() },
@@ -485,7 +486,10 @@ private fun SystemPulseAppShell(
                             onOpenSystemAppInfo = { viewModel.openAppSystemInfo(it) },
                             onRequestRoot = { viewModel.requestRootAccess() },
                             onKillRootPid = { pid, name -> viewModel.killRootProcess(pid, name) },
-                            onRunGuidedForceStop = { viewModel.runGuidedForceStop() }
+                            onRunGuidedForceStop = { viewModel.runGuidedForceStop() },
+                            onToggleFrozen = { viewModel.toggleAppFrozen(it) },
+                            onToggleBackgroundWakeup = { viewModel.toggleAppBackgroundWakeupRestricted(it) },
+                            onShareAppApk = { viewModel.shareAppApk(it) }
                         )
 
                         MainTab.GAMES -> GamesScreen(
@@ -562,13 +566,20 @@ private fun SystemPulseAppShell(
                             onBoostCpuSpeedNow = { viewModel.boostCpuSpeedNow() },
                             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onToggleFastAnimations = { viewModel.toggleFastSystemAnimations() },
-                            onRunSmartBoost = { viewModel.runSmartBoost(clearCache = true) }
+                            onRunSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
+                            onRunDiskBenchmark = { viewModel.runDiskSpeedBenchmark() },
+                            onSelectSystemRefreshRate = { viewModel.setSystemRefreshRateHz(it) },
+                            onSelectAnimationScale = { viewModel.setSystemAnimationScale(it) }
                         )
 
                         MainTab.CLEANER -> CleanerScreen(
                             uiState = uiState,
                             onRunScan = { viewModel.runCleanerScan() },
-                            onExecuteClean = { cache, ram, saf -> viewModel.executeClean(cache, ram, saf) },
+                            onExecuteSelectedClean = { viewModel.executeSelectedClean() },
+                            onToggleCategorySelection = { viewModel.toggleJunkCategorySelection(it) },
+                            onToggleCategoryExpanded = { viewModel.toggleJunkCategoryExpanded(it) },
+                            onToggleItemSelection = { viewModel.toggleJunkItemSelection(it) },
+                            onApplySelectionPreset = { viewModel.applyJunkSelectionPreset(it) },
                             onRunGuidedCacheClean = { viewModel.runGuidedCacheClean() },
                             onRequestShizuku = { viewModel.requestShizukuPermission() },
                             onScanUserFolder = { uri -> viewModel.scanUserFolder(uri) },

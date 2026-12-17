@@ -139,7 +139,8 @@ class ThermalMonitorService : Service() {
                             apps = cachedApps,
                             protectedSet = effectiveProtected,
                             restrictedSet = rest,
-                            clearOwnCache = false
+                            clearOwnCache = false,
+                            activeForegroundPackage = fgPkg
                         )
                     }
                 }

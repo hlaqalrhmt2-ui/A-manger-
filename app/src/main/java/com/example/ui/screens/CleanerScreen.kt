@@ -17,6 +17,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,22 +33,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderDelete
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,11 +66,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,12 +80,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.JunkCategoryGroup
+import com.example.data.JunkCategoryType
+import com.example.data.JunkScanItem
 import com.example.ui.components.AppIconImage
 import com.example.ui.formatBytes
 import com.example.ui.formatPercent
+import com.example.ui.localization.appText
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricLarge
 import com.example.ui.theme.MonoMetricMedium
@@ -88,7 +104,11 @@ import kotlin.math.roundToInt
 fun CleanerScreen(
     uiState: SystemPulseUiState,
     onRunScan: () -> Unit,
-    onExecuteClean: (cleanOwnCache: Boolean, trimRam: Boolean, cleanSafJunk: Boolean) -> Unit,
+    onExecuteSelectedClean: () -> Unit,
+    onToggleCategorySelection: (JunkCategoryType) -> Unit,
+    onToggleCategoryExpanded: (JunkCategoryType) -> Unit,
+    onToggleItemSelection: (String) -> Unit,
+    onApplySelectionPreset: (String) -> Unit,
     onRunGuidedCacheClean: () -> Unit,
     onRequestShizuku: () -> Unit,
     onScanUserFolder: (Uri) -> Unit,
@@ -103,10 +123,6 @@ fun CleanerScreen(
     val priv = uiState.privilegeStatus
     val hasDeepShell = priv.isRootGranted || (priv.isShizukuBinderAlive && priv.isShizukuPermissionGranted)
 
-    var checkCache by remember { mutableStateOf(true) }
-    var checkRam by remember { mutableStateOf(true) }
-    var checkSaf by remember { mutableStateOf(true) }
-
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -115,9 +131,6 @@ fun CleanerScreen(
         }
     }
 
-    val safJunkTotal = remember(scan.safJunkFiles) { scan.safJunkFiles.sumOf { it.sizeBytes } }
-    val immediateCleanableBytes = scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes +
-        safJunkTotal + if (hasDeepShell) scan.externalAppCacheBytes else 0L
     val isBusy = scan.isScanning || scan.isCleaning
 
     LazyColumn(
@@ -131,13 +144,16 @@ fun CleanerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "منظف المهملات والتخزين",
+                        text = appText("الفحص العميق وتنظيف المهملات", "Deep Junk & Cache Cleaner"),
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Text(
-                        text = "فحص الملفات المؤقتة، المخلفات، وتحرير الذاكرة",
+                        text = appText(
+                            "فحص مصنّف مع اختيار يدوي لكل فئة أو ملف آمن",
+                            "Categorized scan with manual checkbox control per item"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = tc.mutedText
                     )
@@ -147,7 +163,7 @@ fun CleanerScreen(
                     enabled = !isBusy,
                     modifier = Modifier.testTag("rescan_storage_button")
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "إعادة الفحص")
+                    Icon(Icons.Rounded.Refresh, contentDescription = appText("إعادة الفحص العميق", "Rescan storage"))
                 }
             }
         }
@@ -160,7 +176,8 @@ fun CleanerScreen(
                 isCleaning = scan.isCleaning,
                 progress = scan.cleanProgress,
                 phaseLabel = scan.scanPhaseLabel,
-                cleanableBytes = immediateCleanableBytes + scan.reclaimableRamBytes,
+                selectedBytes = scan.totalSelectedBytes,
+                totalFoundBytes = scan.totalFoundBytes,
                 storagePercent = t.storagePercent,
                 storageUsedBytes = t.storageUsedBytes,
                 storageTotalBytes = t.storageTotalBytes,
@@ -172,7 +189,7 @@ fun CleanerScreen(
             )
         }
 
-        // Cleanable Categories Card
+        // Manual Preset + Clean CTA + Folder Picker Bar
         item {
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -182,61 +199,79 @@ fun CleanerScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("عناصر التنظيف المكتشفة", style = MaterialTheme.typography.titleMedium)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appText("خيارات التحديد والتنظيف اليدوي", "Manual Selection & Cleanup"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = appText(
+                                    "المحدد: ${scan.totalSelectedItems} عنصر • ${formatBytes(scan.totalSelectedBytes)}",
+                                    "Selected: ${scan.totalSelectedItems} items • ${formatBytes(scan.totalSelectedBytes)}"
+                                ),
+                                style = MonoMetricSmall,
+                                color = tc.ramAccent
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (hasDeepShell) tc.ramAccent.copy(alpha = 0.16f) else tc.batteryAccent.copy(alpha = 0.15f)
                         ) {
                             Text(
-                                text = if (hasDeepShell) "تنظيف عميق (${priv.activeTier.badge})"
-                                else if (t.isLowRamDevice) "وضع أندرويد جو الخفيف"
-                                else "الوضع الآمن للنظام",
+                                text = if (hasDeepShell) "${priv.activeTier.badge} OK"
+                                else if (t.isLowRamDevice) "Android Go"
+                                else appText("الوضع الآمن", "Safe Mode"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasDeepShell) tc.ramAccent else tc.batteryAccent,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
 
-                    CleanableItemRow(
-                        icon = Icons.Rounded.DeleteSweep,
-                        title = if (hasDeepShell) "كاش النظام وجميع التطبيقات (حذف شامل)"
-                        else "ذاكرة الكاش والملفات المؤقتة للنظام",
-                        sizeText = formatBytes(
-                            scan.ownCacheBytes + scan.codeCacheBytes + scan.tempFilesBytes +
-                                if (hasDeepShell) scan.externalAppCacheBytes else 0L
-                        ),
-                        checked = checkCache,
-                        accent = tc.storageAccent,
-                        onCheckedChange = { checkCache = it }
-                    )
-                    HorizontalDivider(color = tc.cardBorder)
-                    CleanableItemRow(
-                        icon = Icons.Rounded.Memory,
-                        title = if (hasDeepShell) "إيقاف إجباري حقيقي وخفض الرام" else "تحرير وخفض الذاكرة العشوائية (RAM)",
-                        sizeText = formatPercent(t.ramPercent),
-                        checked = checkRam,
-                        accent = tc.ramAccent,
-                        onCheckedChange = { checkRam = it }
-                    )
-                    Column(
+                    // Selection presets
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onApplySelectionPreset("SAFE") },
+                            label = { Text(appText("تحديد الآمن فقط", "Safe Only")) },
+                            modifier = Modifier.testTag("preset_safe_button")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { onApplySelectionPreset("ALL") },
+                            label = { Text(appText("تحديد الكل", "Select All")) },
+                            modifier = Modifier.testTag("preset_all_button")
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { onApplySelectionPreset("NONE") },
+                            label = { Text(appText("إلغاء التحديد", "Clear All")) },
+                            modifier = Modifier.testTag("preset_none_button")
+                        )
+                    }
+
+                    // RAM quick gauge inside Cleaner
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         LinearProgressIndicator(
                             progress = { (t.ramPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(8.dp)
+                                .height(7.dp)
                                 .clip(RoundedCornerShape(4.dp)),
                             color = if (t.ramPercent >= 82f) tc.dangerAccent else tc.ramAccent,
                             trackColor = tc.gridLine
@@ -246,34 +281,24 @@ fun CleanerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "المستخدم الآن: ${formatBytes(t.ramUsedBytes)} / ${formatBytes(t.ramTotalBytes)}",
+                                text = appText(
+                                    "الرام: ${formatBytes(t.ramUsedBytes)} / ${formatBytes(t.ramTotalBytes)}",
+                                    "RAM: ${formatBytes(t.ramUsedBytes)} / ${formatBytes(t.ramTotalBytes)}"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tc.mutedText
                             )
                             Text(
-                                text = "المتاح: ${formatBytes(t.ramAvailableBytes)}",
+                                text = appText("متاح ${formatBytes(t.ramAvailableBytes)}", "Free ${formatBytes(t.ramAvailableBytes)}"),
                                 style = MonoMetricSmall,
                                 color = tc.ramAccent
                             )
                         }
                     }
 
-                    if (scan.safJunkFiles.isNotEmpty()) {
-                        HorizontalDivider(color = tc.cardBorder)
-                        CleanableItemRow(
-                            icon = Icons.Rounded.FolderOpen,
-                            title = "مخلفات (${scan.safFolderLabel ?: ""}) • ${scan.safJunkFiles.size} ملف (.apk/.tmp/.log)",
-                            sizeText = formatBytes(safJunkTotal),
-                            checked = checkSaf,
-                            accent = tc.batteryAccent,
-                            onCheckedChange = { checkSaf = it }
-                        )
-                    }
-
-                    Spacer(Modifier.height(4.dp))
                     Button(
-                        onClick = { onExecuteClean(checkCache, checkRam, checkSaf) },
-                        enabled = !isBusy && (checkCache || checkRam || (checkSaf && scan.safJunkFiles.isNotEmpty())),
+                        onClick = onExecuteSelectedClean,
+                        enabled = !isBusy && scan.totalSelectedItems > 0,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -291,17 +316,21 @@ fun CleanerScreen(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(if (scan.isCleaning) "جاري تنظيف المهملات..." else "جاري الفحص العميق...")
+                            Text(if (scan.isCleaning) appText("جاري تنظيف المحدد...", "Cleaning selected...") else appText("جاري الفحص العميق...", "Scanning..."))
                         } else {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (hasDeepShell) "تنظيف عميق حقيقي الآن" else "تنظيف المهملات وتحرير المساحة الآن"
+                                text = appText(
+                                    "تنظيف المحدد الآن (${formatBytes(scan.totalSelectedBytes)})",
+                                    "Clean Selected (${formatBytes(scan.totalSelectedBytes)})"
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    // Guided Cache Stepper for Non-Root devices without Accessibility triggers
                     if (!hasDeepShell && scan.heavyCacheApps.isNotEmpty()) {
                         OutlinedButton(
                             onClick = onRunGuidedCacheClean,
@@ -314,7 +343,10 @@ fun CleanerScreen(
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp), tint = tc.cpuAccent)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "تنظيف سريع لكاش ${scan.heavyCacheApps.size} تطبيق (${formatBytes(scan.externalAppCacheBytes)})",
+                                text = appText(
+                                    "تنظيف سريع لكاش ${scan.heavyCacheApps.size} تطبيق (${formatBytes(scan.externalAppCacheBytes)})",
+                                    "Guided cache clean (${scan.heavyCacheApps.size} apps)"
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -330,30 +362,35 @@ fun CleanerScreen(
                             enabled = !isBusy,
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("scan_folder_saf_button")
                         ) {
                             Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("فحص Downloads / مجلد", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(appText("فحص مجلد / Downloads", "Scan Folder (SAF)"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (!hasDeepShell) {
                             OutlinedButton(
                                 onClick = onRequestShizuku,
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
                             ) {
                                 Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("ربط Shizuku", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(appText("ربط Shizuku", "Connect Shizuku"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         } else {
                             OutlinedButton(
                                 onClick = onOpenSystemStorage,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
                             ) {
                                 Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("تخزين النظام", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(appText("تخزين النظام", "System Storage"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -361,10 +398,63 @@ fun CleanerScreen(
             }
         }
 
+        // Categorized Junk Groups Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = appText("الفئات المصنّفة (${scan.categories.size})", "Junk Categories (${scan.categories.size})"),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (scan.safFolderLabel != null) {
+                    Text(
+                        text = "SAF: ${scan.safFolderLabel}",
+                        style = MonoMetricSmall,
+                        color = tc.cpuAccent
+                    )
+                }
+            }
+        }
+
+        if (scan.categories.isEmpty()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, tc.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = appText(
+                            "اضغط زر التحديث بالأعلى أو افحص مجلد Downloads للبحث عن المخلفات والملفات المؤقتة.",
+                            "Tap Rescan above or pick Downloads via SAF to detect junk categories."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tc.mutedText,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(scan.categories, key = { "cat_${it.type.name}" }) { group ->
+                JunkCategoryCard(
+                    group = group,
+                    isBusy = isBusy,
+                    onToggleCategory = { onToggleCategorySelection(group.type) },
+                    onToggleExpand = { onToggleCategoryExpanded(group.type) },
+                    onToggleItem = onToggleItemSelection,
+                    onOpenAppSystemInfo = onOpenAppSystemInfo
+                )
+            }
+        }
+
         // Heavy Cache Apps Section
         item {
             Text(
-                text = "التطبيقات ذات الذاكرة المؤقتة الكبيرة",
+                text = appText("التطبيقات ذات الذاكرة المؤقتة الكبيرة", "Heavy Cache Applications"),
                 style = MaterialTheme.typography.titleMedium
             )
         }
@@ -383,15 +473,21 @@ fun CleanerScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("اكتشف التطبيقات التي تستهلك الجيجابايت", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "امنح صلاحية «الوصول لبيانات الاستخدام» لعرض حجم الكاش الفعلي وأكبر التطبيقات حجماً.",
+                                text = appText("اكتشف التطبيقات التي تستهلك الجيجابايت", "Inspect Per-App Cache Usage"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = appText(
+                                    "امنح صلاحية «الوصول لبيانات الاستخدام» لعرض حجم الكاش الفعلي وأكبر التطبيقات حجماً.",
+                                    "Grant Usage Access to view exact per-app cache sizes."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
                         }
                         TextButton(onClick = onOpenUsageSettings) {
-                            Text("تفعيل")
+                            Text(appText("تفعيل", "Grant"))
                         }
                     }
                 }
@@ -406,7 +502,7 @@ fun CleanerScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "ممتاز! لا توجد تطبيقات بملفات كاش ضخمة حالياً.",
+                            text = appText("ممتاز! لا توجد تطبيقات بملفات كاش ضخمة حالياً.", "Great! No heavy-cache apps detected."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = tc.ramAccent,
                             modifier = Modifier.padding(18.dp)
@@ -438,14 +534,17 @@ fun CleanerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "كاش: ${formatBytes(app.cacheBytes)} • اضغط لمسح التخزين المؤقت",
+                                    text = appText(
+                                        "كاش: ${formatBytes(app.cacheBytes)} • اضغط لمسح التخزين المؤقت",
+                                        "Cache: ${formatBytes(app.cacheBytes)} • Tap to clear"
+                                    ),
                                     style = MonoMetricSmall,
                                     color = tc.storageAccent
                                 )
                             }
                             Icon(
                                 imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "فتح إعدادات التخزين",
+                                contentDescription = appText("فتح إعدادات التخزين", "Open storage settings"),
                                 tint = tc.mutedText,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -457,7 +556,7 @@ fun CleanerScreen(
             if (scan.largeApps.isNotEmpty()) {
                 item {
                     Text(
-                        text = "أكبر التطبيقات استهلاكاً للمساحة",
+                        text = appText("أكبر التطبيقات استهلاكاً للمساحة", "Largest Installed Apps"),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(top = 4.dp)
                     )
@@ -486,14 +585,17 @@ fun CleanerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "الإجمالي: ${formatBytes(app.appBytes + app.dataBytes)}",
+                                    text = appText(
+                                        "الإجمالي: ${formatBytes(app.appBytes + app.dataBytes)}",
+                                        "Total: ${formatBytes(app.appBytes + app.dataBytes)}"
+                                    ),
                                     style = MonoMetricSmall,
                                     color = tc.cpuAccent
                                 )
                             }
                             Icon(
                                 imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = "إدارة التطبيق",
+                                contentDescription = appText("إدارة التطبيق", "Manage app"),
                                 tint = tc.mutedText,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -506,13 +608,215 @@ fun CleanerScreen(
 }
 
 @Composable
+private fun JunkCategoryCard(
+    group: JunkCategoryGroup,
+    isBusy: Boolean,
+    onToggleCategory: () -> Unit,
+    onToggleExpand: () -> Unit,
+    onToggleItem: (String) -> Unit,
+    onOpenAppSystemInfo: (String) -> Unit
+) {
+    val tc = LocalTelemetryColors.current
+    val accent = when (group.type) {
+        JunkCategoryType.APP_PRIVATE_CACHE,
+        JunkCategoryType.RAM_BACKGROUND -> tc.ramAccent
+        JunkCategoryType.INSTALLED_APP_CACHES -> tc.storageAccent
+        JunkCategoryType.THUMBNAIL_CACHES -> tc.cpuAccent
+        JunkCategoryType.TEMP_AND_LOGS,
+        JunkCategoryType.RESIDUAL_AND_EMPTY -> tc.cpuAccent
+        JunkCategoryType.OBSOLETE_APKS -> tc.batteryAccent
+    }
+    val icon: ImageVector = when (group.type) {
+        JunkCategoryType.APP_PRIVATE_CACHE -> Icons.Rounded.DeleteSweep
+        JunkCategoryType.INSTALLED_APP_CACHES -> Icons.Rounded.Apps
+        JunkCategoryType.THUMBNAIL_CACHES -> Icons.Rounded.PhotoLibrary
+        JunkCategoryType.TEMP_AND_LOGS -> Icons.Rounded.Description
+        JunkCategoryType.OBSOLETE_APKS -> Icons.Rounded.Android
+        JunkCategoryType.RESIDUAL_AND_EMPTY -> Icons.Rounded.FolderDelete
+        JunkCategoryType.RAM_BACKGROUND -> Icons.Rounded.Memory
+    }
+    val triState = when {
+        group.isAllSelected -> ToggleableState.On
+        group.isPartiallySelected -> ToggleableState.Indeterminate
+        else -> ToggleableState.Off
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (group.selectedCount > 0) 1.2.dp else 1.dp,
+            color = if (group.selectedCount > 0) accent.copy(alpha = 0.55f) else tc.cardBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("junk_category_card_${group.type.name.lowercase()}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isBusy) { onToggleExpand() }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TriStateCheckbox(
+                    state = triState,
+                    onClick = if (!isBusy) onToggleCategory else null,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("cat_check_${group.type.name.lowercase()}")
+                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = appText(group.type.titleAr, group.type.titleEn),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = (if (group.type.isSafeDefault) tc.ramAccent else tc.batteryAccent).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (group.type.isSafeDefault) appText("آمن تماماً", "Safe") else appText("مراجعة يدوية", "Review"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (group.type.isSafeDefault) tc.ramAccent else tc.batteryAccent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${group.selectedCount}/${group.items.size} • ${formatBytes(group.selectedBytes)} / ${formatBytes(group.totalBytes)}",
+                        style = MonoMetricSmall,
+                        color = accent
+                    )
+                }
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.testTag("cat_expand_${group.type.name.lowercase()}")
+                ) {
+                    Icon(
+                        imageVector = if (group.isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (group.isExpanded) appText("طي الفئة", "Collapse") else appText("توسيع الفئة", "Expand")
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = group.isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HorizontalDivider(color = tc.cardBorder)
+                    group.items.forEach { item ->
+                        JunkItemRow(
+                            item = item,
+                            accent = accent,
+                            enabled = !isBusy,
+                            onToggle = { onToggleItem(item.id) },
+                            onOpenApp = item.packageName?.takeIf { !item.isPrivilegedCacheTrim && item.shellPath == null }?.let { pkg ->
+                                { onOpenAppSystemInfo(pkg) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JunkItemRow(
+    item: JunkScanItem,
+    accent: Color,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    onOpenApp: (() -> Unit)?
+) {
+    val tc = LocalTelemetryColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled) {
+                if (onOpenApp != null && !item.isSelected) {
+                    onOpenApp()
+                } else {
+                    onToggle()
+                }
+            }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Checkbox(
+            checked = item.isSelected,
+            onCheckedChange = if (enabled) { _ -> onToggle() } else null,
+            modifier = Modifier.minimumInteractiveComponentSize()
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (item.subtitle.isNotBlank()) {
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tc.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Text(
+            text = formatBytes(item.sizeBytes),
+            style = MonoMetricSmall,
+            color = if (item.isSelected) accent else tc.mutedText
+        )
+        if (onOpenApp != null) {
+            IconButton(onClick = onOpenApp) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInNew,
+                    contentDescription = appText("إعدادات التطبيق", "App settings"),
+                    tint = tc.mutedText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun JunkScannerHeroCard(
     isBusy: Boolean,
     isScanning: Boolean,
     isCleaning: Boolean,
     progress: Float,
     phaseLabel: String,
-    cleanableBytes: Long,
+    selectedBytes: Long,
+    totalFoundBytes: Long,
     storagePercent: Float,
     storageUsedBytes: Long,
     storageTotalBytes: Long,
@@ -625,7 +929,7 @@ private fun JunkScannerHeroCard(
                                 )
                             }
                             Text(
-                                text = if (isBusy) "قيد التنفيذ" else "التخزين",
+                                text = if (isBusy) appText("قيد التنفيذ", "Working") else appText("التخزين", "Storage"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tc.mutedText
                             )
@@ -638,29 +942,34 @@ private fun JunkScannerHeroCard(
                     ) {
                         Text(
                             text = when {
-                                isCleaning -> "جاري تنظيف المهملات..."
-                                isScanning -> "جاري فحص الجهاز..."
-                                showCelebration -> "تم تحرير المساحة بنجاح!"
-                                else -> "جاهز لتنظيف الجهاز"
+                                isCleaning -> appText("جاري تنظيف المحدد...", "Cleaning Selected...")
+                                isScanning -> appText("جاري الفحص المصنّف...", "Deep Scanning...")
+                                showCelebration -> appText("تم تحرير المساحة بنجاح!", "Space Freed Successfully!")
+                                else -> appText("جاهز للتنظيف الانتقائي", "Ready for Selective Clean")
                             },
                             style = MaterialTheme.typography.titleLarge,
                             color = if (showCelebration) tc.ramAccent else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (isBusy && phaseLabel.isNotBlank()) phaseLabel
-                            else "${formatBytes(storageUsedBytes)} مستخدم من ${formatBytes(storageTotalBytes)}",
+                            else appText(
+                                "${formatBytes(storageUsedBytes)} مستخدم من ${formatBytes(storageTotalBytes)} • متاح ${formatBytes(storageFreeBytes)}",
+                                "${formatBytes(storageUsedBytes)} / ${formatBytes(storageTotalBytes)} • Free ${formatBytes(storageFreeBytes)}"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
                         Text(
-                            text = "قابل للتحرير: ~${formatBytes(cleanableBytes)} • متاح: ${formatBytes(storageFreeBytes)}",
+                            text = appText(
+                                "محدد: ${formatBytes(selectedBytes)} • مكتشف: ~${formatBytes(totalFoundBytes)}",
+                                "Selected: ${formatBytes(selectedBytes)} • Found: ~${formatBytes(totalFoundBytes)}"
+                            ),
                             style = MonoMetricSmall,
                             color = tc.ramAccent
                         )
                     }
                 }
 
-                // Smooth animated progress bar
                 LinearProgressIndicator(
                     progress = { animatedProgress },
                     modifier = Modifier
@@ -672,7 +981,6 @@ private fun JunkScannerHeroCard(
                     trackColor = tc.gridLine
                 )
 
-                // Celebratory Freed Space Card
                 AnimatedVisibility(
                     visible = showCelebration,
                     enter = fadeIn(tween(300)) + scaleIn(initialScale = 0.94f)
@@ -699,12 +1007,18 @@ private fun JunkScannerHeroCard(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "تم تحرير ${if (totalReclaimed > 0L) formatBytes(totalReclaimed) else "$lastTrimmedCount عمليات"}",
+                                    text = appText(
+                                        "تم تحرير ${if (totalReclaimed > 0L) formatBytes(totalReclaimed) else "$lastTrimmedCount عمليات"}",
+                                        "Reclaimed ${if (totalReclaimed > 0L) formatBytes(totalReclaimed) else "$lastTrimmedCount processes"}"
+                                    ),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = tc.ramAccent
                                 )
                                 Text(
-                                    text = "ملفات مؤقتة: ${formatBytes(lastCleanedBytes)} • رام محرّر: ${formatBytes(lastFreedRamBytes)} • $lastTrimmedCount عملية",
+                                    text = appText(
+                                        "ملفات مؤقتة: ${formatBytes(lastCleanedBytes)} • رام: ${formatBytes(lastFreedRamBytes)} • $lastTrimmedCount عملية",
+                                        "Temp: ${formatBytes(lastCleanedBytes)} • RAM: ${formatBytes(lastFreedRamBytes)} • $lastTrimmedCount proc"
+                                    ),
                                     style = MonoMetricSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -719,36 +1033,5 @@ private fun JunkScannerHeroCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CleanableItemRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    sizeText: String,
-    checked: Boolean,
-    accent: Color,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = sizeText,
-            style = MonoMetricSmall,
-            color = accent
-        )
     }
 }
