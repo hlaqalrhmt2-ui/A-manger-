@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
@@ -46,18 +49,24 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPasteGo
+import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Minimize
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.TouchApp
@@ -80,16 +89,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.AntiLagConfig
+import com.example.data.BuiltInAdbState
 import com.example.data.FpsLiveStats
 import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
@@ -436,9 +451,11 @@ fun FloatingHudOverlayContent(
                         shape = RoundedCornerShape(10.dp),
                         color = tc.ramAccent.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
                             Text("إطار ${fpsStats.maxSupportedHz}Hz", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(graphicsConfig.frameGenLevel.badge, style = MonoMetricSmall, color = tc.ramAccent)
                         }
@@ -449,9 +466,11 @@ fun FloatingHudOverlayContent(
                         shape = RoundedCornerShape(10.dp),
                         color = tc.cpuAccent.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
                             Text("الدقة ${graphicsConfig.renderScalePercent}%", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(graphicsConfig.upscaleTech.badge, style = MonoMetricSmall, color = tc.cpuAccent)
                         }
@@ -462,9 +481,11 @@ fun FloatingHudOverlayContent(
                         shape = RoundedCornerShape(10.dp),
                         color = tc.batteryAccent.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.4f)),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
                             Text("حالة الجهاز", style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
                             Text(
                                 text = if (antiLagConfig.persistentBackground) "مستمر" else "فتح",
@@ -571,7 +592,9 @@ fun FloatingHudOverlayContent(
                                 onClick = { onLaunchMiniApp(app) },
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.width(56.dp)
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .width(56.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
@@ -732,6 +755,7 @@ fun SideMiniToolsDockOverlay(
     allUserApps: List<ManagedAppInfo>,
     pinnedPackages: Set<String>,
     pendingPopupApp: ManagedAppInfo? = null,
+    hasClipboardUrl: Boolean = false,
     onExpandedChanged: (Boolean) -> Unit = {},
     onDragY: (Float) -> Unit,
     onFreeDrag: (Float, Float) -> Unit = { _, dy -> onDragY(dy) },
@@ -748,22 +772,32 @@ fun SideMiniToolsDockOverlay(
     onEnableFreeformNow: () -> Unit = {},
     onDismissPendingPopup: () -> Unit = {},
     onTogglePinApp: (String) -> Unit,
-    onOpenDeviceStatusPopup: () -> Unit
+    onOpenDeviceStatusPopup: () -> Unit,
+    onQuickDownloadClipboard: () -> Unit = {},
+    onLaunchCurrentSplitScreen: () -> Unit = {},
+    onOpenAdbQuickPair: () -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     var expanded by remember { mutableStateOf(false) }
     var customizingApps by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     val accent = if (foregroundKind == ForegroundKind.GAME) tc.ramAccent else Color(0xFF3DDC84)
 
     LaunchedEffect(expanded) {
         onExpandedChanged(expanded)
     }
 
+    LaunchedEffect(pendingPopupApp) {
+        if (pendingPopupApp != null) {
+            selectedTab = 1
+        }
+    }
+
     val semiCircleHandle: @Composable () -> Unit = {
         val handleShape = if (isAnchoredOnStart) {
-            RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 28.dp, bottomEnd = 28.dp)
+            RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 32.dp, bottomEnd = 32.dp)
         } else {
-            RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp, topEnd = 2.dp, bottomEnd = 2.dp)
+            RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp, topEnd = 2.dp, bottomEnd = 2.dp)
         }
         val handleAlign = if (isAnchoredOnStart) Alignment.CenterStart else Alignment.CenterEnd
 
@@ -771,7 +805,7 @@ fun SideMiniToolsDockOverlay(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .width(48.dp)
-                .height(64.dp)
+                .height(68.dp)
                 .pointerInput(expanded) {
                     detectDragGestures(
                         onDragEnd = {
@@ -802,14 +836,40 @@ fun SideMiniToolsDockOverlay(
         ) {
             Surface(
                 shape = handleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = if (expanded) 0.96f else 0.88f),
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.92f)),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = if (expanded) 0.97f else 0.90f),
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.95f)),
                 modifier = Modifier
-                    .width(26.dp)
-                    .height(52.dp)
+                    .width(28.dp)
+                    .height(58.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = 0.24f),
+                                    Color.Transparent,
+                                    accent.copy(alpha = 0.14f)
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val arcPad = 3.dp.toPx()
+                        val startAngle = if (isAnchoredOnStart) -75f else 105f
+                        drawArc(
+                            color = accent.copy(alpha = 0.65f),
+                            startAngle = startAngle,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(arcPad, arcPad),
+                            size = Size(size.width - arcPad * 2, size.height - arcPad * 2),
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -838,16 +898,23 @@ fun SideMiniToolsDockOverlay(
         }
         AnimatedVisibility(visible = expanded) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                border = BorderStroke(1.3.dp, accent.copy(alpha = 0.72f)),
-                shadowElevation = 10.dp,
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                border = BorderStroke(1.4.dp, accent.copy(alpha = 0.78f)),
+                shadowElevation = 14.dp,
                 modifier = Modifier
                     .padding(horizontal = 6.dp)
-                    .width(264.dp)
+                    .width(292.dp)
+                    .testTag("side_command_drawer")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(accent.copy(alpha = 0.10f), Color.Transparent)
+                            )
+                        )
+                        .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     // Drawer Header
@@ -858,36 +925,55 @@ fun SideMiniToolsDockOverlay(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(7.dp),
-                                color = Color.White,
-                                modifier = Modifier.size(22.dp)
+                                shape = RoundedCornerShape(8.dp),
+                                color = accent.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                                modifier = Modifier.size(26.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = "A",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF3DDC84)
+                                        color = accent
                                     )
                                 }
                             }
-                            Text(
-                                text = if (customizingApps) "تخصيص التطبيقات" else "شريط النوافذ السريع",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = accent
-                            )
+                            Column {
+                                Text(
+                                    text = if (customizingApps) {
+                                        appText("تخصيص التطبيقات", "Customize Apps")
+                                    } else {
+                                        appText("مركز النوافذ السريع", "Command Dock")
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "RAM $ramPercentText • $renderBadge",
+                                    style = MonoMetricSmall,
+                                    color = tc.mutedText,
+                                    maxLines = 1
+                                )
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                             IconButton(
-                                onClick = { customizingApps = !customizingApps }
+                                onClick = {
+                                    customizingApps = !customizingApps
+                                    selectedTab = 1
+                                }
                             ) {
                                 Icon(
                                     imageVector = if (customizingApps) Icons.Rounded.CheckCircle else Icons.Rounded.Edit,
-                                    contentDescription = "تخصيص التطبيقات",
+                                    contentDescription = appText("تخصيص التطبيقات", "Customize Apps"),
                                     tint = if (customizingApps) tc.ramAccent else tc.cpuAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -895,7 +981,7 @@ fun SideMiniToolsDockOverlay(
                             IconButton(onClick = onTogglePin) {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Rounded.Lock else Icons.Rounded.PushPin,
-                                    contentDescription = "تثبيت",
+                                    contentDescription = appText("تثبيت", "Pin"),
                                     tint = if (isPinned) tc.ramAccent else tc.mutedText,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -906,96 +992,52 @@ fun SideMiniToolsDockOverlay(
                                     expanded = false
                                 }
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "طي", modifier = Modifier.size(17.dp))
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = appText("إغلاق", "Close"),
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
 
-                    // Inline Freeform Fallback Card so clicking an app never kicks user fullscreen unintentionally
-                    if (pendingPopupApp != null) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = tc.batteryAccent.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(9.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    AppIconImage(drawable = pendingPopupApp.icon, contentDescription = pendingPopupApp.appName, size = 22.dp)
-                                    Text(
-                                        text = "النظام حظر النافذة الحرة لـ ${pendingPopupApp.appName}:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 2
-                                    )
-                                    IconButton(onClick = onDismissPendingPopup) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Surface(
-                                        onClick = { onLaunchPendingSplit(pendingPopupApp) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = accent,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = "شاشة منقسمة",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = onEnableFreeformNow,
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = tc.cpuAccent.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = "تفعيل Freeform",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tc.cpuAccent,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            expanded = false
-                                            onLaunchPendingFullscreen(pendingPopupApp)
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.weight(0.75f)
-                                    ) {
-                                        Text(
-                                            text = "فتح",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    // 3-Tab Switcher
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DockTabPill(
+                            label = appText("سريع", "Quick"),
+                            selected = selectedTab == 0 && !customizingApps,
+                            accent = accent,
+                            onClick = {
+                                customizingApps = false
+                                selectedTab = 0
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DockTabPill(
+                            label = appText("تطبيقات وتقسيم", "Apps/Split"),
+                            selected = selectedTab == 1 || customizingApps,
+                            accent = tc.cpuAccent,
+                            onClick = { selectedTab = 1 },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DockTabPill(
+                            label = appText("نوافذ و IDM", "IDM/ADB"),
+                            selected = selectedTab == 2 && !customizingApps,
+                            accent = tc.batteryAccent,
+                            onClick = {
+                                customizingApps = false
+                                selectedTab = 2
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     if (customizingApps) {
                         Text(
-                            text = "اختر التطبيقات التي تريد تشغيلها من الشريط (حتى 12):",
+                            text = appText("اختر التطبيقات التي تريد تشغيلها من الشريط (حتى 12):", "Select pinned drawer apps (up to 12):"),
                             style = MaterialTheme.typography.labelSmall,
                             color = tc.mutedText
                         )
@@ -1011,12 +1053,13 @@ fun SideMiniToolsDockOverlay(
                                     onClick = { onTogglePinApp(app.packageName) },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (picked) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                    border = BorderStroke(1.dp, if (picked) accent else tc.cardBorder)
+                                    border = BorderStroke(1.dp, if (picked) accent else tc.cardBorder),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
@@ -1032,167 +1075,341 @@ fun SideMiniToolsDockOverlay(
                                             imageVector = if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                             contentDescription = null,
                                             tint = if (picked) accent else tc.mutedText,
-                                            modifier = Modifier.size(17.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
                             }
                         }
                     } else {
-                        // Real Installed App Launcher Grid (ZERO websites)
-                        if (quickApps.isEmpty()) {
-                            Surface(
-                                onClick = { customizingApps = true },
-                                shape = RoundedCornerShape(12.dp),
-                                color = accent.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                        when (selectedTab) {
+                            0 -> {
+                                // Tab 0: Quick Boost, Cool, FPS HUD, Touch-Through, Device Status
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("اضغط لإضافة تطبيقاتك المفضلة", style = MaterialTheme.typography.labelMedium, color = accent)
+                                    DockActionTile(
+                                        icon = Icons.Rounded.CleaningServices,
+                                        label = appText("رام $ramPercentText", "RAM $ramPercentText"),
+                                        accent = tc.ramAccent,
+                                        onClick = onBoostRam,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DockActionTile(
+                                        icon = Icons.Rounded.AcUnit,
+                                        label = appText("تبريد", "Cool"),
+                                        accent = tc.cpuAccent,
+                                        onClick = onCoolThermal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DockActionTile(
+                                        icon = Icons.Rounded.Speed,
+                                        label = if (fpsOverlayEnabled) "FPS ON" else appText("شريط FPS", "FPS HUD"),
+                                        accent = if (fpsOverlayEnabled) tc.ramAccent else tc.mutedText,
+                                        onClick = onToggleFpsHud,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                            }
-                        } else {
-                            val appRows = quickApps.chunked(3)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                appRows.forEach { rowApps ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DockActionTile(
+                                        icon = Icons.Rounded.MonitorHeart,
+                                        label = appText("الحالة", "Status"),
+                                        accent = tc.cpuAccent,
+                                        onClick = {
+                                            onOpenDeviceStatusPopup()
+                                            expanded = false
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DockActionTile(
+                                        icon = Icons.Rounded.TouchApp,
+                                        label = if (overlayTouchThrough) appText("فك الشبح", "Unlock HUD") else appText("شبح اللمس", "Ghost"),
+                                        accent = if (overlayTouchThrough) tc.batteryAccent else tc.mutedText,
+                                        onClick = onToggleTouchThrough,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DockActionTile(
+                                        icon = Icons.Rounded.Bolt,
+                                        label = renderBadge,
+                                        accent = tc.ramAccent,
+                                        onClick = onCycleRenderScale,
+                                        modifier = Modifier.weight(0.85f)
+                                    )
+                                }
+
+                                if (hasClipboardUrl) {
+                                    Surface(
+                                        onClick = {
+                                            onQuickDownloadClipboard()
+                                            expanded = false
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = tc.ramAccent.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .fillMaxWidth()
                                     ) {
-                                        rowApps.forEach { app ->
-                                            Surface(
-                                                onClick = { onLaunchApp(app) },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                                border = BorderStroke(1.dp, tc.cardBorder),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 30.dp)
-                                                    Text(
-                                                        text = app.appName,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        repeat(3 - rowApps.size) {
-                                            Spacer(Modifier.weight(1f))
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(18.dp))
+                                            Text(
+                                                text = appText("تنزيل الرابط المنسوخ الآن (128x IDM)", "Download Copied URL (128x IDM)"),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = tc.ramAccent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Hardware Quick Tools Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            DockActionTile(
-                                icon = Icons.Rounded.CleaningServices,
-                                label = "رام $ramPercentText",
-                                accent = tc.ramAccent,
-                                onClick = onBoostRam,
-                                modifier = Modifier.weight(1f)
-                            )
-                            DockActionTile(
-                                icon = Icons.Rounded.AcUnit,
-                                label = "تبريد",
-                                accent = tc.cpuAccent,
-                                onClick = onCoolThermal,
-                                modifier = Modifier.weight(1f)
-                            )
-                            DockActionTile(
-                                icon = Icons.Rounded.Speed,
-                                label = if (fpsOverlayEnabled) "FPS" else "تشغيل FPS",
-                                accent = if (fpsOverlayEnabled) tc.ramAccent else tc.mutedText,
-                                onClick = onToggleFpsHud,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                onClick = {
-                                    onOpenDeviceStatusPopup()
-                                    expanded = false
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = tc.cpuAccent.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                            1 -> {
+                                // Tab 1: Apps & Split Screen
+                                Surface(
+                                    onClick = {
+                                        onLaunchCurrentSplitScreen()
+                                        expanded = false
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = tc.cpuAccent.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.MonitorHeart, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("الحالة", style = MaterialTheme.typography.labelSmall, color = tc.cpuAccent, maxLines = 1)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Splitscreen, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = appText("تقسيم شاشة التطبيق الحالي", "Split Current App Window"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tc.cpuAccent
+                                        )
+                                    }
+                                }
+
+                                if (pendingPopupApp != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = tc.batteryAccent.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(9.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                AppIconImage(drawable = pendingPopupApp.icon, contentDescription = pendingPopupApp.appName, size = 22.dp)
+                                                Text(
+                                                    text = appText(
+                                                        "خيارات فتح ${pendingPopupApp.appName}:",
+                                                        "Launch ${pendingPopupApp.appName}:"
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 2
+                                                )
+                                                IconButton(onClick = onDismissPendingPopup) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = appText("إلغاء", "Dismiss"), modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Surface(
+                                                    onClick = { onLaunchPendingSplit(pendingPopupApp) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = accent,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = appText("تقسيم الشاشة", "Split Screen"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        textAlign = TextAlign.Center,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    onClick = onEnableFreeformNow,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = tc.cpuAccent.copy(alpha = 0.18f),
+                                                    border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = appText("تفعيل Freeform", "Freeform"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = tc.cpuAccent,
+                                                        textAlign = TextAlign.Center,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    onClick = {
+                                                        expanded = false
+                                                        onLaunchPendingFullscreen(pendingPopupApp)
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .weight(0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = appText("فتح", "Open"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        textAlign = TextAlign.Center,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (quickApps.isEmpty()) {
+                                    Surface(
+                                        onClick = { customizingApps = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = accent.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(appText("اضغط لإضافة تطبيقاتك المفضلة", "Add favorite apps"), style = MaterialTheme.typography.labelMedium, color = accent)
+                                        }
+                                    }
+                                } else {
+                                    val appRows = quickApps.chunked(3)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        appRows.forEach { rowApps ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                rowApps.forEach { app ->
+                                                    Surface(
+                                                        onClick = { onLaunchApp(app) },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                        border = BorderStroke(1.dp, tc.cardBorder),
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .weight(1f)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            AppIconImage(drawable = app.icon, contentDescription = app.appName, size = 28.dp)
+                                                            Text(
+                                                                text = app.appName,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                repeat(3 - rowApps.size) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            Surface(
-                                onClick = onToggleTouchThrough,
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (overlayTouchThrough) tc.batteryAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, if (overlayTouchThrough) tc.batteryAccent else tc.cardBorder),
-                                modifier = Modifier.weight(1f)
-                            ) {
+                            else -> {
+                                // Tab 2: Floating Windows + IDM Clipboard + Floating ADB Quick Pair
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.TouchApp,
-                                        contentDescription = null,
-                                        tint = if (overlayTouchThrough) tc.batteryAccent else tc.mutedText,
-                                        modifier = Modifier.size(14.dp)
+                                    DockActionTile(
+                                        icon = Icons.Rounded.Download,
+                                        label = appText("تنزيل الحافظة", "IDM 128x"),
+                                        accent = tc.ramAccent,
+                                        onClick = {
+                                            onQuickDownloadClipboard()
+                                            expanded = false
+                                        },
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        text = if (overlayTouchThrough) "فك الشبح" else "شبح اللمس",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (overlayTouchThrough) tc.batteryAccent else tc.mutedText,
-                                        maxLines = 1
+                                    DockActionTile(
+                                        icon = Icons.Rounded.Radar,
+                                        label = appText("شريط ADB", "ADB Pair"),
+                                        accent = tc.cpuAccent,
+                                        onClick = {
+                                            onOpenAdbQuickPair()
+                                            expanded = false
+                                        },
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
-                            }
-
-                            Surface(
-                                onClick = onCycleRenderScale,
-                                shape = RoundedCornerShape(10.dp),
-                                color = tc.ramAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.weight(0.75f)
-                            ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(renderBadge, style = MonoMetricSmall, color = tc.ramAccent, maxLines = 1)
+                                    DockActionTile(
+                                        icon = Icons.Rounded.MonitorHeart,
+                                        label = appText("نافذة الحالة", "Mini HUD"),
+                                        accent = tc.batteryAccent,
+                                        onClick = {
+                                            onOpenDeviceStatusPopup()
+                                            expanded = false
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    DockActionTile(
+                                        icon = Icons.Rounded.Splitscreen,
+                                        label = appText("تقسيم الشاشة", "Split View"),
+                                        accent = accent,
+                                        onClick = {
+                                            onLaunchCurrentSplitScreen()
+                                            expanded = false
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -1203,6 +1420,34 @@ fun SideMiniToolsDockOverlay(
         if (!isAnchoredOnStart) {
             semiCircleHandle()
         }
+    }
+}
+
+@Composable
+private fun DockTabPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, if (selected) accent else LocalTelemetryColors.current.cardBorder),
+        modifier = modifier.minimumInteractiveComponentSize()
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accent else LocalTelemetryColors.current.mutedText,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+        )
     }
 }
 
@@ -1219,15 +1464,282 @@ private fun DockActionTile(
         shape = RoundedCornerShape(10.dp),
         color = accent.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-        modifier = modifier
+        modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(17.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * Floating Quick-Pair ADB Bar designed to hover right on top of Android Developer Options
+ * -> Wireless Debugging -> Pair device with pairing code.
+ * Uses a built-in numeric keypad & clipboard paste so FLAG_NOT_FOCUSABLE stays active and Android
+ * NEVER closes the ephemeral wireless pairing dialog underneath!
+ */
+@Composable
+fun FloatingAdbQuickPairOverlay(
+    adbState: BuiltInAdbState,
+    onDragDelta: (Float, Float) -> Unit,
+    onReadClipboard: () -> String?,
+    onSubmitPair: (String, Int?) -> Unit,
+    onClose: () -> Unit
+) {
+    val tc = LocalTelemetryColors.current
+    var pinCode by remember { mutableStateOf(adbState.autoDetectedCode) }
+    var portText by remember { mutableStateOf((adbState.autoDetectedPort ?: adbState.pairingPort)?.toString().orEmpty()) }
+    var activeField by remember { mutableIntStateOf(0) } // 0 = PIN, 1 = Port
+
+    LaunchedEffect(adbState.autoDetectedCode, adbState.autoDetectedPort, adbState.pairingPort) {
+        if (adbState.autoDetectedCode.length == 6) {
+            pinCode = adbState.autoDetectedCode
+        }
+        val detectedPort = adbState.autoDetectedPort ?: adbState.pairingPort
+        if (detectedPort != null && portText.isBlank()) {
+            portText = detectedPort.toString()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.5.dp, tc.ramAccent.copy(alpha = 0.85f)),
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .widthIn(min = 286.dp, max = 330.dp)
+            .testTag("floating_adb_quick_pair_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(tc.ramAccent.copy(alpha = 0.14f), Color.Transparent)
+                    )
+                )
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.x, dragAmount.y)
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Radar, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(
+                            text = appText("ربط ADB فوق خيارات المطور", "Quick Wireless Pair"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        val livePort = adbState.pairingPort?.let { "mDNS :$it" } ?: appText("فحص المنفذ...", "Scanning port...")
+                        Text(
+                            text = livePort,
+                            style = MonoMetricSmall,
+                            color = if (adbState.pairingPort != null) tc.ramAccent else tc.batteryAccent,
+                            maxLines = 1
+                        )
+                    }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.testTag("floating_adb_close_button")) {
+                    Icon(Icons.Rounded.Close, contentDescription = appText("إغلاق", "Close"), tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Field Selectors: 6-Digit Code & Port
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = { activeField = 0 },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (activeField == 0) tc.ramAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.2.dp, if (activeField == 0) tc.ramAccent else tc.cardBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .weight(1.2f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(appText("رمز 6 أرقام", "6-Digit Code"), style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
+                        Text(
+                            text = pinCode.ifBlank { "------" },
+                            style = MonoMetricMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeField == 0) tc.ramAccent else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { activeField = 1 },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (activeField == 1) tc.cpuAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.2.dp, if (activeField == 1) tc.cpuAccent else tc.cardBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(appText("المنفذ", "Port"), style = MaterialTheme.typography.labelSmall, color = tc.mutedText)
+                        Text(
+                            text = portText.ifBlank { adbState.pairingPort?.toString() ?: "-----" },
+                            style = MonoMetricMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeField == 1) tc.cpuAccent else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Built-in Compact Keypad (0..9 + Backspace + Paste) — works cleanly without IME stealing focus
+            val digitsRow1 = listOf("1", "2", "3", "4", "5", "6")
+            val digitsRow2 = listOf("7", "8", "9", "0")
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    digitsRow1.forEach { d ->
+                        Surface(
+                            onClick = {
+                                if (activeField == 0 && pinCode.length < 6) pinCode += d
+                                else if (activeField == 1 && portText.length < 5) portText += d
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(d, style = MonoMetricMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    digitsRow2.forEach { d ->
+                        Surface(
+                            onClick = {
+                                if (activeField == 0 && pinCode.length < 6) pinCode += d
+                                else if (activeField == 1 && portText.length < 5) portText += d
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(d, style = MonoMetricMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (activeField == 0 && pinCode.isNotEmpty()) pinCode = pinCode.dropLast(1)
+                            else if (activeField == 1 && portText.isNotEmpty()) portText = portText.dropLast(1)
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = tc.dangerAccent.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Backspace, contentDescription = appText("مسح", "Delete"), tint = tc.dangerAccent, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            val clip = onReadClipboard().orEmpty()
+                            val codeMatch = Regex("\\b(\\d{6})\\b").find(clip)?.groupValues?.getOrNull(1)
+                            val portMatch = Regex(""":(\d{4,5})\b""").find(clip)?.groupValues?.getOrNull(1)
+                                ?: Regex("""\b(\d{5})\b""").find(clip)?.groupValues?.getOrNull(1)
+                            if (codeMatch != null) pinCode = codeMatch
+                            if (portMatch != null) portText = portMatch
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = tc.cpuAccent.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ContentPasteGo, contentDescription = appText("لصق", "Paste"), tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            if (adbState.lastStatusMessageAr.isNotBlank()) {
+                Text(
+                    text = appText(adbState.lastStatusMessageAr, adbState.lastStatusMessageEn),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (adbState.isConnected) tc.ramAccent else tc.mutedText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                onClick = { onSubmitPair(pinCode, portText.toIntOrNull()) },
+                shape = RoundedCornerShape(12.dp),
+                color = tc.ramAccent,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("floating_adb_submit_pair_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (adbState.isPairingInProgress || adbState.isConnectingInProgress) {
+                            appText("جاري الاقتران والربط...", "Pairing & Connecting...")
+                        } else {
+                            appText("ربط وتشغيل الآن", "Pair & Connect Now")
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            }
         }
     }
 }
@@ -1235,7 +1747,7 @@ private fun DockActionTile(
 /**
  * Pure Device Status & Active Mode Mini Pop-Up Window (ZERO WebView/Websites):
  * Shows live RAM usage, active performance/game mode chips, CPU/Thermal/FPS/Battery telemetry,
- * and 1-tap Clean RAM + Cool + Mode switchers.
+ * 1-tap Clean RAM + Cool + Mode switchers + Split-Screen & IDM Quick-Download.
  */
 @Composable
 fun FloatingMiniPopupWindowContent(
@@ -1254,7 +1766,9 @@ fun FloatingMiniPopupWindowContent(
     onQuickCool: () -> Unit,
     onSelectGameProfile: (GameModeProfile) -> Unit,
     onToggleMinimize: () -> Unit,
-    onClosePopup: () -> Unit
+    onClosePopup: () -> Unit,
+    onLaunchSplitQuick: () -> Unit = {},
+    onQuickDownloadClipboard: () -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     val ramPercent = telemetry.ramPercent.coerceIn(0f, 100f)
@@ -1273,6 +1787,7 @@ fun FloatingMiniPopupWindowContent(
             border = BorderStroke(1.8.dp, ramColor),
             shadowElevation = 10.dp,
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(56.dp)
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
@@ -1287,7 +1802,7 @@ fun FloatingMiniPopupWindowContent(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Memory,
-                    contentDescription = "استعادة نافذة حالة الجهاز",
+                    contentDescription = appText("استعادة نافذة حالة الجهاز", "Restore device status window"),
                     tint = ramColor,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1303,7 +1818,7 @@ fun FloatingMiniPopupWindowContent(
     }
 
     val safeWidth = widthDp.coerceIn(270f, 400f).dp
-    val safeHeight = heightDp.coerceIn(330f, 520f).dp
+    val safeHeight = heightDp.coerceIn(360f, 540f).dp
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1373,13 +1888,13 @@ fun FloatingMiniPopupWindowContent(
                         )
                     }
                     IconButton(onClick = onToggleMinimize) {
-                        Icon(Icons.Rounded.Minimize, contentDescription = "تصغير لفقاعة", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Minimize, contentDescription = appText("تصغير لفقاعة", "Minimize"), modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = onClosePopup,
                         modifier = Modifier.testTag("close_mini_status_popup_button")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق النافذة", tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = appText("إغلاق النافذة", "Close"), tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1388,9 +1903,9 @@ fun FloatingMiniPopupWindowContent(
                 modifier = Modifier
                     .weight(1f)
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                // 1. Live RAM Block + Clean Button
+                // 1. Live RAM Block
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
@@ -1438,12 +1953,12 @@ fun FloatingMiniPopupWindowContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "مستخدم ${formatBytes(telemetry.ramUsedBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                                text = "${formatBytes(telemetry.ramUsedBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tc.mutedText
                             )
                             Text(
-                                text = "حر: ${formatBytes(telemetry.ramAvailableBytes)}",
+                                text = appText("حر: ${formatBytes(telemetry.ramAvailableBytes)}", "Free: ${formatBytes(telemetry.ramAvailableBytes)}"),
                                 style = MonoMetricSmall,
                                 color = ramColor
                             )
@@ -1486,21 +2001,21 @@ fun FloatingMiniPopupWindowContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ModeMiniChip(
-                                label = "اقتصادي",
+                                label = appText("اقتصادي", "Eco"),
                                 selected = gameModeConfig.profile == GameModeProfile.ECO_GAMING,
                                 accent = tc.ramAccent,
                                 onClick = { onSelectGameProfile(GameModeProfile.ECO_GAMING) },
                                 modifier = Modifier.weight(1f)
                             )
                             ModeMiniChip(
-                                label = "متوازن",
+                                label = appText("متوازن", "Balanced"),
                                 selected = gameModeConfig.profile == GameModeProfile.BALANCED,
                                 accent = tc.cpuAccent,
                                 onClick = { onSelectGameProfile(GameModeProfile.BALANCED) },
                                 modifier = Modifier.weight(1f)
                             )
                             ModeMiniChip(
-                                label = "أداء فائق",
+                                label = appText("أداء فائق", "Turbo"),
                                 selected = gameModeConfig.profile == GameModeProfile.PERFORMANCE,
                                 accent = tc.batteryAccent,
                                 onClick = { onSelectGameProfile(GameModeProfile.PERFORMANCE) },
@@ -1520,13 +2035,13 @@ fun FloatingMiniPopupWindowContent(
                         value = if (telemetry.hasRealCpuClocks && telemetry.cpuAvgClockMhz > 0) {
                             formatClockMhz(telemetry.cpuAvgClockMhz)
                         } else {
-                            "مقفل"
+                            appText("مقفل", "Locked")
                         },
                         color = if (telemetry.hasRealCpuClocks) tc.cpuAccent else tc.mutedText,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniStat(
-                        label = "الشاشة / FPS (${fpsStats.fpsSourceLabel})",
+                        label = "FPS / Hz",
                         value = "${fpsStats.currentFps}/${fpsStats.targetHz}Hz",
                         color = tc.ramAccent,
                         modifier = Modifier.weight(1f)
@@ -1541,20 +2056,20 @@ fun FloatingMiniPopupWindowContent(
                         "${it.roundToInt()}° / ${telemetry.batteryTempCelsius.roundToInt()}°C"
                     } ?: "${telemetry.batteryTempCelsius.roundToInt()}°C"
                     HudMiniStat(
-                        label = if (telemetry.realCpuTempCelsius != null) "حرارة المعالج/بطارية" else "حرارة البطارية",
+                        label = appText("الحرارة", "Thermal"),
                         value = tempValue,
                         color = if (telemetry.batteryTempCelsius >= 40f) tc.dangerAccent else tc.batteryAccent,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniStat(
-                        label = if (telemetry.isCharging) "شحن" else "البطارية",
+                        label = if (telemetry.isCharging) appText("شحن", "Charging") else appText("البطارية", "Battery"),
                         value = "${telemetry.batteryLevel}%",
                         color = if (telemetry.isCharging) tc.ramAccent else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                // 4. Direct RAM Drop & Quick Cool Actions
+                // 4. Direct RAM Drop & Quick Cool Actions + Split & IDM Shortcut
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1564,6 +2079,7 @@ fun FloatingMiniPopupWindowContent(
                         shape = RoundedCornerShape(12.dp),
                         color = tc.ramAccent,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .weight(1.2f)
                             .heightIn(min = 48.dp)
                             .testTag("popup_clean_ram_button")
@@ -1575,7 +2091,7 @@ fun FloatingMiniPopupWindowContent(
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "تنظيف وخفض الرام",
+                                text = appText("تنظيف الرام", "Clean RAM"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
@@ -1588,6 +2104,7 @@ fun FloatingMiniPopupWindowContent(
                         color = tc.cpuAccent.copy(alpha = 0.16f),
                         border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.5f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .weight(0.8f)
                             .heightIn(min = 48.dp)
                     ) {
@@ -1597,7 +2114,51 @@ fun FloatingMiniPopupWindowContent(
                         ) {
                             Icon(Icons.Rounded.AcUnit, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("تبريد", style = MaterialTheme.typography.labelLarge, color = tc.cpuAccent)
+                            Text(appText("تبريد", "Cool"), style = MaterialTheme.typography.labelLarge, color = tc.cpuAccent)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onLaunchSplitQuick,
+                        shape = RoundedCornerShape(10.dp),
+                        color = tc.cpuAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Splitscreen, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(appText("تقسيم الشاشة", "Split Screen"), style = MaterialTheme.typography.labelSmall, color = tc.cpuAccent, maxLines = 1)
+                        }
+                    }
+                    Surface(
+                        onClick = onQuickDownloadClipboard,
+                        shape = RoundedCornerShape(10.dp),
+                        color = tc.ramAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(appText("تنزيل الحافظة", "IDM 128x"), style = MaterialTheme.typography.labelSmall, color = tc.ramAccent, maxLines = 1)
                         }
                     }
                 }
@@ -1628,7 +2189,7 @@ fun FloatingMiniPopupWindowContent(
                 )
                 Icon(
                     imageVector = Icons.Rounded.DragHandle,
-                    contentDescription = "تغيير حجم النافذة",
+                    contentDescription = appText("تغيير حجم النافذة", "Resize window"),
                     tint = tc.cpuAccent,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1650,16 +2211,17 @@ private fun ModeMiniChip(
         shape = RoundedCornerShape(8.dp),
         color = if (selected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (selected) accent else LocalTelemetryColors.current.cardBorder),
-        modifier = modifier
+        modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
         )
     }
 }

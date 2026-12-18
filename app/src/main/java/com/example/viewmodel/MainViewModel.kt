@@ -13,6 +13,7 @@ import com.example.data.AppPreferencesRepository
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
 import com.example.data.BatteryDiagnosisState
+import com.example.data.BuiltInAdbEngine
 import com.example.data.BuiltInAdbState
 import com.example.data.RootReadinessReport
 import com.example.data.BenchmarkResult
@@ -23,6 +24,7 @@ import com.example.data.CpuSpeedBoostState
 import com.example.data.DiskBenchmarkResult
 import com.example.data.DnsShieldMode
 import com.example.data.DnsShieldState
+import com.example.data.DownloadTask
 import com.example.data.ExecutionReceipt
 import com.example.data.FpsLiveStats
 import com.example.data.FpsMeterTracker
@@ -35,6 +37,7 @@ import com.example.data.JunkCategoryGroup
 import com.example.data.JunkCategoryType
 import com.example.data.MainTab
 import com.example.data.ManagedAppInfo
+import com.example.data.MultiConnectionDownloadEngine
 import com.example.data.OptimizationLogEntry
 import com.example.data.OverlayPositionPreset
 import com.example.data.PerformanceComponent
@@ -131,7 +134,10 @@ data class SystemPulseUiState(
     val rootReadiness: RootReadinessReport = RootReadinessReport(),
     val isTrimmingStorage: Boolean = false,
     val lastFstrimSummary: String? = null,
-    val thermalHistory24h: Thermal24hSummary = Thermal24hSummary()
+    val thermalHistory24h: Thermal24hSummary = Thermal24hSummary(),
+    val pendingDownloadUrl: String? = null,
+    val showSetupWizardManually: Boolean = false,
+    val showLanguagePicker: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -140,6 +146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val wifiEngine = WifiOptimizerEngine(application, engine.rootAccessManager, engine.privilegeBridge)
     private val batteryEngine = BatteryChargerEngine(application, engine.rootAccessManager)
     private val thermalHistoryStore = ThermalHistoryStore(application)
+    private val downloadEngine = MultiConnectionDownloadEngine(application)
     private val prefs = AppPreferencesRepository(application)
     private val fpsTracker = FpsMeterTracker(application)
 
@@ -149,6 +156,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var safeResolutionTimerJob: Job? = null
 
     val fpsStats: StateFlow<FpsLiveStats> = fpsTracker.stats
+    val downloadTasks: StateFlow<List<DownloadTask>> = downloadEngine.tasks
+    val setupCompleted: StateFlow<Boolean?> = prefs.setupCompleted.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null
+    )
 
     val gameModeConfig: StateFlow<GameModeConfig> = prefs.gameModeConfig.stateIn(
         scope = viewModelScope,
@@ -241,6 +254,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ThermalNotificationHelper.ensureChannels(application)
         engine.privilegeBridge.initialize()
         engine.builtInAdb.startAutoClipboardMonitor()
+        BuiltInAdbEngine.onQuickPairSubmitted = { code, port ->
+            pairBuiltInAdb(code, port)
+        }
         fpsTracker.start()
         observePreferences()
         startLiveTelemetryLoop()
@@ -2657,6 +2673,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun launchDeveloperOptionsSplitScreen() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            )
+        }
+        val ok = runCatching {
+            getApplication<Application>().startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!ok) {
+            openDeveloperOptions()
+        }
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = if (ok) {
+                    "تم فتح خيارات المطور في شاشة مقسمة — أبقِ نافذة رمز الاقتران مفتوحة"
+                } else {
+                    "تم فتح خيارات المطور — استخدم إشعار الرد السريع لإدخال الرمز"
+                }
+            )
+        }
+    }
+
+    fun launchTwoAppsSplitScreen(pkg1: String, pkg2: String) {
+        val pm = getApplication<Application>().packageManager
+        val i1 = pm.getLaunchIntentForPackage(pkg1) ?: return
+        val i2 = pm.getLaunchIntentForPackage(pkg2) ?: return
+        i1.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        runCatching {
+            getApplication<Application>().startActivity(i1)
+            getApplication<Application>().startActivity(i2)
+            _uiState.update { it.copy(statusBannerMessage = "تم تشغيل التطبيقين في وضع تقسيم الشاشة") }
+        }
+    }
+
+    fun forceEnableSplitScreenAndFreeform() {
+        viewModelScope.launch {
+            val res = engine.privilegeBridge.execPrivileged(
+                "settings put global enable_freeform_support 1; settings put global force_resizable_activities 1",
+                timeoutMs = 4000L
+            )
+            if (res.success) {
+                _uiState.update { it.copy(statusBannerMessage = "تم تفعيل تقسيم الشاشة والنوافذ الحرة بنجاح عبر المحرك!") }
+            } else {
+                openDeveloperOptions()
+                _uiState.update { it.copy(statusBannerMessage = "قم بتفعيل «فرض إمكانية تغيير حجم الأنشطة» في خيارات المطور لتفعيل تقسيم الشاشة") }
+            }
+        }
+    }
+
     fun refreshRootReadiness() {
         viewModelScope.launch(Dispatchers.IO) {
             val report = engine.builtInAdb.inspectRootReadiness(engine.rootAccessManager)
@@ -2685,6 +2755,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detail = outcome.summaryAr,
                 freedBytes = outcome.reclaimedCacheBytes
             )
+        }
+    }
+
+    fun startMultiDownload(
+        url: String,
+        connections: Int,
+        customFileName: String? = null,
+        referer: String = "",
+        mimeHint: String? = null
+    ) {
+        val task = downloadEngine.startDownload(
+            rawUrl = url,
+            requestedConnections = connections,
+            customFileName = customFileName,
+            refererUrl = referer,
+            mimeHint = mimeHint
+        )
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = if (task != null) {
+                    "بدأ تنزيل ${task.fileName} (${task.requestedConnections} اتصال)"
+                } else {
+                    "الرابط غير صالح — أدخل رابط http أو https مباشر"
+                }
+            )
+        }
+    }
+
+    fun pauseDownload(taskId: String) {
+        downloadEngine.pauseDownload(taskId)
+    }
+
+    fun resumeDownload(taskId: String) {
+        downloadEngine.resumeDownload(taskId)
+    }
+
+    fun deleteDownload(taskId: String) {
+        downloadEngine.deleteDownload(taskId)
+    }
+
+    fun clearCompletedDownloads() {
+        downloadEngine.clearCompletedDownloads()
+        _uiState.update { it.copy(statusBannerMessage = "تم مسح التنزيلات المكتملة") }
+    }
+
+    fun openDownloadedFile(task: DownloadTask) {
+        val intent = downloadEngine.buildOpenIntent(task) ?: return
+        val started = runCatching {
+            getApplication<Application>().startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            _uiState.update { it.copy(statusBannerMessage = "لا يوجد تطبيق مثبّت لفتح هذا النوع من الملفات") }
+        }
+    }
+
+    fun shareDownloadedFile(task: DownloadTask) {
+        val shareIntent = downloadEngine.buildShareIntent(task) ?: return
+        val chooser = Intent.createChooser(shareIntent, task.fileName).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { getApplication<Application>().startActivity(chooser) }
+    }
+
+    fun handleIncomingSharedText(sharedText: String?) {
+        val url = MultiConnectionDownloadEngine.normalizeDownloadUrl(sharedText.orEmpty()) ?: return
+        _uiState.update {
+            it.copy(
+                currentTab = MainTab.DOWNLOADS,
+                pendingDownloadUrl = url,
+                statusBannerMessage = "تم التقاط الرابط تلقائياً في محرك IDM!"
+            )
+        }
+    }
+
+    fun consumePendingDownloadUrl() {
+        _uiState.update { it.copy(pendingDownloadUrl = null) }
+    }
+
+    fun completeSetupWizard() {
+        viewModelScope.launch {
+            prefs.setSetupCompleted(true)
+            _uiState.update { it.copy(showSetupWizardManually = false) }
+        }
+    }
+
+    fun openSetupWizardManually() {
+        _uiState.update { it.copy(showSetupWizardManually = true) }
+    }
+
+    fun openLanguagePicker() {
+        _uiState.update { it.copy(showLanguagePicker = true) }
+    }
+
+    fun dismissLanguagePicker() {
+        _uiState.update { it.copy(showLanguagePicker = false) }
+    }
+
+    fun launchFloatingAdbQuickPairOverDevOptions() {
+        val app = getApplication<Application>()
+        if (!FloatingGameHudService.canDrawOverlays(app)) {
+            openOverlayPermissionSettings()
+            _uiState.update {
+                it.copy(statusBannerMessage = "فعّل إذن الظهور فوق التطبيقات أولاً لعرض شريط الربط العائم")
+            }
+            return
+        }
+        startBuiltInAdbDiscovery()
+        FloatingGameHudService.showAdbQuickPairBar(app)
+        openDeveloperOptions()
+        _uiState.update {
+            it.copy(statusBannerMessage = "افتح التصحيح اللاسلكي -> إقران باستخدام الرمز وأدخله في الشريط العائم!")
         }
     }
 }

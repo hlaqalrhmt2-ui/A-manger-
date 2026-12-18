@@ -70,6 +70,7 @@ class AppPreferencesRepository(private val context: Context) {
         val ROOT_WAS_GRANTED = booleanPreferencesKey("root_was_granted")
         val FLOATING_DOCK_EDGE_START = booleanPreferencesKey("floating_dock_edge_start")
         val FLOATING_DOCK_POS_Y = intPreferencesKey("floating_dock_pos_y")
+        val SETUP_COMPLETED = booleanPreferencesKey("setup_completed")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -450,5 +451,13 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setRootWasGranted(granted: Boolean) {
         context.dataStore.edit { it[Keys.ROOT_WAS_GRANTED] = granted }
+    }
+
+    val setupCompleted: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.SETUP_COMPLETED] ?: false
+    }
+
+    suspend fun setSetupCompleted(completed: Boolean) {
+        context.dataStore.edit { it[Keys.SETUP_COMPLETED] = completed }
     }
 }

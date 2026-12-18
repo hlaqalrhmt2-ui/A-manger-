@@ -9,6 +9,7 @@ enum class MainTab {
     BATTERY,
     TASK_MANAGER,
     GAMES,
+    DOWNLOADS,
     TOOLS,
     CLEANER
 }

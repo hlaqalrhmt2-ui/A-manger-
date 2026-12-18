@@ -102,6 +102,8 @@ fun ElevatedPermissionsCard(
     onOpenRootManager: () -> Unit = {},
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
+    onLaunchSplitScreen: () -> Unit = onOpenDeveloperSettings,
+    onLaunchFloatingQuickPair: () -> Unit = onOpenDeveloperSettings,
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -124,6 +126,8 @@ fun ElevatedPermissionsCard(
         onSyncClipboard = onSyncClipboardPairing,
         onDisconnect = onDisconnectBuiltInAdb,
         onOpenDeveloperOptions = onOpenDeveloperSettings,
+        onLaunchSplitScreen = onLaunchSplitScreen,
+        onLaunchFloatingQuickPair = onLaunchFloatingQuickPair,
         onOpenRootManager = onOpenRootManager,
         onDismiss = {
             onStopBuiltInAdbDiscovery()
@@ -749,6 +753,8 @@ private fun BuiltInWirelessAdbDialog(
     onSyncClipboard: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
+    onLaunchSplitScreen: () -> Unit,
+    onLaunchFloatingQuickPair: () -> Unit,
     onOpenRootManager: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -841,11 +847,64 @@ private fun BuiltInWirelessAdbDialog(
                     }
                 }
 
+                // Black screen & Split-screen guidance cards
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = tc.dangerAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, tc.dangerAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = appText("⚠️ حل الشاشة السوداء (Waiting For Debugger):", "⚠️ Fix Black Screen (Waiting For Debugger):"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tc.dangerAccent
+                        )
+                        Text(
+                            text = appText(
+                                "في خيارات المطور: أوقف خيار «انتظار مصحح الأخطاء» (Wait for debugger) واجعل «اختيار تطبيق الفحص» على «لا شيء» حتى يفتح التطبيق فوراً بدون تجميد.",
+                                "In Developer Options: Turn OFF 'Wait for debugger' and set 'Select debug app' to 'None' so the app opens instantly without freezing."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = tc.batteryAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = appText("💡 طريقة الاقتران الصحيحة (تقسيم الشاشة):", "💡 Wireless Pairing Tip (Split Screen):"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tc.batteryAccent
+                        )
+                        Text(
+                            text = appText(
+                                "أندرويد يغلق منفذ الاقتران فور مغادرة خيارات المطور. افتح A Manager وخيارات المطور معاً عبر «تقسيم الشاشة» (Split Screen) حتى تظل نافذة الرمز مفتوحة أثناء الضغط على «إقران وتشغيل».",
+                                "Android closes the pairing port if you exit Settings. Open A Manager & Developer Options together in Split Screen so the pairing code window stays open."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
                 // Auto-filled pairing instructions
                 Text(
                     text = appText(
-                        "افتح التصحيح اللاسلكي ثم انسخ الرمز (6 أرقام) أو أدخله من الإشعار ليتم تعبئته هنا تلقائياً:",
-                        "Open Wireless Debugging and copy the 6-digit code or enter it from our notification for instant auto-fill:"
+                        "انسخ رمز الاقتران (6 أرقام) والمنفذ أو أدخلهما واضغط «إقران وتشغيل» والنافذة مفتوحة:",
+                        "Enter the 6-digit code and pairing port, then tap 'Pair & Run' while the code dialog is open:"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = tc.mutedText
@@ -942,15 +1001,54 @@ private fun BuiltInWirelessAdbDialog(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = onOpenDeveloperOptions,
+                Button(
+                    onClick = onLaunchFloatingQuickPair,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tc.cpuAccent,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .testTag("builtin_adb_floating_quick_pair_button")
                 ) {
-                    Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(appText("فتح خيارات المطور + إشعار التعبئة التلقائية", "Open Developer Options + Auto-Fill Alert"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = appText("شريط الربط العائم فوق خيارات المطور", "Floating Quick-Pair Bar over Dev Options"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onLaunchSplitScreen,
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("builtin_adb_split_screen_button")
+                    ) {
+                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("فتح بشاشة مقسمة", "Split Screen"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenDeveloperOptions,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("builtin_adb_dev_options_notif_button")
+                    ) {
+                        Icon(Icons.Rounded.DeveloperMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(appText("خيارات المطور + إشعار", "Dev Options + Alert"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
 
                 HorizontalDivider(color = tc.cardBorder)

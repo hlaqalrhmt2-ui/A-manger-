@@ -401,7 +401,31 @@ class BuiltInAdbEngine(private val context: Context) {
             )
         }
 
-        // 1. Try real ADB shell connection against discovered TLS connect port or local TCP 5555
+        // 1. Perform genuine Android 11+ Wireless Pairing (TLS 1.3 + SPAKE2+ AES-128-GCM PeerInfo) first if PIN & Port are available
+        var pairAttemptResult: AdbPairingClient.PairingResult? = null
+        val kp = getOrCreateRsaKeyPair()
+        val connectPortAlreadyActive = cur.connectPort != null
+        val resolvedPairPort = pairPort ?: cur.pairingPort
+        if (kp != null && cleanCode.length == 6 && resolvedPairPort != null && resolvedPairPort in 1024..65535) {
+            val pairHostCandidates = listOfNotNull(
+                cur.pairingHost,
+                cur.connectHost,
+                "127.0.0.1"
+            ).distinct()
+            val pairingClient = AdbPairingClient(kp)
+            for (pHost in pairHostCandidates) {
+                if (!probeTcpPort(pHost, resolvedPairPort, timeoutMs = 450)) continue
+                val res = pairingClient.pairWithDevice(pHost, resolvedPairPort, cleanCode, timeoutMs = 5500)
+                pairAttemptResult = res
+                if (res.success) {
+                    // Brief pause so adbd updates authorized keys before _adb-tls-connect handshake
+                    kotlinx.coroutines.delay(350L)
+                    break
+                }
+            }
+        }
+
+        // 2. Authenticate ADB shell connection against discovered TLS connect port or local TCP 5555
         var authenticatedEndpoint: String? = null
         var authDetail = ""
         val candidateEndpoints = buildList {
@@ -413,12 +437,17 @@ class BuiltInAdbEngine(private val context: Context) {
             if (targetHost != "127.0.0.1") {
                 add(Triple(targetHost, 5555, false))
             }
+            // Only test pairPort as connect fallback if it differs from pairing port and was NOT just paired
+            if (resolvedPairPort != null && resolvedPairPort in 1024..65535 && pairAttemptResult == null && !connectPortAlreadyActive) {
+                add(Triple(cur.pairingHost ?: "127.0.0.1", resolvedPairPort, true))
+                add(Triple("127.0.0.1", resolvedPairPort, true))
+            }
         }.distinct()
 
         if (client != null) {
             for ((host, port, useTls) in candidateEndpoints) {
                 if (!probeTcpPort(host, port, timeoutMs = 450)) continue
-                val (ok, detail) = client.connectAndAuthenticate(host, port, useTls = useTls, timeoutMs = 2400)
+                val (ok, detail) = client.connectAndAuthenticate(host, port, useTls = useTls, timeoutMs = 2800)
                 authDetail = detail
                 if (ok) {
                     val (shellOk, idOut) = client.execShell("id", timeoutMs = 2000L)
@@ -432,17 +461,8 @@ class BuiltInAdbEngine(private val context: Context) {
             }
         }
 
-        // 2. If not yet connected on _adb-tls-connect, probe TLS pairing port if user entered/auto-filled a port
-        var tlsPairingPortReachable = false
-        if (authenticatedEndpoint == null && pairPort != null) {
-            val pairHost = cur.pairingHost ?: targetHost
-            tlsPairingPortReachable = probeTlsEndpoint(pairHost, pairPort, timeoutMs = 1500) ||
-                probeTlsEndpoint("127.0.0.1", pairPort, timeoutMs = 1000)
-        }
-
         // 3. Check overall privilege bridge snapshot (includes Root if present)
         val privSnap = privilegeBridge.refreshStatus()
-        val finalConnected = authenticatedEndpoint != null || privSnap.isRootGranted
 
         val updated = when {
             authenticatedEndpoint != null -> {
@@ -454,8 +474,8 @@ class BuiltInAdbEngine(private val context: Context) {
                     isConnectingInProgress = false,
                     isConnected = true,
                     activeEndpointLabel = authenticatedEndpoint,
-                    lastStatusMessageAr = "تم الاتصال وتنفيذ أوامر النظام الحقيقية عبر المحرك اللاسلكي ($authenticatedEndpoint)!",
-                    lastStatusMessageEn = "Connected! Real ADB shell commands active on $authenticatedEndpoint."
+                    lastStatusMessageAr = "تم الاقتران والاتصال الحقيقي بنجاح عبر المحرك اللاسلكي ($authenticatedEndpoint)!",
+                    lastStatusMessageEn = "Paired & Connected! Real ADB shell active on $authenticatedEndpoint."
                 )
             }
             privSnap.isRootGranted -> cur.copy(
@@ -466,26 +486,40 @@ class BuiltInAdbEngine(private val context: Context) {
                 lastStatusMessageAr = "صلاحية Root (uid=0) فعّالة وتعمل بالكامل بدون الحاجة لـ ADB",
                 lastStatusMessageEn = "Root (uid=0) active — full system control granted"
             )
-            tlsPairingPortReachable && cleanCode.length == 6 -> cur.copy(
+            pairAttemptResult?.success == true -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = false,
-                lastStatusMessageAr = "بوابة الاقتران ($pairPort) والرمز ($cleanCode) جاهزان • فعّل منفذ «تصحيح الأخطاء اللاسلكي» أو `adb tcpip 5555` لإتمام مصادقة TLS",
-                lastStatusMessageEn = "Pairing port ($pairPort) & code ($cleanCode) verified • Ensure Wireless Debugging connect port or tcpip 5555 is open (SPAKE2+ pairing requires trusted ADB authorization)."
+                lastStatusMessageAr = "تم اقتران المفتاح بنجاح! اضغط «فحص المنافذ» أو «إقران وتشغيل» للاتصال بمنفذ التصحيح اللاسلكي النشط.",
+                lastStatusMessageEn = "Key paired! Tap Scan Ports or Pair & Run to connect to active Wireless Debugging port."
+            )
+            pairAttemptResult != null -> cur.copy(
+                isPairingInProgress = false,
+                isConnectingInProgress = false,
+                isConnected = false,
+                lastStatusMessageAr = pairAttemptResult.detailAr,
+                lastStatusMessageEn = pairAttemptResult.detailEn
+            )
+            resolvedPairPort != null && cleanCode.length == 6 -> cur.copy(
+                isPairingInProgress = false,
+                isConnectingInProgress = false,
+                isConnected = false,
+                lastStatusMessageAr = "منفذ الاقتران $resolvedPairPort مغلق لأن نافذة الرمز ليست مفتوحة — اضغط «شريط الربط العائم» فوق خيارات المطور ليتم الاقتران فوراً قبل إغلاق المنفذ",
+                lastStatusMessageEn = "Pairing port $resolvedPairPort closed because Settings pairing dialog wasn't open — use the Floating Quick-Pair Bar over Developer Options."
             )
             cur.connectPort != null -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = false,
-                lastStatusMessageAr = "تم رصد منفذ الاتصال ${cur.connectPort} ولكن رفض المفتاح ($authDetail) — أعد تفعيل تصحيح الأخطاء اللاسلكي ووافق على نافذة السماح",
-                lastStatusMessageEn = "Found connect port ${cur.connectPort} ($authDetail) — accept 'Allow Wireless Debugging' prompt"
+                lastStatusMessageAr = "منفذ التصحيح ${cur.connectPort} يتطلب إقران الجهاز أولاً ($authDetail) — افتح «خيارات المطور» + «شريط الربط العائم» لإدخال رمز الـ 6 أرقام وهو مفتوح",
+                lastStatusMessageEn = "Connect port ${cur.connectPort} needs pairing first ($authDetail) — open Dev Options with the Floating Quick-Pair Bar."
             )
             else -> cur.copy(
                 isPairingInProgress = false,
                 isConnectingInProgress = false,
                 isConnected = false,
-                lastStatusMessageAr = "فعّل «تصحيح الأخطاء اللاسلكي» في خيارات المطور وسيتم التقاط المنفذ والرمز المنسوخ تلقائياً",
-                lastStatusMessageEn = "Enable Wireless Debugging in Developer Options — port & copied code will auto-fill automatically"
+                lastStatusMessageAr = "فعّل «تصحيح الأخطاء اللاسلكي» واستخدم «شريط الربط العائم» أو الشاشة المقسمة لإتمام الاقتران التلقائي",
+                lastStatusMessageEn = "Enable Wireless Debugging & use Floating Quick-Pair Bar or Split Screen for auto-pairing"
             )
         }
         sharedState.value = updated
@@ -637,6 +671,9 @@ class BuiltInAdbEngine(private val context: Context) {
         @Volatile
         private var sharedClient: AdbProtocolClient? = null
 
+        @Volatile
+        var onQuickPairSubmitted: ((String, Int?) -> Unit)? = null
+
         fun submitQuickPairFromNotification(inputText: String): Pair<String, Int?> {
             val (code, port) = extractPairingInfoFromText(inputText)
             if (code.length == 6 || port != null) {
@@ -650,6 +687,7 @@ class BuiltInAdbEngine(private val context: Context) {
                         lastStatusMessageEn = "Received pairing code ($code) from notification helper"
                     )
                 }
+                onQuickPairSubmitted?.invoke(code, port)
             }
             return code to port
         }

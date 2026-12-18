@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -42,9 +51,6 @@ import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
-import com.example.ui.localization.appText
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,7 +69,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,15 +79,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.Canvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.localization.appText
 import com.example.data.AntiLagConfig
 import com.example.data.AntiLagMode
 import com.example.data.CpuBoostProfile
@@ -93,6 +102,7 @@ import com.example.ui.components.AntiLagBoosterCard
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.ChargerGuardCard
 import com.example.ui.components.CpuSpeedBoosterCard
+import com.example.ui.components.SplitScreenStudioCard
 import com.example.ui.components.ThermalMonitorCard
 import com.example.ui.components.WifiOptimizerCard
 import com.example.ui.components.WifiSpeedTestCard
@@ -131,6 +141,11 @@ fun ToolsScreen(
     onRunStorageTrim: () -> Unit = {},
     onSelectSystemRefreshRate: (Int) -> Unit = {},
     onSelectAnimationScale: (Float) -> Unit = {},
+    onLaunchDevOptionsSplitScreen: () -> Unit = {},
+    onForceEnableSplitScreen: () -> Unit = {},
+    onLaunchTwoAppsSplitScreen: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppMiniBrowser: () -> Unit = {},
+    onRerunSetupWizard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Background, 1 = Advanced, 2 = Wi-Fi, 3 = Charger
@@ -143,7 +158,7 @@ fun ToolsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "أدوات النظام والتحكم",
+                text = appText("أدوات النظام والتحكم", "System Tools & Control"),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -154,7 +169,7 @@ fun ToolsScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
                     modifier = Modifier.testTag("tools_tab_background")
                 ) {
-                    Text("الخلفية", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("الخلفية", "Background"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 SegmentedButton(
                     selected = selectedSection == 1,
@@ -162,7 +177,7 @@ fun ToolsScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
                     modifier = Modifier.testTag("tools_tab_advanced")
                 ) {
-                    Text("ذكية", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("ذكية", "Smart"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 SegmentedButton(
                     selected = selectedSection == 2,
@@ -170,7 +185,7 @@ fun ToolsScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
                     modifier = Modifier.testTag("tools_tab_wifi")
                 ) {
-                    Text("الواي فاي", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("الواي فاي", "Wi-Fi"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 SegmentedButton(
                     selected = selectedSection == 3,
@@ -178,7 +193,7 @@ fun ToolsScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
                     modifier = Modifier.testTag("tools_tab_charger")
                 ) {
-                    Text("الشحن", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("الشحن", "Charging"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -202,7 +217,12 @@ fun ToolsScreen(
                 onRunDiskBenchmark = onRunDiskBenchmark,
                 onRunStorageTrim = onRunStorageTrim,
                 onSelectSystemRefreshRate = onSelectSystemRefreshRate,
-                onSelectAnimationScale = onSelectAnimationScale
+                onSelectAnimationScale = onSelectAnimationScale,
+                onLaunchDevOptionsSplitScreen = onLaunchDevOptionsSplitScreen,
+                onForceEnableSplitScreen = onForceEnableSplitScreen,
+                onLaunchTwoAppsSplitScreen = onLaunchTwoAppsSplitScreen,
+                onOpenInAppMiniBrowser = onOpenInAppMiniBrowser,
+                onRerunSetupWizard = onRerunSetupWizard
             )
             2 -> WifiDoctorSection(
                 uiState = uiState,
@@ -321,11 +341,14 @@ private fun BackgroundAppsSection(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "التحكم في تطبيقات الخلفية",
+                        text = appText("التحكم في تطبيقات الخلفية", "Background App Control"),
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "ثبّت التطبيقات المهمة (مثل المحادثات والموسيقى) لحمايتها من الإيقاف، وقيّد التطبيقات المستنزفة ليتم تقليصها تلقائياً عند التحسين.",
+                        text = appText(
+                            "ثبّت التطبيقات المهمة (مثل المحادثات والموسيقى) لحمايتها من الإيقاف، وقيّد التطبيقات المستنزفة ليتم تقليصها تلقائياً عند التحسين.",
+                            "Pin important apps to protect them from stopping, and restrict heavy apps to trim them automatically during Boost."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = tc.mutedText
                     )
@@ -334,23 +357,25 @@ private fun BackgroundAppsSection(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "محمية: $protectedCount",
+                            text = appText("محمية: $protectedCount", "Protected: $protectedCount"),
                             style = MonoMetricSmall,
                             color = tc.ramAccent
                         )
                         Text(
-                            text = "مقيدة: $restrictedCount",
+                            text = appText("مقيدة: $restrictedCount", "Restricted: $restrictedCount"),
                             style = MonoMetricSmall,
                             color = tc.dangerAccent
                         )
                     }
                     OutlinedButton(
                         onClick = onOpenBatterySettings,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Rounded.BatterySaver, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("إعدادات تحسين البطارية بالنظام")
+                        Text(appText("إعدادات تحسين البطارية بالنظام", "System Battery Optimization"))
                     }
                 }
             }
@@ -387,9 +412,9 @@ private fun BackgroundAppsSection(
                         )
                         Text(
                             text = when {
-                                app.isProtected -> "محمي • سيبقى يعمل بالخلفية"
-                                app.isRestricted -> "مقيد • يُوقف عند التحسين"
-                                else -> "وضع افتراضي"
+                                app.isProtected -> appText("محمي • سيبقى يعمل بالخلفية", "Protected • Kept running")
+                                app.isRestricted -> appText("مقيد • يُوقف عند التحسين", "Restricted • Trimmed on Boost")
+                                else -> appText("وضع افتراضي", "Default")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = when {
@@ -403,14 +428,14 @@ private fun BackgroundAppsSection(
                     IconButton(onClick = { onToggleProtected(app.packageName) }) {
                         Icon(
                             imageVector = if (app.isProtected) Icons.Rounded.Lock else Icons.Rounded.Shield,
-                            contentDescription = "حماية بالخلفية",
+                            contentDescription = appText("حماية بالخلفية", "Protect in background"),
                             tint = if (app.isProtected) tc.ramAccent else tc.mutedText
                         )
                     }
                     IconButton(onClick = { onToggleRestricted(app.packageName) }) {
                         Icon(
                             imageVector = Icons.Rounded.StopCircle,
-                            contentDescription = "تقييد بالخلفية",
+                            contentDescription = appText("تقييد بالخلفية", "Restrict in background"),
                             tint = if (app.isRestricted) tc.dangerAccent else tc.mutedText
                         )
                     }
@@ -433,7 +458,12 @@ private fun AdvancedToolboxSection(
     onRunDiskBenchmark: () -> Unit = {},
     onRunStorageTrim: () -> Unit = {},
     onSelectSystemRefreshRate: (Int) -> Unit = {},
-    onSelectAnimationScale: (Float) -> Unit = {}
+    onSelectAnimationScale: (Float) -> Unit = {},
+    onLaunchDevOptionsSplitScreen: () -> Unit = {},
+    onForceEnableSplitScreen: () -> Unit = {},
+    onLaunchTwoAppsSplitScreen: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppMiniBrowser: () -> Unit = {},
+    onRerunSetupWizard: () -> Unit = {}
 ) {
     val tc = LocalTelemetryColors.current
     val t = uiState.telemetry
@@ -449,6 +479,18 @@ private fun AdvancedToolboxSection(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Split-Screen & Freeform Studio Card
+        item {
+            SplitScreenStudioCard(
+                apps = uiState.apps,
+                isShellPrivileged = uiState.privilegeStatus.isRootGranted || uiState.privilegeStatus.isAdbEngineConnected,
+                onLaunchDevOptionsSplitScreen = onLaunchDevOptionsSplitScreen,
+                onForceEnableSplitScreen = onForceEnableSplitScreen,
+                onLaunchTwoApps = onLaunchTwoAppsSplitScreen,
+                onOpenInAppMiniBrowser = onOpenInAppMiniBrowser
+            )
+        }
+
         // App Updates Card
         item {
             Surface(
@@ -1005,7 +1047,11 @@ private fun AdvancedToolboxSection(
             }
         }
 
-        // 3. Hardware & Sensors Diagnostics
+        // 3. Hardware & Sensors Diagnostics + Live Sensor Bench
+        item {
+            HardwareSensorBenchCard()
+        }
+
         item {
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -1022,7 +1068,7 @@ private fun AdvancedToolboxSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.Sensors, contentDescription = null, tint = tc.storageAccent)
-                        Text("فحص العتاد والمستشعرات", style = MaterialTheme.typography.titleMedium)
+                        Text(appText("فحص العتاد والمستشعرات", "Hardware & Sensor Report"), style = MaterialTheme.typography.titleMedium)
                     }
                     uiState.hardwareDiagnostics.forEachIndexed { idx, item ->
                         if (idx > 0) HorizontalDivider(color = tc.cardBorder)
@@ -1047,6 +1093,51 @@ private fun AdvancedToolboxSection(
             }
         }
 
+        // Welcome & Setup Re-run Card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = tc.ramAccent)
+                        Column {
+                            Text(
+                                text = appText("معالج الترحيب والإعداد السريع", "Welcome & Setup Wizard"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = appText("إعادة ضبط اللغة والمظهر والأذونات خطوة بخطوة", "Reconfigure language, theme & permissions"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRerunSetupWizard,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("tools_rerun_setup_button")
+                    ) {
+                        Text(appText("تشغيل", "Launch"))
+                    }
+                }
+            }
+        }
+
         // 4. Optimization Session Log
         item {
             Surface(
@@ -1064,11 +1155,11 @@ private fun AdvancedToolboxSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.History, contentDescription = null, tint = tc.ramAccent)
-                        Text("سجل التحسينات الأخيرة", style = MaterialTheme.typography.titleMedium)
+                        Text(appText("سجل التحسينات الأخيرة", "Recent Session Log"), style = MaterialTheme.typography.titleMedium)
                     }
                     if (uiState.optimizationLogs.isEmpty()) {
                         Text(
-                            text = "لم تُنفذ عمليات تحسين في هذه الجلسة بعد.",
+                            text = appText("لم تُنفذ عمليات تحسين في هذه الجلسة بعد.", "No optimization runs yet in this session."),
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.mutedText
                         )
@@ -1098,6 +1189,153 @@ private fun AdvancedToolboxSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HardwareSensorBenchCard() {
+    val context = LocalContext.current
+    val tc = LocalTelemetryColors.current
+    val sensorManager = remember(context) {
+        context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    }
+    val totalSensors = remember(sensorManager) {
+        sensorManager?.getSensorList(Sensor.TYPE_ALL)?.size ?: 0
+    }
+    var streaming by remember { mutableStateOf(false) }
+    var accelReading by remember { mutableStateOf("—") }
+    var gyroReading by remember { mutableStateOf("—") }
+    var lightReading by remember { mutableStateOf("—") }
+    var magReading by remember { mutableStateOf("—") }
+
+    DisposableEffect(streaming, sensorManager) {
+        if (!streaming || sensorManager == null) {
+            onDispose { }
+        } else {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent?) {
+                    val e = event ?: return
+                    when (e.sensor.type) {
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            accelReading = "${String.format("%.1f", e.values[0])}, ${String.format("%.1f", e.values[1])}, ${String.format("%.1f", e.values[2])}"
+                        }
+                        Sensor.TYPE_GYROSCOPE -> {
+                            gyroReading = "${String.format("%.2f", e.values[0])}, ${String.format("%.2f", e.values[1])}, ${String.format("%.2f", e.values[2])}"
+                        }
+                        Sensor.TYPE_LIGHT -> {
+                            lightReading = "${e.values[0].toInt()} lux"
+                        }
+                        Sensor.TYPE_MAGNETIC_FIELD -> {
+                            val total = kotlin.math.sqrt(
+                                e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]
+                            )
+                            magReading = "${total.toInt()} µT"
+                        }
+                    }
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            listOf(
+                Sensor.TYPE_ACCELEROMETER,
+                Sensor.TYPE_GYROSCOPE,
+                Sensor.TYPE_LIGHT,
+                Sensor.TYPE_MAGNETIC_FIELD
+            ).forEach { type ->
+                sensorManager.getDefaultSensor(type)?.let { s ->
+                    sensorManager.registerListener(listener, s, SensorManager.SENSOR_DELAY_UI)
+                }
+            }
+            onDispose { sensorManager.unregisterListener(listener) }
+        }
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tools_sensor_bench_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Sensors, contentDescription = null, tint = tc.cpuAccent)
+                    Column {
+                        Text(
+                            text = appText("منصة قياس المستشعرات الحية", "Live Hardware Sensor Bench"),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = appText(
+                                "إجمالي المستشعرات بالجهاز: $totalSensors مستشعر فعلي",
+                                "Detected hardware sensors: $totalSensors"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tc.mutedText
+                        )
+                    }
+                }
+                Switch(
+                    checked = streaming,
+                    onCheckedChange = { streaming = it },
+                    modifier = Modifier.testTag("tools_sensor_bench_switch")
+                )
+            }
+
+            if (streaming) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SensorMiniTile(appText("التسارع (m/s²)", "Accel (m/s²)"), accelReading, tc.ramAccent, Modifier.weight(1f))
+                        SensorMiniTile(appText("الجيروسكوب (rad/s)", "Gyro (rad/s)"), gyroReading, tc.cpuAccent, Modifier.weight(1f))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SensorMiniTile(appText("مستشعر الإضاءة", "Ambient Light"), lightReading, tc.batteryAccent, Modifier.weight(1f))
+                        SensorMiniTile(appText("البوصلة / المجال", "Magnetometer"), magReading, tc.storageAccent, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SensorMiniTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalTelemetryColors.current.mutedText, maxLines = 1)
+            Text(value, style = MonoMetricSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

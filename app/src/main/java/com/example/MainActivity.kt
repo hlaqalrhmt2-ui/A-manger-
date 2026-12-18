@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Tune
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
@@ -63,7 +66,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,26 +83,52 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.MainTab
+import com.example.ui.screens.AppSplashScreen
 import com.example.ui.screens.BatteryMonitorScreen
 import com.example.ui.screens.CleanerScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DownloadsScreen
+import com.example.ui.screens.FirstTimeSetupWizardScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.PerformanceScreen
 import com.example.ui.screens.TaskManagerScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.localization.AppLanguage
+import com.example.ui.localization.LanguagePickerDialog
 import com.example.ui.localization.LocalAppLanguage
 import com.example.ui.localization.appText
 import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.SystemPulseTheme
 import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val incomingSharedTextFlow = MutableStateFlow<String?>(null)
+
+    private fun extractSharedTextFromIntent(intent: Intent?) {
+        if (intent == null) return
+        val shared = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        }
+        if (!shared.isNullOrBlank()) {
+            incomingSharedTextFlow.value = shared
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedTextFromIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        extractSharedTextFromIntent(intent)
         setContent {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,6 +142,17 @@ class MainActivity : ComponentActivity() {
             val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
             val savedGithubRepo by viewModel.githubRepoSlug.collectAsStateWithLifecycle()
+            val setupCompleted by viewModel.setupCompleted.collectAsStateWithLifecycle()
+            val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
+            val pendingIntentText by incomingSharedTextFlow.collectAsStateWithLifecycle()
+
+            LaunchedEffect(pendingIntentText) {
+                val txt = pendingIntentText
+                if (!txt.isNullOrBlank()) {
+                    viewModel.handleIncomingSharedText(txt)
+                    incomingSharedTextFlow.value = null
+                }
+            }
 
             // Refresh permissions & apps whenever returning from Android System Settings
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -178,54 +220,92 @@ class MainActivity : ComponentActivity() {
             }
 
             val activeLayoutDirection = getLayoutDirectionForLanguage(appLanguage)
+            val currentLangEnum = AppLanguage.fromString(appLanguage)
+            var showSplash by remember { mutableStateOf(true) }
 
-            // Dynamic layout direction flipping cleanly between RTL (Arabic) and LTR (English)
+            // Dynamic layout direction flipping cleanly between RTL and LTR across 16 languages
             CompositionLocalProvider(
                 LocalLayoutDirection provides activeLayoutDirection,
-                LocalAppLanguage provides AppLanguage.fromString(appLanguage)
+                LocalAppLanguage provides currentLangEnum
             ) {
                 SystemPulseTheme(themeMode = themeMode) {
                     val tc = LocalTelemetryColors.current
                     val effectiveLiteAnimations = liteAnimations || uiState.telemetry.isLowRamDevice
-                    SystemPulseAppShell(
-                        viewModel = viewModel,
-                        uiState = uiState,
-                        fpsStats = fpsStats,
-                        gameModeConfig = gameModeConfig,
-                        gameGraphicsConfig = gameGraphicsConfig,
-                        thermalConfig = thermalAlertConfig,
-                        antiLagConfig = antiLagConfig,
-                        themeMode = themeMode,
-                        liteAnimations = effectiveLiteAnimations,
-                        onRequestNotifications = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                viewModel.refreshNotificationPermissionState()
-                            }
+                    val requestNotifAction = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.refreshNotificationPermissionState()
                         }
-                    )
-                    AppUpdateDialog(
-                        isOpen = showUpdateDialog,
-                        savedRepoSlug = savedGithubRepo,
-                        onSaveRepoSlug = { viewModel.saveGithubRepoSlug(it) },
-                        onDismiss = { viewModel.dismissUpdateDialog() },
-                        tc = tc
-                    )
-                    com.example.ui.components.RestrictedSettingsGuideDialog(
-                        isOpen = uiState.showRestrictedSettingsGuide,
-                        isShellPrivileged = uiState.privilegeStatus.isRootGranted ||
-                            uiState.privilegeStatus.isAdbEngineConnected,
-                        onOpenAppInfo = { viewModel.openOwnAppInfoSettings() },
-                        onOpenUsageAccessDirect = { viewModel.openUsageAccessDirect() },
-                        onAutoUnlockWithBridge = { viewModel.autoUnlockRestrictedViaBridge() },
-                        onDismiss = { viewModel.dismissRestrictedSettingsGuide() }
-                    )
-                    com.example.ui.components.SafeResolutionConfirmDialog(
-                        state = uiState.safeResolutionState,
-                        onConfirmKeep = { viewModel.confirmSafeDisplayResolution() },
-                        onRevertNow = { viewModel.resetDisplayResolutionToNative(autoExpired = false) }
-                    )
+                    }
+
+                    if (showSplash) {
+                        AppSplashScreen(
+                            statusLabel = appText(
+                                "جاري تهيئة محرك النظام...",
+                                "Initializing system telemetry & IDM engine..."
+                            ),
+                            onSplashFinished = { showSplash = false }
+                        )
+                    } else if (setupCompleted == false || uiState.showSetupWizardManually) {
+                        FirstTimeSetupWizardScreen(
+                            currentLanguage = currentLangEnum,
+                            themeMode = themeMode,
+                            liteAnimations = liteAnimations,
+                            hasOverlayPermission = uiState.hasOverlayPermission,
+                            hasUsagePermission = uiState.hasUsageAccess,
+                            hasNotificationPermission = uiState.hasNotificationPermission,
+                            onSelectLanguage = { viewModel.setAppLanguage(it.code) },
+                            onSelectThemeMode = { viewModel.setThemeMode(it) },
+                            onToggleLiteAnimations = { viewModel.setLiteAnimations(it) },
+                            onRequestOverlayPermission = { viewModel.openOverlayPermissionSettings() },
+                            onRequestUsagePermission = { viewModel.openUsageAccessSettings() },
+                            onRequestNotificationPermission = requestNotifAction,
+                            onFinishSetup = { viewModel.completeSetupWizard() }
+                        )
+                    } else {
+                        SystemPulseAppShell(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            fpsStats = fpsStats,
+                            gameModeConfig = gameModeConfig,
+                            gameGraphicsConfig = gameGraphicsConfig,
+                            thermalConfig = thermalAlertConfig,
+                            antiLagConfig = antiLagConfig,
+                            currentLanguage = currentLangEnum,
+                            downloadTasks = downloadTasks,
+                            themeMode = themeMode,
+                            liteAnimations = effectiveLiteAnimations,
+                            onRequestNotifications = requestNotifAction
+                        )
+                        AppUpdateDialog(
+                            isOpen = showUpdateDialog,
+                            savedRepoSlug = savedGithubRepo,
+                            onSaveRepoSlug = { viewModel.saveGithubRepoSlug(it) },
+                            onDismiss = { viewModel.dismissUpdateDialog() },
+                            tc = tc
+                        )
+                        com.example.ui.components.RestrictedSettingsGuideDialog(
+                            isOpen = uiState.showRestrictedSettingsGuide,
+                            isShellPrivileged = uiState.privilegeStatus.isRootGranted ||
+                                uiState.privilegeStatus.isAdbEngineConnected,
+                            onOpenAppInfo = { viewModel.openOwnAppInfoSettings() },
+                            onOpenUsageAccessDirect = { viewModel.openUsageAccessDirect() },
+                            onAutoUnlockWithBridge = { viewModel.autoUnlockRestrictedViaBridge() },
+                            onDismiss = { viewModel.dismissRestrictedSettingsGuide() }
+                        )
+                        com.example.ui.components.SafeResolutionConfirmDialog(
+                            state = uiState.safeResolutionState,
+                            onConfirmKeep = { viewModel.confirmSafeDisplayResolution() },
+                            onRevertNow = { viewModel.resetDisplayResolutionToNative(autoExpired = false) }
+                        )
+                        LanguagePickerDialog(
+                            isOpen = uiState.showLanguagePicker,
+                            selectedLanguage = currentLangEnum,
+                            onSelectLanguage = { viewModel.setAppLanguage(it.code) },
+                            onDismiss = { viewModel.dismissLanguagePicker() }
+                        )
+                    }
                 }
             }
         }
@@ -241,6 +321,8 @@ private fun SystemPulseAppShell(
     gameGraphicsConfig: com.example.data.GameGraphicsConfig,
     thermalConfig: com.example.data.ThermalAlertConfig,
     antiLagConfig: com.example.data.AntiLagConfig,
+    currentLanguage: AppLanguage,
+    downloadTasks: List<com.example.data.DownloadTask>,
     themeMode: String,
     liteAnimations: Boolean,
     onRequestNotifications: () -> Unit
@@ -266,13 +348,14 @@ private fun SystemPulseAppShell(
         Triple(MainTab.BATTERY, appText("البطارية", "Battery"), Icons.Rounded.BatteryChargingFull to Icons.Outlined.BatteryChargingFull),
         Triple(MainTab.TASK_MANAGER, appText("المهام", "Tasks"), Icons.Rounded.Dns to Icons.Outlined.Dns),
         Triple(MainTab.GAMES, appText("الألعاب", "Games"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
+        Triple(MainTab.DOWNLOADS, appText("التنزيل", "Downloads"), Icons.Rounded.Download to Icons.Outlined.Download),
         Triple(MainTab.TOOLS, appText("الأدوات", "Tools"), Icons.Rounded.Tune to Icons.Outlined.Tune),
         Triple(MainTab.CLEANER, appText("التنظيف", "Clean"), Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
-        val useScrollableNav = maxWidth < 390.dp
+        val useScrollableNav = maxWidth < 460.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -318,7 +401,7 @@ private fun SystemPulseAppShell(
                                         border = if (selected) {
                                             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                                         } else null,
-                                        modifier = (if (useScrollableNav) Modifier.width(56.dp) else Modifier.weight(1f))
+                                        modifier = (if (useScrollableNav) Modifier.width(58.dp) else Modifier.weight(1f))
                                             .height(54.dp)
                                             .testTag("nav_${tab.name.lowercase()}")
                                     ) {
@@ -400,10 +483,16 @@ private fun SystemPulseAppShell(
                             themeMode = themeMode,
                             liteAnimations = liteAnimations,
                             adbCommand = viewModel.getAdbGrantCommand(),
+                            currentLanguage = currentLanguage,
+                            activeDownloadsCount = downloadTasks.count {
+                                it.status == com.example.data.DownloadStatus.DOWNLOADING ||
+                                    it.status == com.example.data.DownloadStatus.PROBING
+                            },
                             onToggleTheme = {
                                 viewModel.setThemeMode(if (themeMode == "DARK") "LIGHT" else "DARK")
                             },
                             onToggleLanguage = { viewModel.toggleAppLanguage() },
+                            onOpenLanguagePicker = { viewModel.openLanguagePicker() },
                             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
                             onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
                             onRequestRoot = { viewModel.requestRootAccess() },
@@ -426,6 +515,8 @@ private fun SystemPulseAppShell(
                             onTestNetworkLatency = { viewModel.testNetworkLatency() },
                             onCopyAdbCommand = { viewModel.copyAdbCommand() },
                             onEnableFreeform = { viewModel.enableFreeformSupport() },
+                            onLaunchSplitScreen = { viewModel.launchDeveloperOptionsSplitScreen() },
+                            onLaunchFloatingQuickPair = { viewModel.launchFloatingAdbQuickPairOverDevOptions() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
                             onToggleLiteAnimations = { viewModel.setLiteAnimations(it) },
                             onOpenPerformance = { component ->
@@ -576,6 +667,21 @@ private fun SystemPulseAppShell(
                             onResetResolution = { viewModel.resetDisplayResolutionToNative() }
                         )
 
+                        MainTab.DOWNLOADS -> DownloadsScreen(
+                            tasks = downloadTasks,
+                            pendingUrl = uiState.pendingDownloadUrl,
+                            onConsumePendingUrl = { viewModel.consumePendingDownloadUrl() },
+                            onStartDownload = { url, conns, customName, referer, mime ->
+                                viewModel.startMultiDownload(url, conns, customName, referer, mime)
+                            },
+                            onPauseDownload = { viewModel.pauseDownload(it) },
+                            onResumeDownload = { viewModel.resumeDownload(it) },
+                            onDeleteDownload = { viewModel.deleteDownload(it) },
+                            onOpenTask = { viewModel.openDownloadedFile(it) },
+                            onShareTask = { viewModel.shareDownloadedFile(it) },
+                            onClearCompleted = { viewModel.clearCompletedDownloads() }
+                        )
+
                         MainTab.TOOLS -> ToolsScreen(
                             uiState = uiState,
                             onToggleProtected = { viewModel.toggleProtected(it) },
@@ -603,7 +709,12 @@ private fun SystemPulseAppShell(
                             onRunDiskBenchmark = { viewModel.runDiskSpeedBenchmark() },
                             onRunStorageTrim = { viewModel.runStorageTrim() },
                             onSelectSystemRefreshRate = { viewModel.setSystemRefreshRateHz(it) },
-                            onSelectAnimationScale = { viewModel.setSystemAnimationScale(it) }
+                            onSelectAnimationScale = { viewModel.setSystemAnimationScale(it) },
+                            onLaunchDevOptionsSplitScreen = { viewModel.launchDeveloperOptionsSplitScreen() },
+                            onForceEnableSplitScreen = { viewModel.forceEnableSplitScreenAndFreeform() },
+                            onLaunchTwoAppsSplitScreen = { p1, p2 -> viewModel.launchTwoAppsSplitScreen(p1, p2) },
+                            onOpenInAppMiniBrowser = { viewModel.setInAppMiniBrowserOpen(true) },
+                            onRerunSetupWizard = { viewModel.openSetupWizardManually() }
                         )
 
                         MainTab.CLEANER -> CleanerScreen(

@@ -3,6 +3,7 @@ package com.example.overlay
 import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -30,12 +31,14 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.data.AntiLagConfig
 import com.example.data.AppPreferencesRepository
+import com.example.data.BuiltInAdbState
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
 import com.example.data.GameGraphicsConfig
 import com.example.data.GameModeConfig
 import com.example.data.GameModeProfile
 import com.example.data.ManagedAppInfo
+import com.example.data.MultiConnectionDownloadEngine
 import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeStatusSnapshot
 import com.example.data.SystemTelemetryEngine
@@ -68,6 +71,7 @@ class FloatingGameHudService : Service() {
     private lateinit var prefs: AppPreferencesRepository
     private lateinit var engine: SystemTelemetryEngine
     private lateinit var fpsTracker: FpsMeterTracker
+    private lateinit var downloadEngine: MultiConnectionDownloadEngine
 
     private var hudOverlayView: ComposeView? = null
     private var hudLifecycleOwner: OverlayLifecycleOwner? = null
@@ -85,11 +89,16 @@ class FloatingGameHudService : Service() {
     private var miniPopupLifecycleOwner: OverlayLifecycleOwner? = null
     private var miniPopupLayoutParams: WindowManager.LayoutParams? = null
 
+    private var adbQuickPairView: ComposeView? = null
+    private var adbQuickPairLifecycleOwner: OverlayLifecycleOwner? = null
+    private var adbQuickPairLayoutParams: WindowManager.LayoutParams? = null
+
     private val telemetryFlow = MutableStateFlow(TelemetrySnapshot())
     private val graphicsConfigFlow = MutableStateFlow(GameGraphicsConfig())
     private val gameModeConfigFlow = MutableStateFlow(GameModeConfig())
     private val antiLagConfigFlow = MutableStateFlow(AntiLagConfig())
     private val privilegeStatusFlow = MutableStateFlow(PrivilegeStatusSnapshot())
+    private val builtInAdbStateFlow = MutableStateFlow(BuiltInAdbState())
     private val quickAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val allAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val themeModeFlow = MutableStateFlow("DARK")
@@ -128,6 +137,7 @@ class FloatingGameHudService : Service() {
         engine = SystemTelemetryEngine(this)
         engine.privilegeBridge.initialize()
         fpsTracker = FpsMeterTracker(this)
+        downloadEngine = MultiConnectionDownloadEngine(this)
         cachedLauncherPackages = resolveLauncherPackages()
     }
 
@@ -138,6 +148,17 @@ class FloatingGameHudService : Service() {
                 stopSelf()
             }
             return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_SHOW_ADB_QUICK_PAIR) {
+            if (!canDrawOverlays(this)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            startForegroundNotification()
+            startCollectors()
+            ensureAdbQuickPairAttached()
+            return START_STICKY
         }
 
         if (intent?.action == ACTION_UNLOCK_TOUCH_THROUGH) {
@@ -248,6 +269,7 @@ class FloatingGameHudService : Service() {
         serviceScope.launch { prefs.themeMode.collect { themeModeFlow.value = it } }
         serviceScope.launch { prefs.appLanguage.collect { appLanguageFlow.value = it } }
         serviceScope.launch { engine.privilegeBridge.status.collect { privilegeStatusFlow.value = it } }
+        serviceScope.launch { engine.builtInAdb.state.collect { builtInAdbStateFlow.value = it } }
         serviceScope.launch { prefs.protectedPackages.collect { protectedPackagesFlow.value = it } }
         serviceScope.launch { prefs.restrictedPackages.collect { restrictedPackagesFlow.value = it } }
         serviceScope.launch {
@@ -740,6 +762,7 @@ class FloatingGameHudService : Service() {
                             allUserApps = selectableApps,
                             pinnedPackages = cfg.pinnedOverlayApps,
                             pendingPopupApp = pendingPopupApp,
+                            hasClipboardUrl = hasClipboardDownloadUrl(),
                             onExpandedChanged = { exp ->
                                 isSideDockExpandedFlow.value = exp
                                 if (!exp) pendingPopupAppFlow.value = null
@@ -840,7 +863,10 @@ class FloatingGameHudService : Service() {
                             onTogglePinApp = { pkg ->
                                 serviceScope.launch { prefs.togglePinnedOverlayApp(pkg) }
                             },
-                            onOpenDeviceStatusPopup = { openDeviceStatusMiniPopup() }
+                            onOpenDeviceStatusPopup = { openDeviceStatusMiniPopup() },
+                            onQuickDownloadClipboard = { triggerQuickDownloadClipboard() },
+                            onLaunchCurrentSplitScreen = { triggerQuickSplitCurrentApp() },
+                            onOpenAdbQuickPair = { ensureAdbQuickPairAttached() }
                         )
                     }
                 }
@@ -968,7 +994,9 @@ class FloatingGameHudService : Service() {
                             },
                             onClosePopup = {
                                 miniPopupStateFlow.value = miniPopupStateFlow.value.copy(isOpen = false)
-                            }
+                            },
+                            onLaunchSplitQuick = { triggerQuickSplitCurrentApp() },
+                            onQuickDownloadClipboard = { triggerQuickDownloadClipboard() }
                         )
                     }
                 }
@@ -985,6 +1013,135 @@ class FloatingGameHudService : Service() {
         miniPopupLifecycleOwner?.onDestroy()
         miniPopupLifecycleOwner = null
         miniPopupLayoutParams = null
+    }
+    // endregion
+
+    // region 5. Floating Quick-Pair ADB Bar (stays above Developer Options)
+    private fun ensureAdbQuickPairAttached() {
+        engine.builtInAdb.startDiscovery()
+        engine.builtInAdb.startAutoClipboardMonitor()
+        if (adbQuickPairView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        adbQuickPairLifecycleOwner = owner
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = 72
+        }
+        adbQuickPairLayoutParams = params
+
+        val view = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                val adbState by builtInAdbStateFlow.collectAsStateWithLifecycle()
+                val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
+                    SystemPulseTheme(themeMode = themeMode) {
+                        FloatingAdbQuickPairOverlay(
+                            adbState = adbState,
+                            onDragDelta = { dx, dy ->
+                                adbQuickPairLayoutParams?.let { lp ->
+                                    lp.x = lp.x + dx.roundToInt()
+                                    lp.y = (lp.y + dy.roundToInt()).coerceAtLeast(16)
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onReadClipboard = { readClipboardText() },
+                            onSubmitPair = { pin, port ->
+                                serviceScope.launch {
+                                    val result = engine.builtInAdb.attemptPairAndConnect(
+                                        pairingCode = pin,
+                                        manualPort = port,
+                                        privilegeBridge = engine.privilegeBridge
+                                    )
+                                    if (result.isConnected) {
+                                        engine.privilegeBridge.refreshStatus()
+                                        showTransientNote("تم الاقتران وتشغيل المحرك بنجاح!")
+                                        delay(1300L)
+                                        detachAdbQuickPair()
+                                    }
+                                }
+                            },
+                            onClose = { detachAdbQuickPair() }
+                        )
+                    }
+                }
+            }
+        }
+
+        adbQuickPairView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun detachAdbQuickPair() {
+        adbQuickPairView?.let { v -> runCatching { windowManager.removeView(v) } }
+        adbQuickPairView = null
+        adbQuickPairLifecycleOwner?.onDestroy()
+        adbQuickPairLifecycleOwner = null
+        adbQuickPairLayoutParams = null
+    }
+
+    private fun readClipboardText(): String? {
+        return runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        }.getOrNull()
+    }
+
+    private fun hasClipboardDownloadUrl(): Boolean {
+        val text = readClipboardText() ?: return false
+        return MultiConnectionDownloadEngine.normalizeDownloadUrl(text) != null
+    }
+
+    private fun triggerQuickDownloadClipboard() {
+        val clip = readClipboardText()
+        val url = clip?.let { MultiConnectionDownloadEngine.normalizeDownloadUrl(it) }
+        if (url != null) {
+            val task = downloadEngine.startDownload(rawUrl = url, requestedConnections = 64)
+            if (task != null) {
+                showTransientNote("بدأ تنزيل IDM (64 اتصال): ${task.fileName}")
+                return
+            }
+        }
+        val openDownloads = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, clip.orEmpty())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        runCatching { startActivity(openDownloads) }
+        showTransientNote("افتح محرك IDM لإدخال الرابط أو التقاط الفيديو")
+    }
+
+    private fun triggerQuickSplitCurrentApp() {
+        val candidate = quickAppsFlow.value.firstOrNull { it.packageName != lastDetectedForegroundPkg }
+            ?: allAppsFlow.value.firstOrNull { !it.isSystemApp && it.packageName != packageName && it.packageName != lastDetectedForegroundPkg }
+        if (candidate != null && engine.launchAppSplitAdjacent(candidate.packageName)) {
+            showTransientNote("تم تشغيل تقسيم الشاشة مع ${candidate.appName}")
+        } else {
+            val openApp = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            }
+            val started = runCatching { startActivity(openApp); true }.getOrDefault(false)
+            showTransientNote(
+                if (started) "تم تفعيل وضع تقسيم الشاشة"
+                else "استخدم زر التبديل السريع للتطبيقات لفتح تقسيم الشاشة"
+            )
+        }
     }
     // endregion
 
@@ -1124,6 +1281,7 @@ class FloatingGameHudService : Service() {
         detachSideDock()
         detachEntryBanner()
         detachMiniPopup()
+        detachAdbQuickPair()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -1135,6 +1293,7 @@ class FloatingGameHudService : Service() {
         const val ACTION_STOP_OVERLAY = "com.example.action.STOP_FLOATING_HUD"
         const val ACTION_TRIGGER_GAME_ENTRY = "com.example.action.TRIGGER_GAME_ENTRY"
         const val ACTION_UNLOCK_TOUCH_THROUGH = "com.example.action.UNLOCK_TOUCH_THROUGH"
+        const val ACTION_SHOW_ADB_QUICK_PAIR = "com.example.action.SHOW_ADB_QUICK_PAIR"
         const val EXTRA_APP_NAME = "extra_app_name"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_IS_GAME = "extra_is_game"
@@ -1161,6 +1320,20 @@ class FloatingGameHudService : Service() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
             return am.isLowRamDevice && !canDrawOverlays(context)
+        }
+
+        fun showAdbQuickPairBar(context: Context) {
+            if (!canDrawOverlays(context)) return
+            val intent = Intent(context, FloatingGameHudService::class.java).apply {
+                action = ACTION_SHOW_ADB_QUICK_PAIR
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
         }
 
         fun triggerGameEntryAnimation(

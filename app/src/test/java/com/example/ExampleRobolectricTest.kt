@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AdbPairingClient
 import com.example.data.AdbProtocolClient
 import com.example.data.AntiLagConfig
 import com.example.data.BatteryChargerEngine
@@ -12,6 +13,7 @@ import com.example.data.BuiltInAdbEngine
 import com.example.data.DeepStorageCleaner
 import com.example.data.DnsShieldMode
 import com.example.data.DnsShieldState
+import com.example.data.DownloadMediaType
 import com.example.data.ElevatedPrivilegeBridge
 import com.example.data.FpsMeterTracker
 import com.example.data.FrameGenLevel
@@ -22,8 +24,13 @@ import com.example.data.JunkCategoryGroup
 import com.example.data.JunkCategoryType
 import com.example.data.JunkScanItem
 import com.example.data.MainTab
+import com.example.data.MultiConnectionDownloadEngine
 import com.example.data.OverlayPositionPreset
 import com.example.data.PrivilegeTier
+import com.example.ui.localization.AppLanguage
+import com.example.ui.localization.appTextForEnum
+import com.example.ui.localization.appTextForLang
+import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.data.RootAccessManager
 import com.example.data.RootFailureReason
 import com.example.data.RootManagerType
@@ -466,6 +473,16 @@ class ExampleRobolectricTest {
         engine.applyQuickPairCodeAndPort("445566", 39012)
         assertEquals("445566", engine.state.value.autoDetectedCode)
         assertEquals(39012, engine.state.value.autoDetectedPort)
+
+        var notifiedCode = ""
+        var notifiedPort: Int? = null
+        BuiltInAdbEngine.onQuickPairSubmitted = { c, p ->
+            notifiedCode = c
+            notifiedPort = p
+        }
+        BuiltInAdbEngine.submitQuickPairFromNotification("رمز 987654 المنفذ 41235")
+        assertEquals("987654", notifiedCode)
+        assertEquals(41235, notifiedPort)
     }
 
     @Test
@@ -564,5 +581,82 @@ class ExampleRobolectricTest {
         assertTrue(outcome.summaryEn.isNotBlank())
         assertFalse(tempLeftover.exists())
         bridge.destroy()
+    }
+
+    @Test
+    fun `adb spake25519 key agreement and pairing aes128gcm roundtrip succeed`() {
+        val secret = "123456".toByteArray(Charsets.UTF_8)
+        val client = AdbPairingClient.Spake25519Role.createClient(secret)
+        val server = AdbPairingClient.Spake25519Role.createServerForTest(secret)
+
+        val clientMsg = client.generateMessage()
+        val serverMsg = server.generateMessage()
+        assertEquals(32, clientMsg.size)
+        assertEquals(32, serverMsg.size)
+
+        val aliceKey = client.processPeerMessage(serverMsg)
+        val bobKey = server.processPeerMessage(clientMsg)
+        assertTrue(aliceKey.contentEquals(bobKey))
+
+        val aliceCipher = AdbPairingClient.PairingAes128Gcm(aliceKey)
+        val bobCipher = AdbPairingClient.PairingAes128Gcm(bobKey)
+        val peerPayload = ByteArray(8192) { (it % 127).toByte() }
+
+        val encrypted = aliceCipher.encrypt(peerPayload)
+        val decrypted = bobCipher.decrypt(encrypted)
+        assertTrue(peerPayload.contentEquals(decrypted))
+    }
+
+    @Test
+    fun `multi-connection download engine clamps 1 to 128 threads and classifies media`() {
+        assertEquals(1, MultiConnectionDownloadEngine.clampConnections(0))
+        assertEquals(64, MultiConnectionDownloadEngine.clampConnections(64))
+        assertEquals(128, MultiConnectionDownloadEngine.clampConnections(999))
+
+        val tinySegments = MultiConnectionDownloadEngine.buildSegments(totalBytes = 10_000L, requestedConnections = 128)
+        assertEquals(1, tinySegments.size)
+
+        val segments = MultiConnectionDownloadEngine.buildSegments(totalBytes = 10_000_000L, requestedConnections = 128)
+        assertEquals(128, segments.size)
+        assertEquals(0L, segments.first().startByte)
+        assertEquals(9_999_999L, segments.last().endByte)
+        val coveredBytes = segments.sumOf { it.endByte - it.startByte + 1L }
+        assertEquals(10_000_000L, coveredBytes)
+
+        assertTrue(MultiConnectionDownloadEngine.isSniffableMediaUrl("https://cdn.example.com/movie_1080p.mp4"))
+        assertTrue(MultiConnectionDownloadEngine.isSniffableMediaUrl("https://img.example.com/wallpaper_4k.webp"))
+        assertEquals(
+            DownloadMediaType.VIDEO,
+            MultiConnectionDownloadEngine.classifyMediaType("https://cdn.example.com/clip.mp4", "video/mp4", "clip.mp4")
+        )
+        assertEquals(
+            DownloadMediaType.IMAGE,
+            MultiConnectionDownloadEngine.classifyMediaType("https://cdn.example.com/pic.png", "image/png", "pic.png")
+        )
+        assertEquals(
+            "bundle_v2.apk",
+            MultiConnectionDownloadEngine.parseContentDispositionFilename("attachment; filename=\"bundle_v2.apk\"")
+        )
+        assertEquals(
+            "https://example.com/file.zip",
+            MultiConnectionDownloadEngine.normalizeDownloadUrl("  Check https://example.com/file.zip now! ")
+        )
+    }
+
+    @Test
+    fun `localization supports 16 world languages with accurate directionality and dictionaries`() {
+        assertTrue(AppLanguage.entries.size >= 16)
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, getLayoutDirectionForLanguage("ARABIC"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, getLayoutDirectionForLanguage("PERSIAN"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, getLayoutDirectionForLanguage("URDU"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Ltr, getLayoutDirectionForLanguage("ENGLISH"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Ltr, getLayoutDirectionForLanguage("JAPANESE"))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Ltr, getLayoutDirectionForLanguage("FRENCH"))
+
+        val frText = appTextForEnum(AppLanguage.FRENCH, "الرئيسية", "Home")
+        val esText = appTextForEnum(AppLanguage.SPANISH, "الأداء", "Performance")
+        assertTrue(frText.isNotBlank())
+        assertTrue(esText.isNotBlank())
+        assertTrue(MainTab.entries.contains(MainTab.DOWNLOADS))
     }
 }

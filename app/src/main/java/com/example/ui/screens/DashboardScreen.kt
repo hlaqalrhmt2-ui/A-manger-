@@ -69,8 +69,11 @@ import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricSmall
 import com.example.viewmodel.SystemPulseUiState
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.localization.AppLanguage
 import com.example.ui.localization.appText
 import com.example.ui.components.ElevatedPermissionsCard
 import com.example.ui.components.TurboBoostButton
@@ -82,8 +85,11 @@ fun DashboardScreen(
     themeMode: String,
     liteAnimations: Boolean,
     adbCommand: String,
+    currentLanguage: AppLanguage = AppLanguage.ARABIC,
+    activeDownloadsCount: Int = 0,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
+    onOpenLanguagePicker: () -> Unit = onToggleLanguage,
     onOpenUpdateDialog: () -> Unit,
     onSmartBoost: () -> Unit,
     onRequestRoot: () -> Unit,
@@ -106,6 +112,8 @@ fun DashboardScreen(
     onTestNetworkLatency: () -> Unit = {},
     onCopyAdbCommand: () -> Unit,
     onEnableFreeform: () -> Unit,
+    onLaunchSplitScreen: () -> Unit = onOpenDeveloperSettings,
+    onLaunchFloatingQuickPair: () -> Unit = onOpenDeveloperSettings,
     onToggleGameMode: () -> Unit,
     onToggleLiteAnimations: (Boolean) -> Unit,
     onOpenPerformance: (PerformanceComponent) -> Unit,
@@ -224,9 +232,9 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Language Switcher Button (48.dp min touch target)
+                    // Language Switcher Button (16 World Languages, 48.dp min touch target)
                     Surface(
-                        onClick = onToggleLanguage,
+                        onClick = onOpenLanguagePicker,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, tc.cardBorder),
@@ -246,7 +254,7 @@ fun DashboardScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = appText("EN", "عربي"),
+                                text = currentLanguage.shortBadge,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -323,9 +331,9 @@ fun DashboardScreen(
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 val statusTitle = when {
-                                    telemetry.healthScore >= 85 -> "الأداء مستقر وممتاز"
-                                    telemetry.healthScore >= 60 -> "حمل متوسط على الموارد"
-                                    else -> "يُنصح بتحسين الذاكرة"
+                                    telemetry.healthScore >= 85 -> appText("الأداء مستقر وممتاز", "Performance Optimal")
+                                    telemetry.healthScore >= 60 -> appText("حمل متوسط على الموارد", "Balanced Resource Load")
+                                    else -> appText("يُنصح بتحسين الذاكرة", "Memory Boost Advised")
                                 }
                                 Text(
                                     text = statusTitle,
@@ -333,7 +341,10 @@ fun DashboardScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "متاح: ${formatBytes(telemetry.ramAvailableBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                                    text = appText(
+                                        "متاح: ${formatBytes(telemetry.ramAvailableBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
+                                        "Free: ${formatBytes(telemetry.ramAvailableBytes)} / ${formatBytes(telemetry.ramTotalBytes)}"
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tc.mutedText
                                 )
@@ -343,7 +354,10 @@ fun DashboardScreen(
                                     " • ${formatClockMhz(clockDisplay, compact = true)}"
                                 } else ""
                                 Text(
-                                    text = "${telemetry.cpuCores} أنوية$clockBadge • ${telemetry.batteryTempCelsius.roundToInt()}°C • ${telemetry.refreshRateHz.roundToInt()}Hz",
+                                    text = appText(
+                                        "${telemetry.cpuCores} أنوية$clockBadge • ${telemetry.batteryTempCelsius.roundToInt()}°C • ${telemetry.refreshRateHz.roundToInt()}Hz",
+                                        "${telemetry.cpuCores} Cores$clockBadge • ${telemetry.batteryTempCelsius.roundToInt()}°C • ${telemetry.refreshRateHz.roundToInt()}Hz"
+                                    ),
                                     style = MonoMetricSmall,
                                     color = tc.cpuAccent
                                 )
@@ -398,6 +412,7 @@ fun DashboardScreen(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, if (root.isRootGranted) tc.ramAccent.copy(alpha = 0.5f) else tc.cardBorder),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .fillMaxWidth()
                     .testTag("dashboard_hardware_strip")
             ) {
@@ -415,7 +430,7 @@ fun DashboardScreen(
                     ) {
                         Icon(
                             imageVector = if (root.isRootGranted) Icons.Rounded.VerifiedUser else Icons.Rounded.DeveloperBoard,
-                            contentDescription = "مكونات الجهاز",
+                            contentDescription = appText("مكونات الجهاز", "Hardware Specs"),
                             tint = if (root.isRootGranted) tc.ramAccent else tc.cpuAccent,
                             modifier = Modifier.size(22.dp)
                         )
@@ -427,7 +442,10 @@ fun DashboardScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${specs.sensorCount} مستشعر • ${specs.cameraCount} كاميرا • اضغط لعرض كل المكونات",
+                                text = appText(
+                                    "${specs.sensorCount} مستشعر • ${specs.cameraCount} كاميرا • اضغط لعرض كل المكونات",
+                                    "${specs.sensorCount} Sensors • ${specs.cameraCount} Cameras • Tap for full specs"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText,
                                 maxLines = 1,
@@ -444,7 +462,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("روت")
+                            Text(appText("روت", "Root"))
                         }
                     }
                 }
@@ -479,11 +497,13 @@ fun DashboardScreen(
                 onOpenBatteryUnrestricted = onOpenBatteryUnrestricted,
                 onRequestNotifications = onRequestNotifications,
                 onCopyAdbCommand = onCopyAdbCommand,
-                onEnableFreeform = onEnableFreeform
+                onEnableFreeform = onEnableFreeform,
+                onLaunchSplitScreen = onLaunchSplitScreen,
+                onLaunchFloatingQuickPair = onLaunchFloatingQuickPair
             )
         }
 
-        // Pro Power Features Row (Extra Hardware & System Tools)
+        // Pro Power Features 2x2 Grid (including IDM 128x Downloader)
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -521,6 +541,11 @@ fun DashboardScreen(
                                 .weight(1f)
                                 .testTag("dashboard_cooler_tile")
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         DashboardPowerTile(
                             title = appText("قياس Ping", "Ping Test"),
                             subtitle = uiState.networkLatencyMs?.let { "${it}ms" } ?: appText("فحص", "Test"),
@@ -529,6 +554,19 @@ fun DashboardScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("dashboard_ping_tile")
+                        )
+                        DashboardPowerTile(
+                            title = appText("محرك 128x IDM", "IDM 128x"),
+                            subtitle = if (activeDownloadsCount > 0) {
+                                appText("$activeDownloadsCount نشط", "$activeDownloadsCount active")
+                            } else {
+                                appText("تنزيل والتقاط", "Download Hub")
+                            },
+                            accent = tc.ramAccent,
+                            onClick = { onNavigateTab(MainTab.DOWNLOADS) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_downloads_tile")
                         )
                     }
                 }
@@ -543,7 +581,7 @@ fun DashboardScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "الأداء الحي",
+                    text = appText("الأداء الحي", "Live Performance"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -558,7 +596,7 @@ fun DashboardScreen(
                             .background(tc.ramAccent)
                     )
                     Text(
-                        text = "مباشر",
+                        text = appText("مباشر", "LIVE"),
                         style = MaterialTheme.typography.labelSmall,
                         color = tc.ramAccent
                     )
@@ -575,15 +613,17 @@ fun DashboardScreen(
                 ) {
                     val cpuClockVal = telemetry.cpuPeakCurrentMhz.takeIf { it > 0 }
                         ?: telemetry.cpuMaxPossibleMhz
+                    val coreWord = appText("أنوية", "Cores")
+                    val maxWord = appText("أقصى", "Max")
                     val cpuSub = when {
                         telemetry.cpuPeakCurrentMhz > 0 ->
-                            "${formatClockMhz(telemetry.cpuPeakCurrentMhz)} • ${telemetry.cpuCores} أنوية"
+                            "${formatClockMhz(telemetry.cpuPeakCurrentMhz)} • ${telemetry.cpuCores} $coreWord"
                         telemetry.cpuMaxPossibleMhz > 0 ->
-                            "أقصى ${formatClockMhz(telemetry.cpuMaxPossibleMhz)} • ${telemetry.cpuCores} أنوية"
-                        else -> "${telemetry.cpuCores} أنوية"
+                            "$maxWord ${formatClockMhz(telemetry.cpuMaxPossibleMhz)} • ${telemetry.cpuCores} $coreWord"
+                        else -> "${telemetry.cpuCores} $coreWord"
                     }
                     TelemetryBentoCard(
-                        title = "المعالج CPU",
+                        title = appText("المعالج CPU", "CPU"),
                         primaryMetric = if (cpuClockVal > 0) {
                             "${formatPercent(telemetry.cpuUsagePercent)} • ${formatClockMhz(cpuClockVal, compact = true)}"
                         } else {
@@ -599,7 +639,7 @@ fun DashboardScreen(
                             .testTag("bento_cpu_card")
                     )
                     TelemetryBentoCard(
-                        title = "الذاكرة RAM",
+                        title = appText("الذاكرة RAM", "RAM"),
                         primaryMetric = formatPercent(telemetry.ramPercent),
                         subtitle = "${formatBytes(telemetry.ramUsedBytes)} / ${formatBytes(telemetry.ramTotalBytes)}",
                         icon = Icons.Rounded.Memory,
@@ -618,7 +658,7 @@ fun DashboardScreen(
                 ) {
                     val gpuPercent = telemetry.gpuUsagePercent
                     TelemetryBentoCard(
-                        title = "الرسوميات GPU",
+                        title = appText("الرسوميات GPU", "GPU"),
                         primaryMetric = gpuPercent?.let { formatPercent(it) } ?: appText("مقفل • ADB/Root", "Locked"),
                         subtitle = specs.gpuRenderer.take(18),
                         icon = Icons.Rounded.VideogameAsset,
@@ -648,7 +688,9 @@ fun DashboardScreen(
         // Quick Game Mode Card
         item {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
@@ -681,19 +723,22 @@ fun DashboardScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SportsEsports,
-                                contentDescription = "وضع الألعاب",
+                                contentDescription = appText("وضع الألعاب", "Game Mode"),
                                 tint = if (gameModeConfig.isActive) tc.ramAccent else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Column {
                             Text(
-                                text = "وضع الألعاب",
+                                text = appText("وضع الألعاب", "Game Mode"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (gameModeConfig.isActive) "نشط الآن • أقصى أداء"
-                                else "تهيئة الألعاب وتوجيه الموارد",
+                                text = if (gameModeConfig.isActive) {
+                                    appText("نشط الآن • أقصى أداء", "Active Now • Peak Performance")
+                                } else {
+                                    appText("تهيئة الألعاب وتوجيه الموارد", "Tune games & prioritize resources")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
@@ -731,12 +776,12 @@ fun DashboardScreen(
                         Icon(Icons.Rounded.Tune, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(20.dp))
                         Column {
                             Text(
-                                text = "وضع الأجهزة الخفيفة",
+                                text = appText("وضع الأجهزة الخفيفة", "Lite Device Mode"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "تقليل المؤثرات لتوفير البطارية والرام",
+                                text = appText("تقليل المؤثرات لتوفير البطارية والرام", "Reduce effects to save RAM & battery"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
@@ -757,9 +802,9 @@ fun DashboardScreen(
 private fun DeviceTierBadge(tier: DeviceTier) {
     val tc = LocalTelemetryColors.current
     val (label, color) = when (tier) {
-        DeviceTier.HIGH_END -> "فئة قوية" to tc.ramAccent
-        DeviceTier.BALANCED -> "متوازن" to tc.cpuAccent
-        DeviceTier.LITE_DEVICE -> "فئة خفيفة" to tc.batteryAccent
+        DeviceTier.HIGH_END -> appText("فئة قوية", "Flagship") to tc.ramAccent
+        DeviceTier.BALANCED -> appText("متوازن", "Balanced") to tc.cpuAccent
+        DeviceTier.LITE_DEVICE -> appText("فئة خفيفة", "Lite") to tc.batteryAccent
     }
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -787,10 +832,10 @@ private fun DashboardPowerTile(
         shape = RoundedCornerShape(12.dp),
         color = accent.copy(alpha = 0.11f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
-        modifier = modifier
+        modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
