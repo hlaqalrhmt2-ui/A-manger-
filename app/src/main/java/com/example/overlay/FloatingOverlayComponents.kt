@@ -2254,3 +2254,151 @@ private fun HudMiniStat(
         }
     }
 }
+
+/**
+ * Compact draggable Cross-App Media & File Catcher bubble that floats over ANY app
+ * (YouTube, TikTok, Instagram, Telegram, browsers, etc.) without opening Chrome.
+ */
+@Composable
+fun FloatingMediaCatcherOverlay(
+    statusHint: String?,
+    onDragDelta: (Float, Float) -> Unit,
+    onCatchClipboardUrl: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onClose: () -> Unit
+) {
+    val tc = LocalTelemetryColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = if (expanded) RoundedCornerShape(20.dp) else CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.5.dp, tc.ramAccent),
+        shadowElevation = 12.dp,
+        modifier = Modifier
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDragDelta(dragAmount.x, dragAmount.y)
+                }
+            }
+            .testTag("floating_media_catcher_bubble")
+    ) {
+        if (!expanded) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable { expanded = true }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Radar,
+                    contentDescription = appText("صائد الملفات العائم", "Floating File Catcher"),
+                    tint = tc.ramAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = appText("صيد", "Catch"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = tc.ramAccent
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .width(236.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Radar, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = appText("صائد الملفات 128x", "File Catcher 128x"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row {
+                        IconButton(onClick = { expanded = false }) {
+                            Icon(Icons.Rounded.Minimize, contentDescription = appText("تصغير", "Minimize"), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Rounded.Close, contentDescription = appText("إغلاق", "Close"), tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                if (!statusHint.isNullOrBlank()) {
+                    Text(
+                        text = statusHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.cpuAccent,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = onCatchClipboardUrl,
+                        shape = RoundedCornerShape(12.dp),
+                        color = tc.ramAccent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("floating_catcher_grab_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color(0xFF07110D), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = appText("التقاط", "Grab"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF07110D)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenDownloads,
+                        shape = RoundedCornerShape(12.dp),
+                        color = tc.cpuAccent.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, tc.cpuAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("floating_catcher_open_queue_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = appText("القائمة", "Queue"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tc.cpuAccent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -41,7 +41,9 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Splitscreen
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -88,10 +92,12 @@ import com.example.ui.screens.BatteryMonitorScreen
 import com.example.ui.screens.CleanerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DownloadsScreen
+import com.example.ui.screens.DualPaneSplitScreen
 import com.example.ui.screens.FirstTimeSetupWizardScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.PerformanceScreen
 import com.example.ui.screens.TaskManagerScreen
+import com.example.ui.screens.ThemeStudioScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.localization.AppLanguage
@@ -100,6 +106,7 @@ import com.example.ui.localization.LocalAppLanguage
 import com.example.ui.localization.appText
 import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.ui.theme.LocalTelemetryColors
+import com.example.ui.theme.LocalThemeVisualConfig
 import com.example.ui.theme.SystemPulseTheme
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +151,9 @@ class MainActivity : ComponentActivity() {
             val savedGithubRepo by viewModel.githubRepoSlug.collectAsStateWithLifecycle()
             val setupCompleted by viewModel.setupCompleted.collectAsStateWithLifecycle()
             val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
+            val downloadSpeedLimitMb by viewModel.downloadSpeedLimitMb.collectAsStateWithLifecycle()
+            val capturedLinksHistory by viewModel.capturedLinksHistory.collectAsStateWithLifecycle()
+            val themeOverrides by viewModel.themeOverrides.collectAsStateWithLifecycle()
             val pendingIntentText by incomingSharedTextFlow.collectAsStateWithLifecycle()
 
             LaunchedEffect(pendingIntentText) {
@@ -151,6 +161,14 @@ class MainActivity : ComponentActivity() {
                 if (!txt.isNullOrBlank()) {
                     viewModel.handleIncomingSharedText(txt)
                     incomingSharedTextFlow.value = null
+                }
+            }
+
+            LaunchedEffect(intent?.getStringExtra("open_tab")) {
+                when (intent?.getStringExtra("open_tab")) {
+                    "DOWNLOADS" -> viewModel.selectTab(MainTab.DOWNLOADS)
+                    "THEMES" -> viewModel.selectTab(MainTab.THEMES)
+                    "SPLIT_SCREEN" -> viewModel.selectTab(MainTab.SPLIT_SCREEN)
                 }
             }
 
@@ -228,7 +246,10 @@ class MainActivity : ComponentActivity() {
                 LocalLayoutDirection provides activeLayoutDirection,
                 LocalAppLanguage provides currentLangEnum
             ) {
-                SystemPulseTheme(themeMode = themeMode) {
+                SystemPulseTheme(
+                    themeMode = themeMode,
+                    themeOverrides = themeOverrides
+                ) {
                     val tc = LocalTelemetryColors.current
                     val effectiveLiteAnimations = liteAnimations || uiState.telemetry.isLowRamDevice
                     val requestNotifAction = {
@@ -274,6 +295,9 @@ class MainActivity : ComponentActivity() {
                             antiLagConfig = antiLagConfig,
                             currentLanguage = currentLangEnum,
                             downloadTasks = downloadTasks,
+                            downloadSpeedLimitMb = downloadSpeedLimitMb,
+                            capturedLinksHistory = capturedLinksHistory,
+                            themeOverrides = themeOverrides,
                             themeMode = themeMode,
                             liteAnimations = effectiveLiteAnimations,
                             onRequestNotifications = requestNotifAction
@@ -323,11 +347,15 @@ private fun SystemPulseAppShell(
     antiLagConfig: com.example.data.AntiLagConfig,
     currentLanguage: AppLanguage,
     downloadTasks: List<com.example.data.DownloadTask>,
+    downloadSpeedLimitMb: Int,
+    capturedLinksHistory: List<String>,
+    themeOverrides: com.example.data.ThemeUserOverrides,
     themeMode: String,
     liteAnimations: Boolean,
     onRequestNotifications: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val visualConfig = LocalThemeVisualConfig.current
 
     LaunchedEffect(uiState.statusBannerMessage) {
         val msg = uiState.statusBannerMessage
@@ -344,18 +372,20 @@ private fun SystemPulseAppShell(
 
     val navItems = listOf(
         Triple(MainTab.DASHBOARD, appText("الرئيسية", "Home"), Icons.Rounded.Dashboard to Icons.Outlined.Dashboard),
+        Triple(MainTab.THEMES, appText("السمات", "Themes"), Icons.Rounded.Palette to Icons.Outlined.Palette),
+        Triple(MainTab.SPLIT_SCREEN, appText("تقسيم", "Split"), Icons.Rounded.Splitscreen to Icons.Outlined.Splitscreen),
+        Triple(MainTab.DOWNLOADS, appText("التنزيل", "Downloads"), Icons.Rounded.Download to Icons.Outlined.Download),
+        Triple(MainTab.GAMES, appText("الألعاب", "Games"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
         Triple(MainTab.PERFORMANCE, appText("الأداء", "Perf"), Icons.Rounded.Speed to Icons.Outlined.Speed),
         Triple(MainTab.BATTERY, appText("البطارية", "Battery"), Icons.Rounded.BatteryChargingFull to Icons.Outlined.BatteryChargingFull),
         Triple(MainTab.TASK_MANAGER, appText("المهام", "Tasks"), Icons.Rounded.Dns to Icons.Outlined.Dns),
-        Triple(MainTab.GAMES, appText("الألعاب", "Games"), Icons.Rounded.SportsEsports to Icons.Outlined.SportsEsports),
-        Triple(MainTab.DOWNLOADS, appText("التنزيل", "Downloads"), Icons.Rounded.Download to Icons.Outlined.Download),
         Triple(MainTab.TOOLS, appText("الأدوات", "Tools"), Icons.Rounded.Tune to Icons.Outlined.Tune),
         Triple(MainTab.CLEANER, appText("التنظيف", "Clean"), Icons.Rounded.CleaningServices to Icons.Outlined.CleaningServices)
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 600.dp
-        val useScrollableNav = maxWidth < 460.dp
+        val useScrollableNav = true
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -364,16 +394,24 @@ private fun SystemPulseAppShell(
             bottomBar = {
                 if (!isWideScreen) {
                     val tc = LocalTelemetryColors.current
+                    val barShape = when (visualConfig.navStyle) {
+                        com.example.data.AppNavStyle.IOS_GLASS_PILL -> RoundedCornerShape(36.dp)
+                        com.example.data.AppNavStyle.FLOATING_DOCK -> RoundedCornerShape(18.dp)
+                        com.example.data.AppNavStyle.MATERIAL_CAPSULE -> RoundedCornerShape(28.dp)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(
+                                horizontal = if (visualConfig.navStyle == com.example.data.AppNavStyle.IOS_GLASS_PILL) 18.dp else 10.dp,
+                                vertical = 8.dp
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            shape = barShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = visualConfig.glassAlpha),
                             border = BorderStroke(1.2.dp, tc.cardBorder),
                             shadowElevation = 14.dp,
                             modifier = Modifier.fillMaxWidth()
@@ -515,7 +553,7 @@ private fun SystemPulseAppShell(
                             onTestNetworkLatency = { viewModel.testNetworkLatency() },
                             onCopyAdbCommand = { viewModel.copyAdbCommand() },
                             onEnableFreeform = { viewModel.enableFreeformSupport() },
-                            onLaunchSplitScreen = { viewModel.launchDeveloperOptionsSplitScreen() },
+                            onLaunchSplitScreen = { viewModel.openBuiltInSplitScreen() },
                             onLaunchFloatingQuickPair = { viewModel.launchFloatingAdbQuickPairOverDevOptions() },
                             onToggleGameMode = { viewModel.toggleGameModeActive() },
                             onToggleLiteAnimations = { viewModel.setLiteAnimations(it) },
@@ -670,16 +708,53 @@ private fun SystemPulseAppShell(
                         MainTab.DOWNLOADS -> DownloadsScreen(
                             tasks = downloadTasks,
                             pendingUrl = uiState.pendingDownloadUrl,
+                            speedLimitMb = downloadSpeedLimitMb,
+                            capturedLinksHistory = capturedLinksHistory,
+                            hasOverlayPermission = uiState.hasOverlayPermission,
                             onConsumePendingUrl = { viewModel.consumePendingDownloadUrl() },
                             onStartDownload = { url, conns, customName, referer, mime ->
                                 viewModel.startMultiDownload(url, conns, customName, referer, mime)
                             },
+                            onStartBatchDownload = { raw, conns ->
+                                viewModel.startBatchDownloads(raw, conns)
+                            },
+                            onSetSpeedLimitMb = { viewModel.setDownloadSpeedLimitMb(it) },
+                            onLaunchFloatingCatcher = { viewModel.launchFloatingMediaCatcher() },
+                            onOpenOverlaySettings = { viewModel.openOverlayPermissionSettings() },
                             onPauseDownload = { viewModel.pauseDownload(it) },
                             onResumeDownload = { viewModel.resumeDownload(it) },
                             onDeleteDownload = { viewModel.deleteDownload(it) },
                             onOpenTask = { viewModel.openDownloadedFile(it) },
                             onShareTask = { viewModel.shareDownloadedFile(it) },
                             onClearCompleted = { viewModel.clearCompletedDownloads() }
+                        )
+
+                        MainTab.THEMES -> ThemeStudioScreen(
+                            themeOverrides = themeOverrides,
+                            onApplyTheme = { viewModel.applyThemeId(it) },
+                            onResetTheme = { viewModel.resetThemeToDefault() },
+                            onSelectFont = { viewModel.setThemeFontOverride(it) },
+                            onSelectNavStyle = { viewModel.setThemeNavOverride(it) },
+                            onSelectEmojiPack = { viewModel.setThemeEmojiOverride(it) },
+                            onChangeCornerScale = { viewModel.setThemeCornerScale(it) },
+                            onChangeGlassAlpha = { viewModel.setThemeGlassAlpha(it) },
+                            onToggleFavorite = { viewModel.toggleFavoriteTheme(it) },
+                            onExportWallpaper = { viewModel.exportThemeWallpaper(it) }
+                        )
+
+                        MainTab.SPLIT_SCREEN -> DualPaneSplitScreen(
+                            telemetry = uiState.telemetry,
+                            apps = uiState.apps,
+                            downloads = downloadTasks,
+                            rootReadiness = uiState.rootReadiness,
+                            onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
+                            onStartClipboardDownload = { url ->
+                                viewModel.startMultiDownload(url, 32, null, "", null)
+                            },
+                            onApplyThemeId = { viewModel.applyThemeId(it) },
+                            onLaunchApp = { viewModel.launchInstalledApp(it) },
+                            onForceEnableOsSplit = { viewModel.forceEnableSplitScreenAndFreeform() },
+                            onLaunchOsDevSplit = { viewModel.launchDeveloperOptionsSplitScreen() }
                         )
 
                         MainTab.TOOLS -> ToolsScreen(

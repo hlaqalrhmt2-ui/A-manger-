@@ -71,6 +71,13 @@ class AppPreferencesRepository(private val context: Context) {
         val FLOATING_DOCK_EDGE_START = booleanPreferencesKey("floating_dock_edge_start")
         val FLOATING_DOCK_POS_Y = intPreferencesKey("floating_dock_pos_y")
         val SETUP_COMPLETED = booleanPreferencesKey("setup_completed")
+        val ACTIVE_THEME_ID = intPreferencesKey("active_theme_id")
+        val THEME_FONT_OVERRIDE = stringPreferencesKey("theme_font_override")
+        val THEME_NAV_OVERRIDE = stringPreferencesKey("theme_nav_override")
+        val THEME_EMOJI_OVERRIDE = stringPreferencesKey("theme_emoji_override")
+        val THEME_CORNER_SCALE = floatPreferencesKey("theme_corner_scale")
+        val THEME_GLASS_ALPHA = floatPreferencesKey("theme_glass_alpha")
+        val FAVORITE_THEME_IDS = stringSetPreferencesKey("favorite_theme_ids")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -459,5 +466,74 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setSetupCompleted(completed: Boolean) {
         context.dataStore.edit { it[Keys.SETUP_COMPLETED] = completed }
+    }
+
+    val themeOverrides: Flow<ThemeUserOverrides> = context.dataStore.data.map { prefs ->
+        val font = prefs[Keys.THEME_FONT_OVERRIDE]?.let { name ->
+            runCatching { AppFontPreset.valueOf(name) }.getOrNull()
+        }
+        val nav = prefs[Keys.THEME_NAV_OVERRIDE]?.let { name ->
+            runCatching { AppNavStyle.valueOf(name) }.getOrNull()
+        }
+        val emoji = prefs[Keys.THEME_EMOJI_OVERRIDE]?.let { name ->
+            runCatching { EmojiStylePack.valueOf(name) }.getOrNull()
+        }
+        val favs = prefs[Keys.FAVORITE_THEME_IDS]?.mapNotNull { it.toIntOrNull() }?.toSet() ?: emptySet()
+        ThemeUserOverrides(
+            activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: -1,
+            fontOverride = font,
+            navStyleOverride = nav,
+            emojiPackOverride = emoji,
+            cornerScaleOverride = prefs[Keys.THEME_CORNER_SCALE],
+            glassAlphaOverride = prefs[Keys.THEME_GLASS_ALPHA],
+            favoriteThemeIds = favs
+        )
+    }
+
+    suspend fun setActiveThemeId(themeId: Int) {
+        context.dataStore.edit { it[Keys.ACTIVE_THEME_ID] = themeId }
+    }
+
+    suspend fun setThemeFontOverride(preset: AppFontPreset?) {
+        context.dataStore.edit { prefs ->
+            if (preset == null) prefs.remove(Keys.THEME_FONT_OVERRIDE)
+            else prefs[Keys.THEME_FONT_OVERRIDE] = preset.name
+        }
+    }
+
+    suspend fun setThemeNavOverride(style: AppNavStyle?) {
+        context.dataStore.edit { prefs ->
+            if (style == null) prefs.remove(Keys.THEME_NAV_OVERRIDE)
+            else prefs[Keys.THEME_NAV_OVERRIDE] = style.name
+        }
+    }
+
+    suspend fun setThemeEmojiOverride(pack: EmojiStylePack?) {
+        context.dataStore.edit { prefs ->
+            if (pack == null) prefs.remove(Keys.THEME_EMOJI_OVERRIDE)
+            else prefs[Keys.THEME_EMOJI_OVERRIDE] = pack.name
+        }
+    }
+
+    suspend fun setThemeCornerScale(scale: Float?) {
+        context.dataStore.edit { prefs ->
+            if (scale == null) prefs.remove(Keys.THEME_CORNER_SCALE)
+            else prefs[Keys.THEME_CORNER_SCALE] = scale.coerceIn(0.65f, 1.45f)
+        }
+    }
+
+    suspend fun setThemeGlassAlpha(alpha: Float?) {
+        context.dataStore.edit { prefs ->
+            if (alpha == null) prefs.remove(Keys.THEME_GLASS_ALPHA)
+            else prefs[Keys.THEME_GLASS_ALPHA] = alpha.coerceIn(0.70f, 0.98f)
+        }
+    }
+
+    suspend fun toggleFavoriteTheme(themeId: Int) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.FAVORITE_THEME_IDS] ?: emptySet()
+            val key = themeId.toString()
+            prefs[Keys.FAVORITE_THEME_IDS] = if (key in current) current - key else current + key
+        }
     }
 }

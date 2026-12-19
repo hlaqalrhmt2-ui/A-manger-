@@ -66,11 +66,40 @@ class MultiConnectionDownloadEngine(context: Context) {
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
     val tasks: StateFlow<List<DownloadTask>> = sharedTasks.asStateFlow()
+    val speedLimitMbPerSec: StateFlow<Int> = sharedSpeedLimitMb.asStateFlow()
+    val capturedLinksHistory: StateFlow<List<String>> = sharedCapturedLinks.asStateFlow()
 
     init {
         if (sharedTasks.value.isEmpty()) {
             loadPersistedTasks()
         }
+    }
+
+    fun setSpeedLimitMbPerSec(mbps: Int) {
+        sharedSpeedLimitMb.value = mbps.coerceIn(0, 100)
+    }
+
+    fun recordCapturedLink(rawUrl: String) {
+        val url = normalizeDownloadUrl(rawUrl) ?: return
+        sharedCapturedLinks.update { existing ->
+            (listOf(url) + existing.filterNot { it == url }).take(30)
+        }
+    }
+
+    fun startBatchDownloads(rawBlock: String, requestedConnections: Int = 32): Int {
+        val urls = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+            .findAll(rawBlock)
+            .map { it.value.trimEnd('.', ',', ')', ';') }
+            .distinct()
+            .take(25)
+            .toList()
+        var started = 0
+        urls.forEach { url ->
+            if (startDownload(rawUrl = url, requestedConnections = requestedConnections) != null) {
+                started++
+            }
+        }
+        return started
     }
 
     fun startDownload(
@@ -200,11 +229,27 @@ class MultiConnectionDownloadEngine(context: Context) {
                     return@launch
                 }
 
-                val resolvedName = sanitizeFileName(
-                    probe.suggestedFileName?.takeIf { it.isNotBlank() } ?: curTask.fileName
+                // Guard against downloading HTML webpages as fake .bin files!
+                val probeMimeLower = probe.mimeType.orEmpty().lowercase()
+                if (probeMimeLower.startsWith("text/html") || probeMimeLower.startsWith("application/xhtml")) {
+                    updateTask(taskId) {
+                        it.copy(
+                            status = DownloadStatus.FAILED,
+                            errorMessage = "هذا رابط صفحة ويب (HTML) وليس ملفاً مباشراً — شارك رابط الفيديو/الصورة المباشر أو استخدم الصائد العائم",
+                            activeConnections = 0,
+                            speedBytesPerSec = 0L
+                        )
+                    }
+                    return@launch
+                }
+
+                val (resolvedName, resolvedMime) = resolveSmartFileNameAndMime(
+                    currentName = curTask.fileName,
+                    finalUrl = probe.finalUrl,
+                    suggestedFromDisposition = probe.suggestedFileName,
+                    serverMime = probe.mimeType,
+                    magicBytes = probe.magicBytes
                 )
-                val resolvedMime = probe.mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-                    ?: curTask.mimeType
                 val resolvedMediaType = classifyMediaType(probe.finalUrl, resolvedMime, resolvedName)
                 val partFile = partFileFor(taskId)
 
@@ -259,21 +304,48 @@ class MultiConnectionDownloadEngine(context: Context) {
 
                 if (cancelFlag.get() || !isActive) return@launch
 
-                // Export completed file safely to Downloads/A_Manager
-                val latest = sharedTasks.value.firstOrNull { it.id == taskId } ?: return@launch
+                // Final magic-byte check on the actual downloaded file before exporting (prevents .bin saves!)
+                val latestBeforeExport = sharedTasks.value.firstOrNull { it.id == taskId } ?: return@launch
+                val headBytes = runCatching {
+                    partFile.inputStream().use { inp ->
+                        val b = ByteArray(32)
+                        val n = inp.read(b)
+                        if (n > 0) b.copyOf(n) else ByteArray(0)
+                    }
+                }.getOrDefault(ByteArray(0))
+                val (finalExportName, finalExportMime) = resolveSmartFileNameAndMime(
+                    currentName = latestBeforeExport.fileName,
+                    finalUrl = latestBeforeExport.url,
+                    suggestedFromDisposition = null,
+                    serverMime = latestBeforeExport.mimeType,
+                    magicBytes = headBytes
+                )
+                val finalMediaType = classifyMediaType(latestBeforeExport.url, finalExportMime, finalExportName)
+
                 updateTask(taskId) {
-                    it.copy(status = DownloadStatus.MERGING, speedBytesPerSec = 0L, etaSeconds = 0L, activeConnections = 0)
+                    it.copy(
+                        fileName = finalExportName,
+                        mimeType = finalExportMime,
+                        mediaType = finalMediaType,
+                        status = DownloadStatus.MERGING,
+                        speedBytesPerSec = 0L,
+                        etaSeconds = 0L,
+                        activeConnections = 0
+                    )
                 }
-                val exported = exportToDownloads(partFile, latest.fileName, latest.mimeType)
+                val exported = exportToDownloads(partFile, finalExportName, finalExportMime)
                 if (exported != null) {
                     runCatching { partFile.delete() }
                     updateTask(taskId) { cur ->
                         cur.copy(
+                            fileName = finalExportName,
+                            mimeType = finalExportMime,
+                            mediaType = finalMediaType,
                             status = DownloadStatus.COMPLETED,
                             downloadedBytes = cur.totalBytes.takeIf { it > 0L } ?: exported.second,
                             totalBytes = cur.totalBytes.takeIf { it > 0L } ?: exported.second,
                             localUriString = exported.first.toString(),
-                            savedDisplayPath = "Downloads/A_Manager/${latest.fileName}",
+                            savedDisplayPath = "Downloads/A_Manager/$finalExportName",
                             speedBytesPerSec = 0L,
                             etaSeconds = 0L,
                             activeConnections = 0
@@ -408,6 +480,12 @@ class MultiConnectionDownloadEngine(context: Context) {
                                             pos += read
                                             segmentDownloaded[idx] += read.toLong()
                                             totalDownloaded.addAndGet(read.toLong())
+                                            val limitMb = sharedSpeedLimitMb.value
+                                            if (limitMb > 0) {
+                                                val perWorkerBps = ((limitMb * 1024L * 1024L) / activeWorkerCount.get().coerceAtLeast(1)).coerceAtLeast(8192L)
+                                                val sleepMs = (read * 1000L) / perWorkerBps
+                                                if (sleepMs in 1..250) delay(sleepMs)
+                                            }
                                         }
                                     }
                                     conn.disconnect()
@@ -503,6 +581,7 @@ class MultiConnectionDownloadEngine(context: Context) {
         val supportsRanges: Boolean = false,
         val mimeType: String? = null,
         val suggestedFileName: String? = null,
+        val magicBytes: ByteArray = ByteArray(0),
         val responseCode: Int = 0,
         val errorMessage: String? = null
     )
@@ -514,7 +593,7 @@ class MultiConnectionDownloadEngine(context: Context) {
             val probeGet = runCatching {
                 val conn = openHttpConnection(currentUrl, referer, connectTimeout = 10_000, readTimeout = 12_000)
                 conn.requestMethod = "GET"
-                conn.setRequestProperty("Range", "bytes=0-0")
+                conn.setRequestProperty("Range", "bytes=0-31")
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location")
@@ -534,6 +613,15 @@ class MultiConnectionDownloadEngine(context: Context) {
                     acceptRanges.equals("bytes", ignoreCase = true)) && totalBytes > 0L
                 val dispName = parseContentDispositionFilename(conn.getHeaderField("Content-Disposition"))
                 val mime = conn.contentType?.substringBefore(';')?.trim()
+                val magic = if (code in 200..299) {
+                    runCatching {
+                        conn.inputStream.use { inp ->
+                            val buf = ByteArray(32)
+                            val n = inp.read(buf)
+                            if (n > 0) buf.copyOf(n) else ByteArray(0)
+                        }
+                    }.getOrDefault(ByteArray(0))
+                } else ByteArray(0)
                 conn.disconnect()
                 RemoteProbe(
                     reachable = code in 200..299,
@@ -542,6 +630,7 @@ class MultiConnectionDownloadEngine(context: Context) {
                     supportsRanges = supportsRanges,
                     mimeType = mime,
                     suggestedFileName = dispName,
+                    magicBytes = magic,
                     responseCode = code,
                     errorMessage = if (code !in 200..299) "HTTP $code" else null
                 )
@@ -756,6 +845,8 @@ class MultiConnectionDownloadEngine(context: Context) {
 
         private val persistLock = Any()
         private val sharedTasks = MutableStateFlow<List<DownloadTask>>(emptyList())
+        private val sharedSpeedLimitMb = MutableStateFlow(0)
+        private val sharedCapturedLinks = MutableStateFlow<List<String>>(emptyList())
 
         fun clampConnections(requested: Int): Int = requested.coerceIn(MIN_CONNECTIONS, MAX_CONNECTIONS)
 
@@ -816,18 +907,169 @@ class MultiConnectionDownloadEngine(context: Context) {
             return clean.ifBlank { "download_${System.currentTimeMillis() % 100000}.bin" }.take(140)
         }
 
+        /**
+         * Detects true media/archive extension & MIME from file header magic bytes,
+         * preventing videos, images, audio, APKs, and PDFs from being saved as `.bin`.
+         */
+        fun sniffMagicExtensionAndMime(bytes: ByteArray): Pair<String, String>? {
+            if (bytes.size < 4) return null
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            val ascii = String(bytes, 0, minOf(bytes.size, 16), Charsets.US_ASCII)
+
+            return when {
+                // MP4 / M4A / MOV (ISO Base Media `ftyp`)
+                bytes.size >= 12 && ascii.substring(4, 8) == "ftyp" -> {
+                    val brand = ascii.substring(8, 12)
+                    if (brand.startsWith("M4A")) "m4a" to "audio/mp4"
+                    else if (brand.startsWith("qt")) "mov" to "video/quicktime"
+                    else "mp4" to "video/mp4"
+                }
+                // WebM / MKV (EBML)
+                b0 == 0x1A && b1 == 0x45 && b2 == 0xDF && b3 == 0xA3 -> "webm" to "video/webm"
+                // PNG
+                b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 -> "png" to "image/png"
+                // JPEG
+                b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF -> "jpg" to "image/jpeg"
+                // GIF
+                ascii.startsWith("GIF87a") || ascii.startsWith("GIF89a") -> "gif" to "image/gif"
+                // WEBP
+                bytes.size >= 12 && ascii.startsWith("RIFF") && ascii.substring(8, 12) == "WEBP" -> "webp" to "image/webp"
+                // MP3 (ID3 or MPEG frame sync)
+                ascii.startsWith("ID3") || (b0 == 0xFF && (b1 == 0xFB || b1 == 0xF3 || b1 == 0xF2)) -> "mp3" to "audio/mpeg"
+                // OGG
+                ascii.startsWith("OggS") -> "ogg" to "audio/ogg"
+                // FLAC
+                ascii.startsWith("fLaC") -> "flac" to "audio/flac"
+                // PDF
+                ascii.startsWith("%PDF") -> "pdf" to "application/pdf"
+                // HLS playlist
+                ascii.startsWith("#EXTM3U") -> "m3u8" to "application/vnd.apple.mpegurl"
+                // ZIP / APK
+                b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04 -> "zip" to "application/zip"
+                // RAR
+                ascii.startsWith("Rar!") -> "rar" to "application/x-rar-compressed"
+                // 7z
+                b0 == 0x37 && b1 == 0x7A && b2 == 0xBC && b3 == 0xAF -> "7z" to "application/x-7z-compressed"
+                else -> null
+            }
+        }
+
+        fun extractHintExtensionFromUrl(url: String): String? {
+            val lower = url.lowercase()
+            val queryMatch = Regex("""[?&](?:mime|format|ext|type|file_type)=([a-z0-9/]+)""").find(lower)
+            val paramVal = queryMatch?.groupValues?.getOrNull(1).orEmpty()
+            return when {
+                paramVal.contains("mp4") || paramVal.contains("video/mp4") -> "mp4"
+                paramVal.contains("webm") -> "webm"
+                paramVal.contains("mkv") -> "mkv"
+                paramVal.contains("mp3") || paramVal.contains("mpeg") -> "mp3"
+                paramVal.contains("m4a") -> "m4a"
+                paramVal.contains("jpg") || paramVal.contains("jpeg") -> "jpg"
+                paramVal.contains("png") -> "png"
+                paramVal.contains("webp") -> "webp"
+                paramVal.contains("gif") -> "gif"
+                paramVal.contains("apk") -> "apk"
+                paramVal.contains("pdf") -> "pdf"
+                paramVal.contains("zip") -> "zip"
+                else -> null
+            }
+        }
+
+        fun resolveSmartFileNameAndMime(
+            currentName: String,
+            finalUrl: String,
+            suggestedFromDisposition: String?,
+            serverMime: String?,
+            magicBytes: ByteArray = ByteArray(0)
+        ): Pair<String, String> {
+            val magic = sniffMagicExtensionAndMime(magicBytes)
+            val rawCandidate = sanitizeFileName(
+                suggestedFromDisposition?.takeIf { it.isNotBlank() } ?: currentName
+            )
+            val currentExt = rawCandidate.substringAfterLast('.', "").lowercase()
+            val needsRealExt = currentExt.isBlank() ||
+                currentExt == "bin" ||
+                currentExt == "php" ||
+                currentExt == "aspx" ||
+                currentExt == "cgi" ||
+                currentExt.length > 5
+
+            val cleanServerMime = serverMime
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" && it != "binary/octet-stream" }
+
+            val mimeExt = cleanServerMime?.let { m ->
+                when (m) {
+                    "video/mp4" -> "mp4"
+                    "video/webm" -> "webm"
+                    "video/x-matroska" -> "mkv"
+                    "video/quicktime" -> "mov"
+                    "audio/mpeg" -> "mp3"
+                    "audio/mp4" -> "m4a"
+                    "audio/ogg" -> "ogg"
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/gif" -> "gif"
+                    "application/pdf" -> "pdf"
+                    "application/vnd.android.package-archive" -> "apk"
+                    else -> MimeTypeMap.getSingleton().getExtensionFromMimeType(m)
+                }
+            }
+
+            val queryExt = extractHintExtensionFromUrl(finalUrl)
+            val chosenExt = if (needsRealExt) {
+                // Keep APK if URL/name explicitly looks like apk even though magic bytes are ZIP header
+                when {
+                    magic?.first == "zip" && (currentExt == "apk" || finalUrl.contains(".apk", true)) -> "apk"
+                    magic != null -> magic.first
+                    !mimeExt.isNullOrBlank() -> mimeExt
+                    !queryExt.isNullOrBlank() -> queryExt
+                    else -> currentExt.ifBlank { "mp4" }
+                }
+            } else {
+                currentExt
+            }
+
+            val base = rawCandidate.substringBeforeLast('.', rawCandidate).ifBlank {
+                "AManager_${System.currentTimeMillis() % 100000}"
+            }
+            val finalName = sanitizeFileName("$base.$chosenExt")
+            val finalMime = when {
+                chosenExt == "apk" -> "application/vnd.android.package-archive"
+                magic != null && (cleanServerMime == null || needsRealExt) -> magic.second
+                cleanServerMime != null -> cleanServerMime
+                else -> inferMimeFromName(finalName)
+            }
+            return finalName to finalMime
+        }
+
         fun inferFileNameFromUrl(url: String, mimeHint: String? = null): String {
             val withoutQuery = url.substringBefore('?').substringBefore('#')
             val lastSeg = runCatching {
                 URLDecoder.decode(withoutQuery.substringAfterLast('/'), "UTF-8")
             }.getOrNull().orEmpty()
             val candidate = sanitizeFileName(lastSeg)
-            if (candidate.contains('.') && !candidate.startsWith('.')) {
+            val candExt = candidate.substringAfterLast('.', "").lowercase()
+            if (candidate.contains('.') && !candidate.startsWith('.') && candExt.length in 2..5 && candExt !in setOf("php", "asp", "aspx", "jsp", "bin", "com", "net", "org")) {
                 return candidate
             }
             val ext = mimeHint?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-                ?: "bin"
-            return "AManager_${System.currentTimeMillis() % 100000}.$ext"
+                ?: extractHintExtensionFromUrl(url)
+                ?: "download"
+            val prefix = when (ext) {
+                "mp4", "webm", "mkv", "mov" -> "Video"
+                "mp3", "m4a", "ogg", "flac" -> "Audio"
+                "jpg", "jpeg", "png", "webp", "gif" -> "Image"
+                "apk" -> "App"
+                else -> "AManager"
+            }
+            return "${prefix}_${System.currentTimeMillis() % 100000}.$ext"
         }
 
         fun inferMimeFromName(fileName: String): String {

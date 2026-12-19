@@ -93,6 +93,11 @@ class FloatingGameHudService : Service() {
     private var adbQuickPairLifecycleOwner: OverlayLifecycleOwner? = null
     private var adbQuickPairLayoutParams: WindowManager.LayoutParams? = null
 
+    private var mediaCatcherView: ComposeView? = null
+    private var mediaCatcherLifecycleOwner: OverlayLifecycleOwner? = null
+    private var mediaCatcherLayoutParams: WindowManager.LayoutParams? = null
+    private val catcherStatusFlow = MutableStateFlow<String?>(null)
+
     private val telemetryFlow = MutableStateFlow(TelemetrySnapshot())
     private val graphicsConfigFlow = MutableStateFlow(GameGraphicsConfig())
     private val gameModeConfigFlow = MutableStateFlow(GameModeConfig())
@@ -158,6 +163,17 @@ class FloatingGameHudService : Service() {
             startForegroundNotification()
             startCollectors()
             ensureAdbQuickPairAttached()
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_SHOW_MEDIA_CATCHER) {
+            if (!canDrawOverlays(this)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            startForegroundNotification()
+            startCollectors()
+            ensureMediaCatcherAttached()
             return START_STICKY
         }
 
@@ -1095,6 +1111,88 @@ class FloatingGameHudService : Service() {
         adbQuickPairLayoutParams = null
     }
 
+    private fun ensureMediaCatcherAttached() {
+        if (mediaCatcherView != null) return
+        val owner = OverlayLifecycleOwner().also { it.onCreate() }
+        mediaCatcherLifecycleOwner = owner
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            x = 12
+            y = -80
+        }
+        mediaCatcherLayoutParams = params
+
+        val view = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent {
+                val statusHint by catcherStatusFlow.collectAsStateWithLifecycle()
+                val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val lang by appLanguageFlow.collectAsStateWithLifecycle()
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
+                    LocalAppLanguage provides AppLanguage.fromString(lang)
+                ) {
+                    SystemPulseTheme(themeMode = themeMode) {
+                        FloatingMediaCatcherOverlay(
+                            statusHint = statusHint,
+                            onDragDelta = { dx, dy ->
+                                mediaCatcherLayoutParams?.let { lp ->
+                                    lp.x = (lp.x - dx.roundToInt()).coerceAtLeast(0)
+                                    lp.y = lp.y + dy.roundToInt()
+                                    runCatching { windowManager.updateViewLayout(this, lp) }
+                                }
+                            },
+                            onCatchClipboardUrl = {
+                                val raw = readClipboardText().orEmpty()
+                                val url = MultiConnectionDownloadEngine.normalizeDownloadUrl(raw)
+                                if (url != null) {
+                                    downloadEngine.recordCapturedLink(url)
+                                    val started = downloadEngine.startDownload(url, requestedConnections = 32)
+                                    catcherStatusFlow.value = if (started != null) {
+                                        "بدأ تنزيل: ${started.fileName}"
+                                    } else {
+                                        "تعذر بدء الرابط المنسوخ"
+                                    }
+                                } else {
+                                    catcherStatusFlow.value = "انسخ أي رابط فيديو/صورة/APK أولاً"
+                                }
+                            },
+                            onOpenDownloads = {
+                                val openIntent = Intent(this@FloatingGameHudService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra("open_tab", "DOWNLOADS")
+                                }
+                                runCatching { startActivity(openIntent) }
+                            },
+                            onClose = { detachMediaCatcher() }
+                        )
+                    }
+                }
+            }
+        }
+        mediaCatcherView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun detachMediaCatcher() {
+        mediaCatcherView?.let { v -> runCatching { windowManager.removeView(v) } }
+        mediaCatcherView = null
+        mediaCatcherLifecycleOwner?.onDestroy()
+        mediaCatcherLifecycleOwner = null
+        mediaCatcherLayoutParams = null
+        catcherStatusFlow.value = null
+    }
+
     private fun readClipboardText(): String? {
         return runCatching {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1282,6 +1380,7 @@ class FloatingGameHudService : Service() {
         detachEntryBanner()
         detachMiniPopup()
         detachAdbQuickPair()
+        detachMediaCatcher()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -1294,6 +1393,7 @@ class FloatingGameHudService : Service() {
         const val ACTION_TRIGGER_GAME_ENTRY = "com.example.action.TRIGGER_GAME_ENTRY"
         const val ACTION_UNLOCK_TOUCH_THROUGH = "com.example.action.UNLOCK_TOUCH_THROUGH"
         const val ACTION_SHOW_ADB_QUICK_PAIR = "com.example.action.SHOW_ADB_QUICK_PAIR"
+        const val ACTION_SHOW_MEDIA_CATCHER = "com.example.action.SHOW_MEDIA_CATCHER"
         const val EXTRA_APP_NAME = "extra_app_name"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_IS_GAME = "extra_is_game"
@@ -1326,6 +1426,20 @@ class FloatingGameHudService : Service() {
             if (!canDrawOverlays(context)) return
             val intent = Intent(context, FloatingGameHudService::class.java).apply {
                 action = ACTION_SHOW_ADB_QUICK_PAIR
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun showMediaCatcherBubble(context: Context) {
+            if (!canDrawOverlays(context)) return
+            val intent = Intent(context, FloatingGameHudService::class.java).apply {
+                action = ACTION_SHOW_MEDIA_CATCHER
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

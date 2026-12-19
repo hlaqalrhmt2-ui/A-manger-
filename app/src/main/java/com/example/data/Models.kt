@@ -10,6 +10,8 @@ enum class MainTab {
     TASK_MANAGER,
     GAMES,
     DOWNLOADS,
+    THEMES,
+    SPLIT_SCREEN,
     TOOLS,
     CLEANER
 }

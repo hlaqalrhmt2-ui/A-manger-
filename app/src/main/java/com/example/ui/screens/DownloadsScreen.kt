@@ -1,19 +1,7 @@
 package com.example.ui.screens
 
-import android.annotation.SuppressLint
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.webkit.DownloadListener
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,8 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
@@ -50,15 +35,15 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InstallMobile
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,12 +63,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,8 +82,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.example.data.DetectedWebMedia
 import com.example.data.DownloadMediaType
 import com.example.data.DownloadSegmentState
 import com.example.data.DownloadStatus
@@ -116,8 +97,15 @@ import kotlin.math.roundToInt
 fun DownloadsScreen(
     tasks: List<DownloadTask>,
     pendingUrl: String?,
+    speedLimitMb: Int = 0,
+    capturedLinksHistory: List<String> = emptyList(),
+    hasOverlayPermission: Boolean = true,
     onConsumePendingUrl: () -> Unit,
     onStartDownload: (url: String, connections: Int, customFileName: String?, referer: String, mimeHint: String?) -> Unit,
+    onStartBatchDownload: (rawBlock: String, connections: Int) -> Unit = { _, _ -> },
+    onSetSpeedLimitMb: (Int) -> Unit = {},
+    onLaunchFloatingCatcher: () -> Unit = {},
+    onOpenOverlaySettings: () -> Unit = {},
     onPauseDownload: (String) -> Unit,
     onResumeDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
@@ -128,11 +116,13 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val tc = LocalTelemetryColors.current
-    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Manager, 1 = Browser Sniffer
+    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = IDM Queue, 1 = Cross-App Floating Catcher
     var urlInput by remember { mutableStateOf("") }
+    var customNameInput by remember { mutableStateOf("") }
     var connectionsFloat by remember { mutableFloatStateOf(32f) }
     var selectedFilter by remember { mutableStateOf(DownloadMediaType.ALL) }
     var clipboardUrlHint by remember { mutableStateOf<String?>(null) }
+    var showBatchDialog by remember { mutableStateOf(false) }
 
     fun readClipboardUrl(): String? {
         return runCatching {
@@ -157,20 +147,74 @@ fun DownloadsScreen(
         clipboardUrlHint = readClipboardUrl()
     }
 
+    if (showBatchDialog) {
+        var batchText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBatchDialog = false },
+            shape = RoundedCornerShape(22.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(appText("طابور تنزيل متعدد الروابط", "Batch Multi-URL Download")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = appText(
+                            "ألصق عدة روابط (كل رابط في سطر) لتنزيلها جميعاً بـ ${connectionsFloat.roundToInt()} اتصال:",
+                            "Paste multiple HTTP/HTTPS URLs (one per line) to download at ${connectionsFloat.roundToInt()}x:"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.mutedText
+                    )
+                    OutlinedTextField(
+                        value = batchText,
+                        onValueChange = { batchText = it },
+                        minLines = 4,
+                        maxLines = 8,
+                        placeholder = { Text("https://...\nhttps://...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("idm_batch_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (batchText.isNotBlank()) {
+                            onStartBatchDownload(batchText, connectionsFloat.roundToInt())
+                        }
+                        showBatchDialog = false
+                    },
+                    modifier = Modifier.testTag("idm_batch_confirm_button")
+                ) {
+                    Text(appText("بدء الكل", "Start All"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDialog = false }) {
+                    Text(appText("إغلاق", "Close"))
+                }
+            }
+        )
+    }
+
     val activeThreadsCount = remember(tasks) { tasks.sumOf { it.activeConnections } }
-    val totalSpeed = remember(tasks) { tasks.sumOf { it.speedBytesPerSec } }
+    val totalSpeedBytes = remember(tasks) { tasks.sumOf { it.speedBytesPerSec } }
     val filteredTasks = remember(tasks, selectedFilter) {
         if (selectedFilter == DownloadMediaType.ALL) tasks
         else tasks.filter { it.mediaType == selectedFilter }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Header + Sub-Tab Switcher
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("downloads_screen")
+    ) {
+        // Header + Stats Bar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -179,28 +223,31 @@ fun DownloadsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = appText("محرك التنزيل الفائق (128x)", "IDM 128x Download Engine"),
-                        style = MaterialTheme.typography.headlineSmall,
+                        text = appText("محرك التنزيل الذكي (128x)", "IDM 128x Download Engine"),
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (activeThreadsCount > 0) {
+                        text = if (totalSpeedBytes > 0L) {
                             appText(
-                                "نشط: $activeThreadsCount اتصال متوازي • ${formatBytes(totalSpeed)}/s",
-                                "Active: $activeThreadsCount threads • ${formatBytes(totalSpeed)}/s"
+                                "السرعة: ${formatBytes(totalSpeedBytes)}/ث • اتصالات نشطة: $activeThreadsCount",
+                                "Speed: ${formatBytes(totalSpeedBytes)}/s • Active: $activeThreadsCount"
                             )
                         } else {
                             appText(
-                                "دعم حتى 128 اتصالاً • صائد فيديو وصور من المتصفح والتطبيقات",
-                                "Up to 128 parallel threads • Video, Audio & Image Sniffer"
+                                "فحص تلقائي للصيغة الحقيقية (يمنع .bin) • صائد عائم بدون كروم",
+                                "Auto real-extension sniffing (no .bin) • Floating catcher without Chrome"
                             )
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (activeThreadsCount > 0) tc.ramAccent else tc.mutedText
+                        style = MonoMetricSmall,
+                        color = if (totalSpeedBytes > 0L) tc.ramAccent else tc.mutedText
                     )
                 }
                 if (tasks.any { it.status == DownloadStatus.COMPLETED }) {
-                    TextButton(onClick = onClearCompleted) {
+                    TextButton(
+                        onClick = onClearCompleted,
+                        modifier = Modifier.testTag("downloads_clear_completed_button")
+                    ) {
                         Text(appText("مسح المكتمل", "Clear Done"))
                     }
                 }
@@ -210,18 +257,18 @@ fun DownloadsScreen(
                 SegmentedButton(
                     selected = selectedSubTab == 0,
                     onClick = { selectedSubTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    modifier = Modifier.testTag("downloads_subtab_manager")
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    modifier = Modifier.testTag("downloads_subtab_queue")
                 ) {
-                    Text(appText("محرك التنزيلات (${tasks.size})", "IDM Queue (${tasks.size})"), maxLines = 1)
+                    Text(appText("قائمة التنزيلات (${tasks.size})", "IDM Queue (${tasks.size})"), maxLines = 1)
                 }
                 SegmentedButton(
                     selected = selectedSubTab == 1,
                     onClick = { selectedSubTab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    modifier = Modifier.testTag("downloads_subtab_sniffer")
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    modifier = Modifier.testTag("downloads_subtab_catcher")
                 ) {
-                    Text(appText("المتصفح وصائد الوسائط", "Browser & Sniffer"), maxLines = 1)
+                    Text(appText("الصائد العائم", "Floating Catcher"), maxLines = 1)
                 }
             }
         }
@@ -229,46 +276,47 @@ fun DownloadsScreen(
         if (selectedSubTab == 0) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Clipboard Auto-Catcher Card
+                // Clipboard Quick-Grab Banner
                 val clipUrl = clipboardUrlHint
-                if (!clipUrl.isNullOrBlank() && clipUrl != urlInput.trim()) {
+                if (!clipUrl.isNullOrBlank() && clipUrl != urlInput) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = tc.ramAccent.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.48f)),
+                            shape = MaterialTheme.shapes.medium,
+                            color = tc.cpuAccent.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.Radar, contentDescription = null, tint = tc.ramAccent)
+                                Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, tint = tc.cpuAccent)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = appText("تم رصد رابط في الحافظة:", "URL Detected in Clipboard:"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tc.ramAccent
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tc.cpuAccent
                                     )
                                     Text(
                                         text = clipUrl,
-                                        style = MonoMetricSmall,
+                                        style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Button(
                                     onClick = {
-                                        urlInput = clipUrl
                                         onStartDownload(clipUrl, connectionsFloat.roundToInt(), null, "", null)
                                         clipboardUrlHint = null
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("downloads_clipboard_grab_button")
                                 ) {
                                     Text(appText("تنزيل", "Get"))
                                 }
@@ -277,12 +325,12 @@ fun DownloadsScreen(
                     }
                 }
 
-                // New Multi-Connection Download Card (up to 128 Connections)
+                // New Download Control Card
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, tc.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -292,12 +340,11 @@ fun DownloadsScreen(
                             OutlinedTextField(
                                 value = urlInput,
                                 onValueChange = { urlInput = it },
-                                label = { Text(appText("رابط الملف أو الفيديو أو الصورة (HTTP/HTTPS)", "Direct Video, Image, or File URL")) },
-                                placeholder = { Text("https://example.com/video.mp4") },
+                                label = { Text(appText("رابط فيديو أو صورة أو ملف أو APK", "Direct Video, Image, APK or File URL")) },
                                 singleLine = true,
                                 trailingIcon = {
                                     Row {
-                                        if (urlInput.isNotEmpty()) {
+                                        if (urlInput.isNotBlank()) {
                                             IconButton(onClick = { urlInput = "" }) {
                                                 Icon(Icons.Rounded.Clear, contentDescription = appText("مسح", "Clear"))
                                             }
@@ -305,7 +352,8 @@ fun DownloadsScreen(
                                         IconButton(
                                             onClick = {
                                                 readClipboardUrl()?.let { urlInput = it }
-                                            }
+                                            },
+                                            modifier = Modifier.testTag("downloads_paste_button")
                                         ) {
                                             Icon(Icons.Rounded.ContentPasteGo, contentDescription = appText("لصق", "Paste"), tint = tc.cpuAccent)
                                         }
@@ -313,61 +361,91 @@ fun DownloadsScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("idm_url_input")
+                                    .testTag("downloads_url_input")
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = appText(
-                                        "الاتصالات المتزامنة (Threads): ${connectionsFloat.roundToInt()}",
-                                        "Parallel Connections: ${connectionsFloat.roundToInt()}"
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = tc.ramAccent.copy(alpha = 0.16f)
+                            OutlinedTextField(
+                                value = customNameInput,
+                                onValueChange = { customNameInput = it },
+                                label = { Text(appText("اسم ملف اختياري (مع الامتداد أو بدونه)", "Optional File Name (auto extension)")) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("downloads_custom_name_input")
+                            )
+
+                            // 1..128 Thread Selector
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${connectionsFloat.roundToInt()} / 128",
-                                        style = MonoMetricSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = tc.ramAccent,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        text = appText(
+                                            "عدد الاتصالات المتزامنة: ${connectionsFloat.roundToInt()} اتصال",
+                                            "Parallel Connections: ${connectionsFloat.roundToInt()} Threads"
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tc.ramAccent
                                     )
+                                    Text(
+                                        text = "1 — 128",
+                                        style = MonoMetricSmall,
+                                        color = tc.mutedText
+                                    )
+                                }
+                                Slider(
+                                    value = connectionsFloat,
+                                    onValueChange = { connectionsFloat = it },
+                                    valueRange = 1f..128f,
+                                    modifier = Modifier.testTag("downloads_threads_slider")
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(4, 16, 32, 64, 128).forEach { preset ->
+                                        FilterChip(
+                                            selected = connectionsFloat.roundToInt() == preset,
+                                            onClick = { connectionsFloat = preset.toFloat() },
+                                            label = { Text("${preset}x") },
+                                            modifier = Modifier.testTag("downloads_preset_$preset")
+                                        )
+                                    }
                                 }
                             }
 
-                            Slider(
-                                value = connectionsFloat,
-                                onValueChange = { connectionsFloat = it.roundToInt().coerceIn(1, 128).toFloat() },
-                                valueRange = 1f..128f,
-                                modifier = Modifier.testTag("idm_connections_slider")
-                            )
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(8, 16, 32, 64, 128).forEach { preset ->
-                                    val chosen = connectionsFloat.roundToInt() == preset
-                                    FilterChip(
-                                        selected = chosen,
-                                        onClick = { connectionsFloat = preset.toFloat() },
-                                        label = {
-                                            Text(
-                                                text = if (preset == 128) "128x MAX" else "${preset}x",
-                                                style = MonoMetricSmall
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("idm_conn_preset_$preset")
+                            // Speed Limit Selector (Extra Power Feature)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = appText("محدد سرعة التنزيل", "Speed Limiter"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tc.cpuAccent
                                     )
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(0, 1, 5, 10, 25).forEach { mb ->
+                                        FilterChip(
+                                            selected = speedLimitMb == mb,
+                                            onClick = { onSetSpeedLimitMb(mb) },
+                                            label = {
+                                                Text(
+                                                    if (mb == 0) appText("غير محدود", "Unlimited")
+                                                    else "$mb MB/s"
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("downloads_speed_limit_$mb")
+                                        )
+                                    }
                                 }
                             }
 
@@ -377,18 +455,24 @@ fun DownloadsScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        val normalized = MultiConnectionDownloadEngine.normalizeDownloadUrl(urlInput)
-                                        if (normalized != null) {
-                                            onStartDownload(normalized, connectionsFloat.roundToInt(), null, "", null)
+                                        if (urlInput.isNotBlank()) {
+                                            onStartDownload(
+                                                urlInput,
+                                                connectionsFloat.roundToInt(),
+                                                customNameInput.trim().takeIf { it.isNotBlank() },
+                                                "",
+                                                null
+                                            )
                                             urlInput = ""
+                                            customNameInput = ""
                                         }
                                     },
                                     enabled = urlInput.isNotBlank(),
                                     colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
                                     modifier = Modifier
-                                        .weight(1.2f)
+                                        .weight(1.3f)
                                         .height(48.dp)
-                                        .testTag("idm_start_download_button")
+                                        .testTag("downloads_start_button")
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -396,26 +480,25 @@ fun DownloadsScreen(
                                 }
 
                                 OutlinedButton(
-                                    onClick = { selectedSubTab = 1 },
+                                    onClick = { showBatchDialog = true },
                                     modifier = Modifier
-                                        .weight(0.8f)
+                                        .weight(0.7f)
                                         .height(48.dp)
+                                        .testTag("downloads_batch_button")
                                 ) {
-                                    Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp), tint = tc.cpuAccent)
+                                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(appText("صيد فيديو", "Sniff Web"), maxLines = 1)
+                                    Text(appText("دفعي", "Batch"), maxLines = 1)
                                 }
                             }
                         }
                     }
                 }
 
-                // Filter Row by Media Type
+                // Media Type Filter Chips
                 item {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         DownloadMediaType.entries.forEach { mType ->
@@ -425,7 +508,8 @@ fun DownloadsScreen(
                                 onClick = { selectedFilter = mType },
                                 label = {
                                     Text("${appText(mType.labelAr, mType.labelEn)} ($count)")
-                                }
+                                },
+                                modifier = Modifier.testTag("downloads_filter_${mType.name.lowercase()}")
                             )
                         }
                     }
@@ -435,28 +519,38 @@ fun DownloadsScreen(
                     item {
                         Surface(
                             shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, tc.cardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(40.dp))
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = tc.cpuAccent, modifier = Modifier.size(36.dp))
                                 Text(
                                     text = appText("لا توجد تنزيلات في هذه الفئة بعد", "No downloads here yet"),
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
                                     text = appText(
-                                        "افتح تبويب «المتصفح وصائد الوسائط» لالتقاط أي فيديو أو صوت أو صورة أثناء التصفح، أو شارك أي رابط من تطبيق خارجي إلى A Manager مباشرة!",
-                                        "Open 'Browser & Sniffer' to auto-capture videos, audio & images while browsing, or Share any link from another app to A Manager!"
+                                        "شارك أي رابط من أي تطبيق إلى A Manager أو شغّل «الصائد العائم» لالتقاط الفيديوهات والصور والتطبيقات فوراً.",
+                                        "Share any link from any app to A Manager or launch the Floating Catcher bubble to capture videos, images, and APKs instantly."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tc.mutedText
                                 )
+                                OutlinedButton(
+                                    onClick = { selectedSubTab = 1 },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(appText("تشغيل الصائد العائم", "Open Floating Catcher"))
+                                }
                             }
                         }
                     }
@@ -466,32 +560,253 @@ fun DownloadsScreen(
                             task = task,
                             onPause = { onPauseDownload(task.id) },
                             onResume = { onResumeDownload(task.id) },
-                            onDelete = { onDeleteDownload(task.id) },
                             onOpen = { onOpenTask(task) },
-                            onShare = { onShareTask(task) }
+                            onShare = { onShareTask(task) },
+                            onDelete = { onDeleteDownload(task.id) }
                         )
                     }
                 }
+
+                item { Spacer(Modifier.height(16.dp)) }
             }
         } else {
-            // Smart Media-Sniffing WebView Browser
-            SmartMediaSnifferBrowser(
-                connectionsCount = connectionsFloat.roundToInt(),
-                onDownloadMedia = { media ->
-                    onStartDownload(
-                        media.url,
-                        connectionsFloat.roundToInt(),
-                        null,
-                        media.sourcePageUrl,
-                        media.mimeType
-                    )
-                    selectedSubTab = 0
+            // Cross-App Floating Media Catcher Hub (NO Chrome window!)
+            CrossAppFloatingCatcherHub(
+                hasOverlayPermission = hasOverlayPermission,
+                capturedLinksHistory = capturedLinksHistory,
+                defaultConnections = connectionsFloat.roundToInt(),
+                onLaunchFloatingCatcher = onLaunchFloatingCatcher,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onGrabClipboardNow = {
+                    val found = readClipboardUrl()
+                    if (!found.isNullOrBlank()) {
+                        onStartDownload(found, connectionsFloat.roundToInt(), null, "", null)
+                        selectedSubTab = 0
+                    }
                 },
-                onDirectDownloadUrl = { url, mime ->
-                    onStartDownload(url, connectionsFloat.roundToInt(), null, url, mime)
+                onDownloadCapturedLink = { link ->
+                    onStartDownload(link, connectionsFloat.roundToInt(), null, "", null)
                     selectedSubTab = 0
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun CrossAppFloatingCatcherHub(
+    hasOverlayPermission: Boolean,
+    capturedLinksHistory: List<String>,
+    defaultConnections: Int,
+    onLaunchFloatingCatcher: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onGrabClipboardNow: () -> Unit,
+    onDownloadCapturedLink: (String) -> Unit
+) {
+    val tc = LocalTelemetryColors.current
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("floating_catcher_hub"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.ramAccent.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = tc.ramAccent.copy(alpha = 0.16f),
+                            modifier = Modifier.size(52.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Radar,
+                                    contentDescription = null,
+                                    tint = tc.ramAccent,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = appText("صائد الملفات والوسائط العائم", "Cross-App Floating File Catcher"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = appText(
+                                    "يعمل فوق أي تطبيق بدون فتح كروم! انسخ أي رابط فيديو/صورة/APK أو اضغط مشاركة إلى A Manager وسيظهر زر التنزيل فوراً.",
+                                    "Works over ANY app with zero Chrome window! Copy any video/image/APK link or Share to A Manager to download immediately."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.mutedText
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (hasOverlayPermission) onLaunchFloatingCatcher()
+                            else onOpenOverlaySettings()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("launch_floating_catcher_button")
+                    ) {
+                        Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (hasOverlayPermission) {
+                                appText("تشغيل فقاعة الصائد العائمة فوق كل التطبيقات", "Launch Floating Catcher Bubble")
+                            } else {
+                                appText("تفعيل إذن الظهور فوق التطبيقات أولاً", "Grant Overlay Permission First")
+                            }
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onGrabClipboardNow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("catcher_grab_clipboard_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(18.dp), tint = tc.cpuAccent)
+                        Spacer(Modifier.width(8.dp))
+                        Text(appText("التقاط وتنزيل رابط الحافظة الآن ($defaultConnections x)", "Grab & Download Clipboard Link Now"))
+                    }
+                }
+            }
+        }
+
+        // How it works (3 clear steps)
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, tc.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = appText("طرق التقاط أي ملف من أي تطبيق:", "How to capture from ANY app:"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    CatcherStepRow("1", appText("زر الصائد العائم", "Floating Bubble"), appText("اضغط عليه أثناء تصفح تيليجرام، يوتيوب، إنستغرام أو أي متصفح لالتقاط الرابط المنسوخ فوراً.", "Tap it while using Telegram, YouTube, Instagram or any browser to grab copied links instantly."))
+                    CatcherStepRow("2", appText("مشاركة إلى A Manager", "Share to A Manager"), appText("من قائمة «مشاركة» داخل أي تطبيق اختر A Manager ليبدأ التحميل بالصيغة الحقيقية تلقائياً.", "Choose A Manager from the Android Share sheet in any app to auto-detect real format & download."))
+                    CatcherStepRow("3", appText("حماية ذكية ضد .bin", "Smart Anti-.bin Protection"), appText("يفحص المحرك ترويسة الخادم والبايتات الأولى للملف (MP4, MKV, MP3, JPG, PNG, PDF, APK) تلقائياً.", "Sniffs server MIME headers and file magic bytes (MP4, MKV, MP3, JPG, PNG, PDF, APK) automatically."))
+                }
+            }
+        }
+
+        // Captured Links History
+        item {
+            Text(
+                text = appText("الروابط الملتقطة مؤخراً (${capturedLinksHistory.size})", "Recently Captured Links (${capturedLinksHistory.size})"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (capturedLinksHistory.isEmpty()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, tc.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = appText("سيتم حفظ كل رابط تلتقطه هنا لتعيد تنزيله بضغطة واحدة.", "Every link captured via clipboard, Share sheet, or the floating bubble will appear here."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.mutedText,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(capturedLinksHistory, key = { it }) { link ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, tc.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = MultiConnectionDownloadEngine.inferFileNameFromUrl(link),
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = link,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tc.mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { onDownloadCapturedLink(link) },
+                            colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun CatcherStepRow(step: String, title: String, desc: String) {
+    val tc = LocalTelemetryColors.current
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = tc.cpuAccent.copy(alpha = 0.16f),
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(step, style = MonoMetricSmall, color = tc.cpuAccent, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = tc.mutedText)
         }
     }
 }
@@ -501,12 +816,12 @@ private fun DownloadTaskCard(
     task: DownloadTask,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onDelete: () -> Unit,
     onOpen: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
-    val mediaIcon = when (task.mediaType) {
+    val icon = when (task.mediaType) {
         DownloadMediaType.VIDEO -> Icons.Rounded.VideoFile
         DownloadMediaType.AUDIO -> Icons.Rounded.AudioFile
         DownloadMediaType.IMAGE -> Icons.Rounded.Image
@@ -523,30 +838,34 @@ private fun DownloadTaskCard(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.38f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("download_task_card_${task.id}")
+            .testTag("download_task_${task.id}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(statusColor.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusColor.copy(alpha = 0.14f),
+                    modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(mediaIcon, contentDescription = null, tint = statusColor)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (task.status == DownloadStatus.COMPLETED) Icons.Rounded.DownloadDone else icon,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -557,31 +876,29 @@ private fun DownloadTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${appText(task.status.labelAr, task.status.labelEn)} • ${task.requestedConnections}x ${if (task.supportsRanges) "Range" else "Stream"}",
+                        text = "${appText(task.status.labelAr, task.status.labelEn)} • ${task.requestedConnections}x ${if (task.supportsRanges) "Range" else "Stream"} • ${task.mimeType}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = statusColor
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = if (task.status == DownloadStatus.COMPLETED) "100%" else "${task.progressPercent}%",
-                        style = MonoMetricSmall,
-                        fontWeight = FontWeight.Bold,
                         color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Text(
+                    text = if (task.totalBytes > 0L) "${(task.progressFraction * 100f).roundToInt()}%" else "...",
+                    style = MonoMetricSmall,
+                    color = statusColor
+                )
             }
 
-            // Segmented Thread Map Visualization when downloading/resuming multi-connection tasks
-            if (task.segments.size > 1 && task.status != DownloadStatus.COMPLETED) {
-                SegmentThreadStrip(segments = task.segments, activeColor = tc.ramAccent, trackColor = tc.gridLine)
+            if (task.segments.isNotEmpty() && task.status != DownloadStatus.COMPLETED) {
+                SegmentThreadMapBar(
+                    segments = task.segments,
+                    activeColor = tc.ramAccent,
+                    trackColor = tc.gridLine
+                )
             } else {
                 LinearProgressIndicator(
-                    progress = { if (task.status == DownloadStatus.COMPLETED) 1f else task.progressFraction },
+                    progress = { task.progressFraction },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
@@ -591,50 +908,43 @@ private fun DownloadTaskCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val sizeLabel = if (task.totalBytes > 0L) {
-                    "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
-                } else {
-                    formatBytes(task.downloadedBytes)
-                }
-                val speedLabel = if (task.status == DownloadStatus.DOWNLOADING && task.speedBytesPerSec > 0L) {
-                    " • ${formatBytes(task.speedBytesPerSec)}/s (${task.activeConnections}t)"
-                } else ""
-                val etaLabel = if (task.status == DownloadStatus.DOWNLOADING && task.etaSeconds > 0L) {
-                    " • ETA ${task.etaSeconds}s"
-                } else ""
-
-                Text(
-                    text = "$sizeLabel$speedLabel$etaLabel",
-                    style = MonoMetricSmall,
-                    color = tc.mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+            val sizeLine = if (task.totalBytes > 0L) {
+                "${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}"
+            } else {
+                formatBytes(task.downloadedBytes)
             }
+            val speedPart = if (task.speedBytesPerSec > 0L) " • ${formatBytes(task.speedBytesPerSec)}/s" else ""
+            val etaPart = if (task.etaSeconds > 0L) " • ETA ${formatEta(task.etaSeconds)}" else ""
+            val threadsPart = if (task.activeConnections > 0) " • ${task.activeConnections}/${task.requestedConnections} thr" else ""
 
-            task.errorMessage?.let { err ->
+            Text(
+                text = sizeLine + speedPart + etaPart + threadsPart,
+                style = MonoMetricSmall,
+                color = tc.mutedText
+            )
+
+            if (!task.errorMessage.isNullOrBlank()) {
                 Text(
-                    text = err,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tc.dangerAccent,
-                    maxLines = 2
+                    text = task.errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.dangerAccent
                 )
             }
 
             if (task.status == DownloadStatus.COMPLETED && task.savedDisplayPath.isNotBlank()) {
-                Text(
-                    text = task.savedDisplayPath,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tc.ramAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = task.savedDisplayPath,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tc.ramAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Row(
@@ -643,7 +953,7 @@ private fun DownloadTaskCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when (task.status) {
-                    DownloadStatus.QUEUED, DownloadStatus.PROBING, DownloadStatus.DOWNLOADING -> {
+                    DownloadStatus.DOWNLOADING, DownloadStatus.PROBING, DownloadStatus.QUEUED -> {
                         OutlinedButton(
                             onClick = onPause,
                             modifier = Modifier
@@ -651,7 +961,7 @@ private fun DownloadTaskCard(
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(appText("إيقاف مؤقت", "Pause"))
                         }
                     }
@@ -664,7 +974,7 @@ private fun DownloadTaskCard(
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(appText(if (task.status == DownloadStatus.FAILED) "إعادة المحاولة" else "استئناف", "Resume"))
                         }
                     }
@@ -677,7 +987,7 @@ private fun DownloadTaskCard(
                                 .height(48.dp)
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(appText("فتح الملف", "Open"))
                         }
                         OutlinedButton(
@@ -687,12 +997,13 @@ private fun DownloadTaskCard(
                             Icon(Icons.Rounded.Share, contentDescription = appText("مشاركة", "Share"), modifier = Modifier.size(16.dp))
                         }
                     }
-                    DownloadStatus.MERGING -> {
-                        Spacer(Modifier.weight(1f))
-                    }
+                    else -> {}
                 }
 
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("download_delete_${task.id}")
+                ) {
                     Icon(Icons.Rounded.Delete, contentDescription = appText("حذف", "Delete"), tint = tc.dangerAccent)
                 }
             }
@@ -701,7 +1012,7 @@ private fun DownloadTaskCard(
 }
 
 @Composable
-private fun SegmentThreadStrip(
+private fun SegmentThreadMapBar(
     segments: List<DownloadSegmentState>,
     activeColor: Color,
     trackColor: Color
@@ -713,16 +1024,18 @@ private fun SegmentThreadStrip(
             .clip(RoundedCornerShape(4.dp))
             .background(trackColor)
     ) {
-        val count = segments.size.coerceAtLeast(1)
-        val segWidth = size.width / count.toFloat()
+        if (segments.isEmpty()) return@Canvas
+        val segWidth = size.width / segments.size.toFloat()
+        val gap = if (segments.size > 48) 0.5f else 1.5f
         segments.forEachIndexed { idx, seg ->
-            val len = seg.totalLength.coerceAtLeast(1L)
-            val frac = (seg.downloadedBytes.toFloat() / len.toFloat()).coerceIn(0f, 1f)
-            if (frac > 0f) {
+            val ratio = (seg.downloadedBytes.toFloat() / seg.totalLength.toFloat()).coerceIn(0f, 1f)
+            if (ratio > 0f) {
+                val x = idx * segWidth
+                val w = (segWidth - gap).coerceAtLeast(1f) * ratio
                 drawRoundRect(
-                    color = activeColor,
-                    topLeft = Offset(idx * segWidth + 0.5f, 0f),
-                    size = Size((segWidth - 1f).coerceAtLeast(1f) * frac, size.height),
+                    color = if (seg.isDone) activeColor else activeColor.copy(alpha = 0.78f),
+                    topLeft = Offset(x, 0f),
+                    size = Size(w.coerceAtLeast(1f), size.height),
                     cornerRadius = CornerRadius(2f, 2f)
                 )
             }
@@ -730,348 +1043,8 @@ private fun SegmentThreadStrip(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun SmartMediaSnifferBrowser(
-    connectionsCount: Int,
-    onDownloadMedia: (DetectedWebMedia) -> Unit,
-    onDirectDownloadUrl: (String, String?) -> Unit
-) {
-    val tc = LocalTelemetryColors.current
-    var addressBarText by remember { mutableStateOf("https://www.google.com") }
-    var currentPageUrl by remember { mutableStateOf("https://www.google.com") }
-    var pageProgress by remember { mutableIntStateOf(0) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-    var showSniffedDialog by remember { mutableStateOf(false) }
-    val detectedMedia = remember { mutableStateListOf<DetectedWebMedia>() }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    fun addDetectedMedia(url: String, mime: String, title: String, sourcePage: String) {
-        if (!MultiConnectionDownloadEngine.isSniffableMediaUrl(url, mime)) return
-        if (detectedMedia.any { it.url == url }) return
-        val mType = MultiConnectionDownloadEngine.classifyMediaType(url, mime)
-        val label = title.takeIf { it.isNotBlank() }
-            ?: MultiConnectionDownloadEngine.inferFileNameFromUrl(url, mime)
-        detectedMedia.add(
-            0,
-            DetectedWebMedia(
-                id = url.hashCode().toString(),
-                url = url,
-                title = label,
-                mediaType = mType,
-                mimeType = mime.ifBlank { MultiConnectionDownloadEngine.inferMimeFromName(label) },
-                sourcePageUrl = sourcePage
-            )
-        )
-    }
-
-    BackHandler(enabled = canGoBack) {
-        webViewRef?.goBack()
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
-    if (showSniffedDialog) {
-        AlertDialog(
-            onDismissRequest = { showSniffedDialog = false },
-            shape = RoundedCornerShape(20.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Text(
-                    text = appText("الوسائط المكتشفة بالصفحة (${detectedMedia.size})", "Sniffed Media (${detectedMedia.size})"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                if (detectedMedia.isEmpty()) {
-                    Text(
-                        text = appText(
-                            "شغّل أي فيديو أو تصفّح صور الصفحة ليتم التقاط الروابط الحقيقية هنا للتنزيل بسرعة ${connectionsCount}x.",
-                            "Play any video or browse images on the page to capture direct media links here for ${connectionsCount}x acceleration."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tc.mutedText
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(detectedMedia, key = { it.url }) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, tc.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = when (item.mediaType) {
-                                            DownloadMediaType.VIDEO -> Icons.Rounded.VideoFile
-                                            DownloadMediaType.AUDIO -> Icons.Rounded.AudioFile
-                                            DownloadMediaType.IMAGE -> Icons.Rounded.Image
-                                            else -> Icons.Rounded.Download
-                                        },
-                                        contentDescription = null,
-                                        tint = tc.ramAccent
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${appText(item.mediaType.labelAr, item.mediaType.labelEn)} • ${item.url}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = tc.mutedText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            showSniffedDialog = false
-                                            onDownloadMedia(item)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text("${connectionsCount}x")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSniffedDialog = false }) {
-                    Text(appText("إغلاق", "Close"))
-                }
-            }
-        )
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Browser Address Bar & Controls
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = addressBarText,
-                        onValueChange = { addressBarText = it },
-                        singleLine = true,
-                        label = { Text(appText("عنوان الموقع أو بحث", "URL or Search")) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("sniffer_browser_url_input")
-                    )
-                    Button(
-                        onClick = {
-                            val target = addressBarText.trim()
-                            val resolved = when {
-                                target.startsWith("http://", true) || target.startsWith("https://", true) -> target
-                                target.contains('.') && !target.contains(' ') -> "https://$target"
-                                else -> "https://www.google.com/search?q=${android.net.Uri.encode(target)}"
-                            }
-                            webViewRef?.loadUrl(resolved)
-                        },
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(appText("انتقال", "Go"))
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { webViewRef?.goBack() }, enabled = canGoBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = appText("رجوع", "Back"))
-                        }
-                        IconButton(onClick = { webViewRef?.goForward() }, enabled = canGoForward) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = appText("تقدم", "Forward"))
-                        }
-                        IconButton(onClick = { webViewRef?.reload() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = appText("تحديث", "Refresh"))
-                        }
-                        IconButton(onClick = { webViewRef?.loadUrl("https://www.google.com") }) {
-                            Icon(Icons.Rounded.Home, contentDescription = appText("الرئيسية", "Home"))
-                        }
-                    }
-
-                    // Sniffed Media Floating Counter Pill
-                    Surface(
-                        onClick = { showSniffedDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (detectedMedia.isNotEmpty()) tc.ramAccent else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("sniffed_media_badge_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = if (detectedMedia.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else tc.cpuAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = appText("وسائط (${detectedMedia.size})", "Media (${detectedMedia.size})"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (detectedMedia.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                if (pageProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { pageProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = tc.ramAccent
-                    )
-                }
-            }
-        }
-
-        // Embedded WebView with Passive Request Interception + DOM Media Sniffer
-        AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-
-                    val jsBridge = object {
-                        @JavascriptInterface
-                        fun onMediaFound(url: String?, mime: String?, title: String?) {
-                            if (url.isNullOrBlank()) return
-                            post {
-                                addDetectedMedia(
-                                    url = url,
-                                    mime = mime.orEmpty(),
-                                    title = title.orEmpty(),
-                                    sourcePage = currentPageUrl
-                                )
-                            }
-                        }
-                    }
-                    addJavascriptInterface(jsBridge, "AManagerSniffer")
-
-                    setDownloadListener(DownloadListener { url, _, _, mimetype, _ ->
-                        if (!url.isNullOrBlank()) {
-                            onDirectDownloadUrl(url, mimetype)
-                        }
-                    })
-
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                            pageProgress = newProgress
-                        }
-                    }
-
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            if (!url.isNullOrBlank()) {
-                                currentPageUrl = url
-                                addressBarText = url
-                            }
-                            canGoBack = view?.canGoBack() == true
-                            canGoForward = view?.canGoForward() == true
-                        }
-
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): WebResourceResponse? {
-                            val reqUrl = request?.url?.toString().orEmpty()
-                            if (MultiConnectionDownloadEngine.isSniffableMediaUrl(reqUrl)) {
-                                val mimeGuess = request?.requestHeaders?.get("Accept") ?: ""
-                                view?.post {
-                                    addDetectedMedia(reqUrl, mimeGuess, "", currentPageUrl)
-                                }
-                            }
-                            return super.shouldInterceptRequest(view, request)
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            canGoBack = view?.canGoBack() == true
-                            canGoForward = view?.canGoForward() == true
-                            val snifferJs = """
-                                (function(){
-                                  function scanMedia(){
-                                    try {
-                                      document.querySelectorAll('video, video source').forEach(function(el){
-                                        var u = el.currentSrc || el.src;
-                                        if(u && u.indexOf('http') === 0) AManagerSniffer.onMediaFound(u, el.type || 'video/mp4', document.title || 'Video');
-                                      });
-                                      document.querySelectorAll('audio, audio source').forEach(function(el){
-                                        var u = el.currentSrc || el.src;
-                                        if(u && u.indexOf('http') === 0) AManagerSniffer.onMediaFound(u, el.type || 'audio/mpeg', document.title || 'Audio');
-                                      });
-                                      document.querySelectorAll('img').forEach(function(img){
-                                        var u = img.currentSrc || img.src;
-                                        if(u && u.indexOf('http') === 0 && img.naturalWidth >= 220 && img.naturalHeight >= 160){
-                                          AManagerSniffer.onMediaFound(u, 'image/jpeg', img.alt || 'Image');
-                                        }
-                                      });
-                                    } catch(e){}
-                                  }
-                                  scanMedia();
-                                  document.addEventListener('play', scanMedia, true);
-                                  setTimeout(scanMedia, 1500);
-                                })();
-                            """.trimIndent()
-                            view?.evaluateJavascript(snifferJs, null)
-                        }
-                    }
-
-                    loadUrl(addressBarText)
-                    webViewRef = this
-                }
-            }
-        )
-    }
+private fun formatEta(seconds: Long): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return if (m > 0) "${m}m ${s}s" else "${s}s"
 }

@@ -91,7 +91,10 @@ fun appTextForEnum(lang: AppLanguage, ar: String, en: String): String {
     return when (lang) {
         AppLanguage.ARABIC -> ar
         AppLanguage.ENGLISH -> en
-        else -> MULTI_LANG_TRANSLATIONS[en]?.get(lang) ?: en
+        else -> MULTI_LANG_TRANSLATIONS[en]?.get(lang)
+            ?: EXTENDED_LANG_TRANSLATIONS[en]?.get(lang)
+            ?: translateDynamicPattern(lang, en)
+            ?: translatePhraseFallback(lang, en)
     }
 }
 

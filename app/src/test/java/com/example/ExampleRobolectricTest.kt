@@ -40,6 +40,8 @@ import com.example.data.TelemetrySnapshot
 import com.example.data.ThermalHistorySample
 import com.example.data.ThermalHistoryStore
 import com.example.data.ThermalSeverity
+import com.example.data.ThemeCatalogEngine
+import com.example.data.ThemeFamily
 import com.example.data.UpscaleTechMode
 import com.example.overlay.resolveActiveModeHeadline
 import com.example.ui.components.normalizeGitHubRepoSlug
@@ -658,5 +660,116 @@ class ExampleRobolectricTest {
         assertTrue(frText.isNotBlank())
         assertTrue(esText.isNotBlank())
         assertTrue(MainTab.entries.contains(MainTab.DOWNLOADS))
+        assertTrue(MainTab.entries.contains(MainTab.THEMES))
+        assertTrue(MainTab.entries.contains(MainTab.SPLIT_SCREEN))
+
+        // Verify newly added keys and dynamic patterns translate across non-AR/EN languages
+        assertEquals("Thèmes", appTextForEnum(AppLanguage.FRENCH, "السمات", "Themes"))
+        assertEquals("Dividir", appTextForEnum(AppLanguage.SPANISH, "تقسيم", "Split"))
+        assertEquals("双窗格分屏工作区", appTextForEnum(AppLanguage.CHINESE, "تقسيم الشاشة المزدوج", "Dual-Pane Split Screen"))
+        assertTrue(appTextForEnum(AppLanguage.GERMAN, "قائمة IDM (3)", "IDM Queue (3)").contains("3"))
+        assertTrue(appTextForEnum(AppLanguage.RUSSIAN, "تنزيل 32x", "Download 32x").contains("32x"))
+        val frActivate = appTextForEnum(AppLanguage.FRENCH, "تفعيل واقتران", "Activate & Pair")
+        assertTrue(frActivate.isNotBlank() && frActivate != "Activate & Pair")
+    }
+
+    @Test
+    fun `theme catalog engine generates over 40000 unique themes with ios featured and search`() {
+        assertTrue(ThemeCatalogEngine.TOTAL_THEMES >= 40_000)
+        val featured = ThemeCatalogEngine.FEATURED_IDS.map { ThemeCatalogEngine.getThemeById(it) }
+        assertTrue(featured.isNotEmpty())
+        assertEquals(featured.size, featured.map { it.id }.toSet().size)
+
+        // Direct #ID lookup
+        val (byId, byIdTotal) = ThemeCatalogEngine.searchThemes(
+            query = "#123",
+            familyFilter = null,
+            moodFilter = "ALL",
+            favorites = emptySet(),
+            offset = 0,
+            limit = 20
+        )
+        assertEquals(1, byIdTotal)
+        assertEquals(122, byId.first().id)
+
+        // iOS mood filter
+        val (iosThemes, iosTotal) = ThemeCatalogEngine.searchThemes(
+            query = "iOS",
+            familyFilter = null,
+            moodFilter = "IOS",
+            favorites = emptySet(),
+            offset = 0,
+            limit = 20
+        )
+        assertTrue(iosTotal > 0)
+        assertTrue(iosThemes.all {
+            it.family in setOf(
+                ThemeFamily.IOS_LIQUID_GLASS,
+                ThemeFamily.IOS_MIDNIGHT_PRO,
+                ThemeFamily.IOS_TITANIUM,
+                ThemeFamily.DYNAMIC_ISLAND
+            )
+        })
+
+        // Favorites filter
+        val favIds = setOf(0, 42, 777)
+        val (favThemes, favTotal) = ThemeCatalogEngine.searchThemes(
+            query = "",
+            familyFilter = null,
+            moodFilter = "FAV",
+            favorites = favIds,
+            offset = 0,
+            limit = 20
+        )
+        assertEquals(3, favTotal)
+        assertEquals(favIds, favThemes.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `download engine sniffs magic bytes and replaces bin extension with real format`() {
+        val mp4Header = byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte())
+        val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val jpgHeader = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        val webpHeader = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)
+        val mp3Header = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 0x03, 0x00)
+        val pdfHeader = "%PDF-1.7".toByteArray(Charsets.ISO_8859_1)
+        val zipHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+        assertEquals("mp4" to "video/mp4", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(mp4Header))
+        assertEquals("png" to "image/png", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(pngHeader))
+        assertEquals("jpg" to "image/jpeg", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(jpgHeader))
+        assertEquals("webp" to "image/webp", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(webpHeader))
+        assertEquals("mp3" to "audio/mpeg", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(mp3Header))
+        assertEquals("pdf" to "application/pdf", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(pdfHeader))
+        assertEquals("zip" to "application/zip", MultiConnectionDownloadEngine.sniffMagicExtensionAndMime(zipHeader))
+
+        val (mp4Name, mp4Mime) = MultiConnectionDownloadEngine.resolveSmartFileNameAndMime(
+            currentName = "video_file.bin",
+            finalUrl = "https://cdn.example.com/stream.bin",
+            suggestedFromDisposition = null,
+            serverMime = "application/octet-stream",
+            magicBytes = mp4Header
+        )
+        assertTrue(mp4Name.endsWith(".mp4"))
+        assertEquals("video/mp4", mp4Mime)
+
+        val (jpgName, jpgMime) = MultiConnectionDownloadEngine.resolveSmartFileNameAndMime(
+            currentName = "image.bin",
+            finalUrl = "https://cdn.example.com/photo?format=jpg",
+            suggestedFromDisposition = null,
+            serverMime = "application/octet-stream",
+            magicBytes = jpgHeader
+        )
+        assertTrue(jpgName.endsWith(".jpg"))
+        assertEquals("image/jpeg", jpgMime)
+
+        val (apkName, _) = MultiConnectionDownloadEngine.resolveSmartFileNameAndMime(
+            currentName = "release.bin",
+            finalUrl = "https://cdn.example.com/app-release.apk?download=1",
+            suggestedFromDisposition = null,
+            serverMime = "application/octet-stream",
+            magicBytes = zipHeader
+        )
+        assertTrue(apkName.endsWith(".apk"))
     }
 }

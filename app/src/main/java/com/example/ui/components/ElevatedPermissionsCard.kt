@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -806,7 +809,14 @@ private fun BuiltInWirelessAdbDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("builtin_adb_dialog_scroll"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 // Live mDNS Discovery & Key Fingerprint Panel
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -1106,7 +1116,28 @@ private fun BuiltInWirelessAdbDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            Button(
+                onClick = { onPairAndConnect(pairingCode, manualPort.toIntOrNull()) },
+                enabled = !adbState.isConnectingInProgress && !adbState.isPairingInProgress,
+                colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("builtin_adb_sticky_activate_button")
+            ) {
+                Text(
+                    text = if (adbState.isPairingInProgress || adbState.isConnectingInProgress) {
+                        appText("جاري التفعيل...", "Activating...")
+                    } else {
+                        appText("تفعيل وإقران", "Activate & Pair")
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.height(48.dp)
+            ) {
                 Text(appText("إغلاق", "Close"))
             }
         }

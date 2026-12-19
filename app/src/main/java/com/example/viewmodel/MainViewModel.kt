@@ -9,7 +9,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AntiLagConfig
 import com.example.data.AntiLagMode
+import com.example.data.AppFontPreset
+import com.example.data.AppNavStyle
 import com.example.data.AppPreferencesRepository
+import com.example.data.EmojiStylePack
+import com.example.data.GeneratedThemeSpec
+import com.example.data.ThemeCatalogEngine
+import com.example.data.ThemeUserOverrides
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
 import com.example.data.BatteryDiagnosisState
@@ -157,6 +163,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val fpsStats: StateFlow<FpsLiveStats> = fpsTracker.stats
     val downloadTasks: StateFlow<List<DownloadTask>> = downloadEngine.tasks
+    val downloadSpeedLimitMb: StateFlow<Int> = downloadEngine.speedLimitMbPerSec
+    val capturedLinksHistory: StateFlow<List<String>> = downloadEngine.capturedLinksHistory
+    val themeOverrides: StateFlow<ThemeUserOverrides> = prefs.themeOverrides.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ThemeUserOverrides()
+    )
     val setupCompleted: StateFlow<Boolean?> = prefs.setupCompleted.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -2821,6 +2834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleIncomingSharedText(sharedText: String?) {
         val url = MultiConnectionDownloadEngine.normalizeDownloadUrl(sharedText.orEmpty()) ?: return
+        downloadEngine.recordCapturedLink(url)
         _uiState.update {
             it.copy(
                 currentTab = MainTab.DOWNLOADS,
@@ -2828,6 +2842,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusBannerMessage = "تم التقاط الرابط تلقائياً في محرك IDM!"
             )
         }
+    }
+
+    fun startBatchDownloads(rawBlock: String, connections: Int) {
+        val count = downloadEngine.startBatchDownloads(rawBlock, connections)
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = if (count > 0) "بدأ تنزيل $count ملفات في الطابور ($connections اتصال)"
+                else "لم يتم العثور على روابط http/https صالحة"
+            )
+        }
+    }
+
+    fun setDownloadSpeedLimitMb(mbps: Int) {
+        downloadEngine.setSpeedLimitMbPerSec(mbps)
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = if (mbps == 0) "سرعة التنزيل: غير محدودة"
+                else "تم تحديد السرعة بـ $mbps MB/s"
+            )
+        }
+    }
+
+    fun launchFloatingMediaCatcher() {
+        val app = getApplication<Application>()
+        if (!FloatingGameHudService.canDrawOverlays(app)) {
+            openOverlayPermissionSettings()
+            _uiState.update { it.copy(statusBannerMessage = "فعّل إذن الظهور فوق التطبيقات لعرض الصائد العائم") }
+            return
+        }
+        FloatingGameHudService.showMediaCatcherBubble(app)
+        _uiState.update { it.copy(statusBannerMessage = "تم تشغيل فقاعة الصائد العائم فوق جميع التطبيقات!") }
+    }
+
+    fun applyThemeId(themeId: Int) {
+        viewModelScope.launch {
+            prefs.setActiveThemeId(themeId)
+            val spec = ThemeCatalogEngine.getThemeById(themeId)
+            prefs.setThemeMode(if (spec.isDark) "DARK" else "LIGHT")
+            _uiState.update { it.copy(statusBannerMessage = "تم تطبيق السمة: ${spec.name}") }
+        }
+    }
+
+    fun resetThemeToDefault() {
+        viewModelScope.launch {
+            prefs.setActiveThemeId(-1)
+            prefs.setThemeFontOverride(null)
+            prefs.setThemeNavOverride(null)
+            prefs.setThemeEmojiOverride(null)
+            prefs.setThemeCornerScale(null)
+            prefs.setThemeGlassAlpha(null)
+            _uiState.update { it.copy(statusBannerMessage = "تمت استعادة سمة A Manager الأصلية") }
+        }
+    }
+
+    fun setThemeFontOverride(preset: AppFontPreset?) {
+        viewModelScope.launch { prefs.setThemeFontOverride(preset) }
+    }
+
+    fun setThemeNavOverride(style: AppNavStyle?) {
+        viewModelScope.launch { prefs.setThemeNavOverride(style) }
+    }
+
+    fun setThemeEmojiOverride(pack: EmojiStylePack?) {
+        viewModelScope.launch { prefs.setThemeEmojiOverride(pack) }
+    }
+
+    fun setThemeCornerScale(scale: Float) {
+        viewModelScope.launch { prefs.setThemeCornerScale(scale) }
+    }
+
+    fun setThemeGlassAlpha(alpha: Float) {
+        viewModelScope.launch { prefs.setThemeGlassAlpha(alpha) }
+    }
+
+    fun toggleFavoriteTheme(themeId: Int) {
+        viewModelScope.launch { prefs.toggleFavoriteTheme(themeId) }
+    }
+
+    fun exportThemeWallpaper(spec: GeneratedThemeSpec) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val uri = ThemeCatalogEngine.exportThemeWallpaperToGallery(getApplication(), spec)
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (uri != null) {
+                        "تم حفظ خلفية السمة في المعرض (Pictures/A_Manager_Themes)!"
+                    } else {
+                        "تعذر حفظ الخلفية في المعرض"
+                    }
+                )
+            }
+        }
+    }
+
+    fun openBuiltInSplitScreen() {
+        _uiState.update {
+            it.copy(
+                currentTab = MainTab.SPLIT_SCREEN,
+                statusBannerMessage = "تم فتح تقسيم الشاشة المزدوج داخل A Manager!"
+            )
+        }
+    }
+
+    fun launchInstalledApp(pkg: String) {
+        val intent = getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { getApplication<Application>().startActivity(intent) }
     }
 
     fun consumePendingDownloadUrl() {
