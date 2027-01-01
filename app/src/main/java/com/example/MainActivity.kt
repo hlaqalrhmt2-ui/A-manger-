@@ -341,7 +341,7 @@ class MainActivity : ComponentActivity() {
                             isOpen = showSplitDisclosure,
                             onConfirmOpenSettings = {
                                 showSplitDisclosure = false
-                                com.example.accessibility.AManagerSplitAccessibilityService.openAccessibilitySettings(this@MainActivity)
+                                viewModel.forceEnableSplitScreenAndFreeform()
                             },
                             onDismiss = { showSplitDisclosure = false }
                         )

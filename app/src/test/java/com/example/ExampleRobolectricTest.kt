@@ -841,7 +841,7 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = SystemTelemetryEngine(context)
         val splitOutcome = engine.triggerSystemSplitOrFreeform("com.nonexistent.fake", isHostInMultiWindow = false)
-        assertEquals(SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION, splitOutcome)
+        assertEquals(SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE, splitOutcome)
 
         // Confirm STLS StartTLS constant matches Android 11+ adbd wire protocol ("STLS" little-endian)
         assertEquals(0x534C5453, AdbProtocolClient.CMD_STLS)

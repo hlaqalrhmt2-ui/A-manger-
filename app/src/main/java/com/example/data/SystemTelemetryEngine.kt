@@ -1234,18 +1234,14 @@ class SystemTelemetryEngine(private val context: Context) {
         SYSTEM_SPLIT_TRIGGERED,
         LAUNCHED_ADJACENT_IN_SPLIT,
         LAUNCHED_FREEFORM_POPUP,
-        NEEDS_ACCESSIBILITY_PERMISSION
+        NEEDS_FREEFORM_OR_DUAL_PANE
     }
 
     fun triggerSystemSplitOrFreeform(
         targetPackageName: String? = null,
         isHostInMultiWindow: Boolean = false
     ): SplitLaunchOutcome {
-        // 1. Best root-free & ADB-free path: Accessibility GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
-        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(context)) {
-            return SplitLaunchOutcome.SYSTEM_SPLIT_TRIGGERED
-        }
-        // 2. If already inside multi-window mode, launch adjacent safely
+        // 1. If already inside multi-window mode, launch adjacent safely
         if (isHostInMultiWindow && !targetPackageName.isNullOrBlank()) {
             val intent = context.packageManager.getLaunchIntentForPackage(targetPackageName)
             if (intent != null) {
@@ -1255,19 +1251,17 @@ class SystemTelemetryEngine(private val context: Context) {
                 }
             }
         }
-        // 3. Try real Android Freeform small popup window (never fullscreen!)
+        // 2. Try real Android Freeform small popup window (never fullscreen!)
         if (!targetPackageName.isNullOrBlank() &&
             launchMiniAppFromOverlay(targetPackageName) == MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM
         ) {
             return SplitLaunchOutcome.LAUNCHED_FREEFORM_POPUP
         }
-        return SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION
+        // Play-Protect-safe: avoids BIND_ACCESSIBILITY_SERVICE so sideloaded APK installs cleanly
+        return SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE
     }
 
     fun launchAppSplitAdjacent(packageName: String, isAlreadyInMultiWindow: Boolean = false): Boolean {
-        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(context)) {
-            return true
-        }
         if (!isAlreadyInMultiWindow) {
             // Do NOT fire FLAG_ACTIVITY_LAUNCH_ADJACENT from fullscreen — Android ignores it and opens fullscreen.
             return false

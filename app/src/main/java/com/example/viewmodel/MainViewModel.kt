@@ -2699,22 +2699,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchDeveloperOptionsSplitScreen() {
-        val app = getApplication<Application>()
-        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(app)) {
-            _uiState.update {
-                it.copy(statusBannerMessage = "تم تفعيل تقسيم الشاشة على مستوى النظام — اختر خيارات المطور في النصف الثاني")
-            }
-            return
-        }
         openDeveloperOptions()
         _uiState.update {
-            it.copy(statusBannerMessage = "تم فتح خيارات المطور — فعّل «مساعد تقسيم الشاشة» من إمكانية الوصول لتقسيم النظام مباشرة أو استخدم الشريط العائم")
+            it.copy(statusBannerMessage = "تم فتح خيارات المطور — استخدم «شريط الربط العائم» أو فعّل «النوافذ الحرة» (Freeform)")
         }
     }
 
     fun triggerSystemSplitFromApp(): Boolean {
         val app = getApplication<Application>()
-        return com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(app)
+        return engine.triggerSystemSplitOrFreeform(null, isHostInMultiWindow = false) !=
+            SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE && app != null
     }
 
     fun setGlassmorphismEnabled(enabled: Boolean) {

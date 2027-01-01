@@ -1,4 +1,3 @@
 <resources>
     <string name="app_name">A Manager</string>
-    <string name="split_accessibility_service_desc">Triggers system-wide Android split-screen when you tap the Split button in A Manager. Never reads screen content, messages, or passwords.</string>
 </resources>

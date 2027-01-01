@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.systempulse.k9x4m2"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "2.1"
+    versionCode = 22
+    versionName = "2.2"
 
     val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "")
       .replace("\"", "")

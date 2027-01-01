@@ -289,7 +289,7 @@ fun SplitAccessibilityDisclosureDialog(
         icon = { Icon(Icons.Rounded.Splitscreen, contentDescription = null, tint = cs.primary) },
         title = {
             Text(
-                appText("صلاحية تقسيم الشاشة على مستوى الجهاز", "Device-Wide Split-Screen Permission"),
+                appText("تقسيم الشاشة والنوافذ الحرة (آمن لـ Play Protect)", "Play-Protect-Safe Split & Freeform"),
                 fontWeight = FontWeight.Bold
             )
         },
@@ -297,8 +297,8 @@ fun SplitAccessibilityDisclosureDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     appText(
-                        "لتشغيل تقسيم الشاشة الحقيقي على أي تطبيق في الهاتف (بدلاً من فتح التطبيق بنافذة كاملة)، يحتاج A Manager لتفعيل خدمة «A Manager Split Helper» في إعدادات إمكانية الوصول.",
-                        "To trigger true system split-screen on any app (instead of opening fullscreen), A Manager needs the 'A Manager Split Helper' Accessibility Service enabled."
+                        "تم إزالة صلاحية إمكانية الوصول عمداً حتى لا تحظر خدمة Google Play للحماية تثبيت التطبيق. يمكنك استخدام الشاشة المزدوجة المدمجة فوراً أو تفعيل «النوافذ الحرة» (Freeform) من خيارات المطور.",
+                        "Accessibility permission is intentionally omitted so Google Play Protect allows clean installation. Use the built-in Dual-Pane workspace instantly, or enable Freeform windows in Developer Options."
                     ),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -314,8 +314,8 @@ fun SplitAccessibilityDisclosureDialog(
                         Icon(Icons.Rounded.Security, contentDescription = null, tint = tc.ramAccent, modifier = Modifier.size(18.dp))
                         Text(
                             appText(
-                                "خصوصية تامة: الخدمة لا تقرأ محتوى الشاشة أو الرسائل أو كلمات المرور — دورها الوحيد تنفيذ أمر تقسيم الشاشة عند الضغط على الزر.",
-                                "Full privacy: This service never reads screen text, messages, or passwords. It only invokes split-screen when you tap Split."
+                                "أفضل طريقة لتقسيم تطبيقين على أندرويد بدون روت: افتح «التطبيقات الحديثة» -> اضغط أيقونة التطبيق -> اختر «تقسيم الشاشة».",
+                                "Best root-free OS split: open Recents -> tap the app icon -> choose Split Screen."
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurface
@@ -327,14 +327,14 @@ fun SplitAccessibilityDisclosureDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmOpenSettings,
-                modifier = Modifier.height(48.dp).testTag("confirm_open_accessibility_settings")
+                modifier = Modifier.height(48.dp).testTag("confirm_open_dev_freeform_settings")
             ) {
-                Text(appText("فتح إعدادات إمكانية الوصول", "Open Accessibility Settings"))
+                Text(appText("فتح خيارات المطور", "Open Developer Options"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
-                Text(appText("إلغاء", "Cancel"))
+                Text(appText("المتابعة هنا", "Stay Here"))
             }
         }
     )

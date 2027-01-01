@@ -1269,13 +1269,13 @@ class FloatingGameHudService : Service() {
             SystemTelemetryEngine.SplitLaunchOutcome.LAUNCHED_FREEFORM_POPUP -> {
                 showTransientNote("تم فتح التطبيق كنافذة حرة منبثقة صغيرة")
             }
-            SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION -> {
+            SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE -> {
                 val openSplitHub = Intent(this, MainActivity::class.java).apply {
                     putExtra("open_tab", "SPLIT_SCREEN")
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
                 runCatching { startActivity(openSplitHub) }
-                showTransientNote("فعّل خدمة «مساعد تقسيم الشاشة» لتقسيم النظام بالكامل")
+                showTransientNote("تم فتح تقسيم الشاشة المزدوج — أو فعّل النوافذ الحرة من خيارات المطور")
             }
         }
     }

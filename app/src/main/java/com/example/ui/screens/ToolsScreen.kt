@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.ui.localization.appText
 import com.example.data.AntiLagConfig
 import com.example.data.AntiLagMode
@@ -531,7 +532,7 @@ private fun AdvancedToolboxSection(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = appText("الإصدار v2.1 • فحص التحديثات وتنزيل APK", "Version v2.1 • Check updates & download APK"),
+                                text = appText("الإصدار v${BuildConfig.VERSION_NAME} • فحص التحديثات وتنزيل APK", "Version v${BuildConfig.VERSION_NAME} • Check updates & download APK"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tc.mutedText
                             )
