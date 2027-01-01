@@ -483,12 +483,12 @@ private fun RenderSplitPaneContent(
         SplitPaneModule.THEME_SWITCH -> {
             val quickThemes = remember {
                 listOf(
-                    ThemeCatalogEngine.FEATURED_IOS_GLASS_LIGHT_ID to "iOS Liquid Glass",
-                    ThemeCatalogEngine.FEATURED_IOS_MIDNIGHT_ID to "iOS Midnight Pro",
-                    ThemeCatalogEngine.FEATURED_DYNAMIC_ISLAND_ID to "Dynamic Island",
-                    ThemeCatalogEngine.FEATURED_AMOLED_ID to "AMOLED Pure",
-                    ThemeCatalogEngine.FEATURED_CYBER_ID to "Cyber Neon",
-                    ThemeCatalogEngine.FEATURED_LUXURY_GOLD_ID to "Luxury Gold"
+                    ThemeCatalogEngine.FEATURED_IOS_GLASS_LIGHT_ID to "iOS 18 Light",
+                    ThemeCatalogEngine.FEATURED_IOS_MIDNIGHT_ID to "iOS 18 Dark",
+                    ThemeCatalogEngine.FEATURED_ONE_UI_LIGHT_ID to "One UI 7 Light",
+                    ThemeCatalogEngine.FEATURED_ONE_UI_DARK_ID to "One UI 7 Dark",
+                    ThemeCatalogEngine.FEATURED_PIXEL_DARK_ID to "Pixel Dark",
+                    ThemeCatalogEngine.FEATURED_NOTHING_ID to "Nothing OS"
                 )
             }
             LazyColumn(

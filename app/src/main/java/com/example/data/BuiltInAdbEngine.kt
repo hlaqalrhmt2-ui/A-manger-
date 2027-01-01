@@ -9,6 +9,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -270,9 +272,16 @@ class BuiltInAdbEngine(private val context: Context) {
             return
         }
         stopDiscoveryInternal()
+        val (diagAr, diagEn) = diagnosePairingEnvironment(
+            sharedState.value.pairingPort,
+            sharedState.value.connectPort,
+            sharedState.value.pairingHost ?: sharedState.value.connectHost
+        )
         sharedState.update {
             it.copy(
                 isDiscovering = true,
+                diagnosticWarningAr = diagAr,
+                diagnosticWarningEn = diagEn,
                 lastStatusMessageAr = "جاري الرصد التلقائي لمنافذ التصحيح اللاسلكي (_adb-tls-pairing / connect)...",
                 lastStatusMessageEn = "Auto-scanning Wireless Debugging mDNS ports..."
             )
@@ -437,11 +446,17 @@ class BuiltInAdbEngine(private val context: Context) {
         val kp = getOrCreateRsaKeyPair()
         val connectPortAlreadyActive = cur.connectPort != null
         val resolvedPairPort = pairPort ?: cur.pairingPort
+        val (diagAr, diagEn) = diagnosePairingEnvironment(resolvedPairPort, cur.connectPort, cur.pairingHost ?: cur.connectHost)
+        if (diagAr.isNotBlank()) {
+            sharedState.update { it.copy(diagnosticWarningAr = diagAr, diagnosticWarningEn = diagEn) }
+        } else {
+            sharedState.update { it.copy(diagnosticWarningAr = "", diagnosticWarningEn = "") }
+        }
         if (kp != null && cleanCode.length == 6 && resolvedPairPort != null && resolvedPairPort in 1024..65535) {
             val pairHostCandidates = listOfNotNull(
+                "127.0.0.1",
                 cur.pairingHost,
-                cur.connectHost,
-                "127.0.0.1"
+                cur.connectHost
             ).distinct()
             val pairingClient = AdbPairingClient(kp)
             for (pHost in pairHostCandidates) {
@@ -452,6 +467,13 @@ class BuiltInAdbEngine(private val context: Context) {
                     kotlinx.coroutines.delay(500L)
                     break
                 }
+                // Stop retrying if TLS connected and adbd rejected the SPAKE2/PIN (retrying only wipes the dialog).
+                val rawErr = res.detailEn
+                val isConnectFailure = rawErr.contains("ECONNREFUSED", true) ||
+                    rawErr.contains("Unreachable", true) ||
+                    rawErr.contains("timed out", true) ||
+                    rawErr.contains("Timeout", true)
+                if (!isConnectFailure) break
             }
         }
 
@@ -743,5 +765,66 @@ class BuiltInAdbEngine(private val context: Context) {
 
             return sixDigitCode to fallbackPort
         }
+
+        fun isHotspotIp(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            return host.startsWith("172.20.10.") ||
+                host.startsWith("192.168.43.") ||
+                host.startsWith("192.168.137.") ||
+                host.startsWith("192.168.225.")
+        }
+
+        fun buildEnvironmentDiagnostic(
+            hasVpn: Boolean,
+            hasWifi: Boolean,
+            detectedHost: String?,
+            pairingPort: Int?,
+            connectPort: Int?
+        ): Pair<String, String> {
+            val warningsAr = mutableListOf<String>()
+            val warningsEn = mutableListOf<String>()
+            if (hasVpn) {
+                warningsAr.add("VPN فعّال حالياً: يعطّل الاقتران المحلي في A Manager وTermux — أوقف الـ VPN مؤقتاً.")
+                warningsEn.add("VPN is active: blocks local pairing in both A Manager and Termux — pause VPN temporarily.")
+            }
+            if (!hasWifi) {
+                warningsAr.add("الـ Wi-Fi غير متصل: التصحيح اللاسلكي في أندرويد يشترط اتصال Wi-Fi (حتى بدون إنترنت).")
+                warningsEn.add("Wi-Fi is disconnected: Android Wireless Debugging requires an active Wi-Fi connection.")
+            }
+            if (isHotspotIp(detectedHost)) {
+                warningsAr.add("تم رصد شبكة نقطة اتصال ($detectedHost): استخدم 127.0.0.1 في Termux أو اتصل بشبكة Wi-Fi حقيقية.")
+                warningsEn.add("Hotspot subnet detected ($detectedHost): use 127.0.0.1 in Termux or join a regular Wi-Fi network.")
+            }
+            if (pairingPort != null && connectPort != null && pairingPort == connectPort) {
+                warningsAr.add("خطأ منفذ: أدخلت منفذ الاتصال ($connectPort) بدلاً من منفذ نافذة رمز الاقتران!")
+                warningsEn.add("Port mismatch: you entered the Connect port ($connectPort) instead of the Pairing Dialog port!")
+            }
+            return warningsAr.joinToString("\n• ", prefix = if (warningsAr.isNotEmpty()) "• " else "") to
+                warningsEn.joinToString("\n• ", prefix = if (warningsEn.isNotEmpty()) "• " else "")
+        }
+    }
+
+    private fun diagnosePairingEnvironment(
+        pairingPort: Int?,
+        connectPort: Int?,
+        detectedHost: String?
+    ): Pair<String, String> {
+        val cm = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
+        var hasVpn = false
+        var hasWifi = false
+        if (cm != null) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val networks = cm.allNetworks
+                for (net in networks) {
+                    val caps = cm.getNetworkCapabilities(net) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) hasVpn = true
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) hasWifi = true
+                }
+            }
+        }
+        return buildEnvironmentDiagnostic(hasVpn, hasWifi, detectedHost, pairingPort, connectPort)
     }
 }

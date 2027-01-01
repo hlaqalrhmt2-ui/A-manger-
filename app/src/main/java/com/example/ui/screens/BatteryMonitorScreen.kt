@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BatteryChargerState
+import com.example.ui.components.BatteryThermalHeatmapCard
 import com.example.ui.components.ChargerGuardCard
 import com.example.ui.components.PerformanceChartPanel
 import com.example.ui.localization.appText
@@ -72,6 +73,8 @@ fun BatteryMonitorScreen(
     onToggleChargeBooster: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenBatteryDiagnosis: () -> Unit = {},
+    onRecordHeatmapNow: () -> Unit = {},
+    onClearHeatmapHistory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTelemetryColors.current
@@ -314,6 +317,15 @@ fun BatteryMonitorScreen(
                     }
                 }
             }
+        }
+
+        // 3b. Interactive 24-Hour Temperature & Battery Health Heatmap (Canvas)
+        item {
+            BatteryThermalHeatmapCard(
+                buckets = uiState.batteryHeatmap24h,
+                onRecordNow = onRecordHeatmapNow,
+                onClearHistory = onClearHeatmapHistory
+            )
         }
 
         // 4. Charger Guard & Residual Discharger

@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
@@ -14,7 +13,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import kotlin.math.abs
 
 enum class AppFontPreset(val labelAr: String, val labelEn: String) {
     CAIRO("Cairo عصري", "Cairo Modern"),
@@ -72,35 +70,20 @@ enum class EmojiStylePack(
 enum class ThemeFamily(
     val labelAr: String,
     val labelEn: String,
-    val basePrimaryHue: Float,
-    val baseSecondaryHue: Float,
-    val baseTertiaryHue: Float,
     val defaultFont: AppFontPreset,
     val defaultNav: AppNavStyle,
     val defaultEmoji: EmojiStylePack,
     val prefersDark: Boolean,
     val cornerScale: Float
 ) {
-    IOS_LIQUID_GLASS("iPhone زجاجي", "iOS Liquid Glass", 211f, 198f, 340f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, false, 1.30f),
-    IOS_MIDNIGHT_PRO("iPhone منتصف الليل", "iOS Midnight Pro", 214f, 165f, 36f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, true, 1.30f),
-    IOS_TITANIUM("iPhone تيتانيوم", "iOS Titanium", 36f, 210f, 152f, AppFontPreset.OUTFIT, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, true, 1.25f),
-    DYNAMIC_ISLAND("الجزيرة التفاعلية", "Dynamic Island", 142f, 200f, 348f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, true, 1.38f),
-    ONE_UI("سامسونج One UI", "One UI", 218f, 175f, 26f, AppFontPreset.OUTFIT, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.IOS_STYLE, true, 1.22f),
-    PIXEL_YOU("بيكسل Material You", "Pixel Material You", 160f, 210f, 45f, AppFontPreset.OUTFIT, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.MINIMAL_CLEAN, false, 1.28f),
-    NOTHING_OS("Nothing تقني", "Nothing OS", 4f, 0f, 210f, AppFontPreset.JETBRAINS_MONO, AppNavStyle.FLOATING_DOCK, EmojiStylePack.MINIMAL_CLEAN, true, 0.80f),
-    HYPER_OS("شاومي HyperOS", "HyperOS", 24f, 205f, 150f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.FLOATING_DOCK, EmojiStylePack.IOS_STYLE, true, 1.18f),
-    AMOLED_PITCH("AMOLED أسود مطلق", "AMOLED Pure", 150f, 192f, 42f, AppFontPreset.JETBRAINS_MONO, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.CYBER_TECH, true, 1.10f),
-    CYBER_NEON("سايبربانك نيون", "Cyber Neon", 308f, 185f, 52f, AppFontPreset.JETBRAINS_MONO, AppNavStyle.FLOATING_DOCK, EmojiStylePack.CYBER_TECH, true, 0.90f),
-    GAMING_RGB("ألعاب RGB", "Gaming RGB", 130f, 285f, 12f, AppFontPreset.JETBRAINS_MONO, AppNavStyle.FLOATING_DOCK, EmojiStylePack.CYBER_TECH, true, 0.95f),
-    PASTEL_DREAM("باستيل هادئ", "Pastel Dream", 325f, 200f, 45f, AppFontPreset.OUTFIT, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, false, 1.35f),
-    LUXURY_GOLD("فخامة ذهبية", "Luxury Gold", 43f, 28f, 190f, AppFontPreset.PLAYFAIR, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.LUXURY_GOLD, true, 1.12f),
-    NATURE_FOREST("غابة طبيعية", "Nature Forest", 140f, 88f, 35f, AppFontPreset.CAIRO, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.MINIMAL_CLEAN, true, 1.16f),
-    ARCTIC_ICE("جليد قطبي", "Arctic Ice", 198f, 224f, 165f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, false, 1.24f),
-    SUNSET_GLOW("غروب دافئ", "Sunset Glow", 16f, 342f, 48f, AppFontPreset.PLAYFAIR, AppNavStyle.FLOATING_DOCK, EmojiStylePack.LUXURY_GOLD, true, 1.20f),
-    RETRO_SYNTH("ريترو كلاسيك", "Retro Synth", 272f, 336f, 182f, AppFontPreset.JETBRAINS_MONO, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.CYBER_TECH, true, 0.85f),
-    ANIME_VIBRANT("أنمي مشرق", "Anime Vibrant", 345f, 195f, 50f, AppFontPreset.OUTFIT, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, false, 1.32f),
-    MINIMAL_SLATE("بسيط رمادي", "Minimal Slate", 215f, 180f, 30f, AppFontPreset.PLUS_JAKARTA, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.MINIMAL_CLEAN, true, 1.05f),
-    EMERALD_PRO("A Manager الأصلي", "Emerald Pro", 152f, 192f, 38f, AppFontPreset.CAIRO, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.IOS_STYLE, true, 1.0f)
+    IOS_18_LIGHT("iOS 18 فاتح", "iOS 18 Light", AppFontPreset.DM_SANS, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, false, 1.18f),
+    IOS_18_DARK("iOS 18 داكن", "iOS 18 Dark", AppFontPreset.DM_SANS, AppNavStyle.IOS_GLASS_PILL, EmojiStylePack.IOS_STYLE, true, 1.18f),
+    ONE_UI_LIGHT("سامسونج One UI 7 فاتح", "One UI 7 Light", AppFontPreset.PLUS_JAKARTA, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.IOS_STYLE, false, 1.24f),
+    ONE_UI_DARK("سامسونج One UI 7 داكن", "One UI 7 Dark", AppFontPreset.PLUS_JAKARTA, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.IOS_STYLE, true, 1.24f),
+    PIXEL_LIGHT("بيكسل Material You فاتح", "Pixel Light", AppFontPreset.OUTFIT, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.MINIMAL_CLEAN, false, 1.20f),
+    PIXEL_DARK("بيكسل Material You داكن", "Pixel Dark", AppFontPreset.OUTFIT, AppNavStyle.MATERIAL_CAPSULE, EmojiStylePack.MINIMAL_CLEAN, true, 1.20f),
+    NOTHING_OS("Nothing OS", "Nothing OS", AppFontPreset.JETBRAINS_MONO, AppNavStyle.FLOATING_DOCK, EmojiStylePack.MINIMAL_CLEAN, true, 0.85f),
+    HYPER_OS("شاومي HyperOS داكن", "HyperOS Dark", AppFontPreset.PLUS_JAKARTA, AppNavStyle.FLOATING_DOCK, EmojiStylePack.IOS_STYLE, true, 1.15f)
 }
 
 data class GeneratedThemeSpec(
@@ -135,202 +118,209 @@ data class ThemeUserOverrides(
     val favoriteThemeIds: Set<Int> = emptySet()
 )
 
+/**
+ * Curated catalog of 8 authentic mobile OS themes using exact system surface/accent palettes.
+ * The previous 43,200 procedural hue-shift generator was intentionally removed.
+ */
 object ThemeCatalogEngine {
-    // 20 families * 36 hue steps * 6 saturation/lightness moods * 10 surface variants = 43,200 unique themes!
-    private const val HUE_STEPS = 36
-    private const val MOOD_STEPS = 6
-    private const val SURFACE_VARIANTS = 10
-    const val TOTAL_THEMES: Int = 20 * HUE_STEPS * MOOD_STEPS * SURFACE_VARIANTS // 43,200
-
     const val FEATURED_IOS_GLASS_LIGHT_ID = 0
-    const val FEATURED_IOS_MIDNIGHT_ID = 2160
-    const val FEATURED_IOS_TITANIUM_ID = 4320
-    const val FEATURED_DYNAMIC_ISLAND_ID = 6480
-    const val FEATURED_AMOLED_ID = 17280
-    const val FEATURED_CYBER_ID = 19440
-    const val FEATURED_LUXURY_GOLD_ID = 25920
-    const val FEATURED_NOTHING_ID = 12960
+    const val FEATURED_IOS_MIDNIGHT_ID = 1
+    const val FEATURED_ONE_UI_LIGHT_ID = 2
+    const val FEATURED_ONE_UI_DARK_ID = 3
+    const val FEATURED_PIXEL_LIGHT_ID = 4
+    const val FEATURED_PIXEL_DARK_ID = 5
+    const val FEATURED_NOTHING_ID = 6
+    const val FEATURED_HYPER_OS_ID = 7
 
-    val FEATURED_IDS: List<Int> = listOf(
-        FEATURED_IOS_GLASS_LIGHT_ID,
-        FEATURED_IOS_MIDNIGHT_ID,
-        FEATURED_IOS_TITANIUM_ID,
-        FEATURED_DYNAMIC_ISLAND_ID,
-        FEATURED_NOTHING_ID,
-        FEATURED_AMOLED_ID,
-        FEATURED_CYBER_ID,
-        FEATURED_LUXURY_GOLD_ID
+    val CURATED_THEMES: List<GeneratedThemeSpec> = listOf(
+        // 0: iOS 18 Light (Apple HIG system colors)
+        GeneratedThemeSpec(
+            id = 0,
+            name = "iOS 18 Light",
+            family = ThemeFamily.IOS_18_LIGHT,
+            isDark = false,
+            primary = Color(0xFF007AFF),      // systemBlue
+            secondary = Color(0xFF34C759),    // systemGreen
+            tertiary = Color(0xFFFF9500),     // systemOrange
+            background = Color(0xFFF2F2F7),   // systemGroupedBackground
+            surface = Color(0xFFFFFFFF),      // secondarySystemGroupedBackground
+            surfaceVariant = Color(0xFFE5E5EA),
+            cardBorder = Color(0xFFD1D1D6),
+            textPrimary = Color(0xFF000000),
+            textSecondary = Color(0xFF6E6E73),
+            gridLine = Color(0xFFE5E5EA),
+            fontPreset = AppFontPreset.DM_SANS,
+            navStyle = AppNavStyle.IOS_GLASS_PILL,
+            emojiPack = EmojiStylePack.IOS_STYLE,
+            cornerScale = 1.18f,
+            glassAlpha = 0.90f
+        ),
+        // 1: iOS 18 Dark (Apple HIG true OLED dark colors)
+        GeneratedThemeSpec(
+            id = 1,
+            name = "iOS 18 Dark",
+            family = ThemeFamily.IOS_18_DARK,
+            isDark = true,
+            primary = Color(0xFF0A84FF),      // systemBlue dark
+            secondary = Color(0xFF30D158),    // systemGreen dark
+            tertiary = Color(0xFFFF9F0A),     // systemOrange dark
+            background = Color(0xFF000000),   // systemBackground OLED
+            surface = Color(0xFF1C1C1E),      // secondarySystemGroupedBackground dark
+            surfaceVariant = Color(0xFF2C2C2E),
+            cardBorder = Color(0xFF38383A),
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFF8E8E93),
+            gridLine = Color(0xFF2C2C2E),
+            fontPreset = AppFontPreset.DM_SANS,
+            navStyle = AppNavStyle.IOS_GLASS_PILL,
+            emojiPack = EmojiStylePack.IOS_STYLE,
+            cornerScale = 1.18f,
+            glassAlpha = 0.88f
+        ),
+        // 2: Samsung One UI 7 Light
+        GeneratedThemeSpec(
+            id = 2,
+            name = "One UI 7 Light",
+            family = ThemeFamily.ONE_UI_LIGHT,
+            isDark = false,
+            primary = Color(0xFF0381FE),
+            secondary = Color(0xFF14A85B),
+            tertiary = Color(0xFFF58A07),
+            background = Color(0xFFF6F6F8),
+            surface = Color(0xFFFFFFFF),
+            surfaceVariant = Color(0xFFECECF1),
+            cardBorder = Color(0xFFDFDFE5),
+            textPrimary = Color(0xFF111111),
+            textSecondary = Color(0xFF636369),
+            gridLine = Color(0xFFE4E4EA),
+            fontPreset = AppFontPreset.PLUS_JAKARTA,
+            navStyle = AppNavStyle.MATERIAL_CAPSULE,
+            emojiPack = EmojiStylePack.IOS_STYLE,
+            cornerScale = 1.24f,
+            glassAlpha = 0.94f
+        ),
+        // 3: Samsung One UI 7 Dark
+        GeneratedThemeSpec(
+            id = 3,
+            name = "One UI 7 Dark",
+            family = ThemeFamily.ONE_UI_DARK,
+            isDark = true,
+            primary = Color(0xFF3E91FF),
+            secondary = Color(0xFF2ECC71),
+            tertiary = Color(0xFFFFB020),
+            background = Color(0xFF010101),
+            surface = Color(0xFF17171A),
+            surfaceVariant = Color(0xFF252529),
+            cardBorder = Color(0xFF323238),
+            textPrimary = Color(0xFFF4F4F6),
+            textSecondary = Color(0xFF9A9AA3),
+            gridLine = Color(0xFF27272C),
+            fontPreset = AppFontPreset.PLUS_JAKARTA,
+            navStyle = AppNavStyle.MATERIAL_CAPSULE,
+            emojiPack = EmojiStylePack.IOS_STYLE,
+            cornerScale = 1.24f,
+            glassAlpha = 0.92f
+        ),
+        // 4: Pixel Material You Light
+        GeneratedThemeSpec(
+            id = 4,
+            name = "Pixel Material You Light",
+            family = ThemeFamily.PIXEL_LIGHT,
+            isDark = false,
+            primary = Color(0xFF0B57D0),
+            secondary = Color(0xFF146C2E),
+            tertiary = Color(0xFFE37400),
+            background = Color(0xFFF8F9FA),
+            surface = Color(0xFFFFFFFF),
+            surfaceVariant = Color(0xFFEEF1F5),
+            cardBorder = Color(0xFFDADCE0),
+            textPrimary = Color(0xFF1F1F1F),
+            textSecondary = Color(0xFF5F6368),
+            gridLine = Color(0xFFE8EAED),
+            fontPreset = AppFontPreset.OUTFIT,
+            navStyle = AppNavStyle.MATERIAL_CAPSULE,
+            emojiPack = EmojiStylePack.MINIMAL_CLEAN,
+            cornerScale = 1.20f,
+            glassAlpha = 0.95f
+        ),
+        // 5: Pixel Material You Dark
+        GeneratedThemeSpec(
+            id = 5,
+            name = "Pixel Material You Dark",
+            family = ThemeFamily.PIXEL_DARK,
+            isDark = true,
+            primary = Color(0xFFA8C7FA),
+            secondary = Color(0xFF81C995),
+            tertiary = Color(0xFFFDD663),
+            background = Color(0xFF111318),
+            surface = Color(0xFF1B1E24),
+            surfaceVariant = Color(0xFF262A33),
+            cardBorder = Color(0xFF353A46),
+            textPrimary = Color(0xFFE3E5EA),
+            textSecondary = Color(0xFF9EA4B0),
+            gridLine = Color(0xFF2B303A),
+            fontPreset = AppFontPreset.OUTFIT,
+            navStyle = AppNavStyle.MATERIAL_CAPSULE,
+            emojiPack = EmojiStylePack.MINIMAL_CLEAN,
+            cornerScale = 1.20f,
+            glassAlpha = 0.94f
+        ),
+        // 6: Nothing OS (authentic monochrome + crimson)
+        GeneratedThemeSpec(
+            id = 6,
+            name = "Nothing OS",
+            family = ThemeFamily.NOTHING_OS,
+            isDark = true,
+            primary = Color(0xFFD71921),      // Nothing red
+            secondary = Color(0xFFFFFFFF),
+            tertiary = Color(0xFFB0B0B0),
+            background = Color(0xFF000000),
+            surface = Color(0xFF141414),
+            surfaceVariant = Color(0xFF202020),
+            cardBorder = Color(0xFF303030),
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFF9E9E9E),
+            gridLine = Color(0xFF262626),
+            fontPreset = AppFontPreset.JETBRAINS_MONO,
+            navStyle = AppNavStyle.FLOATING_DOCK,
+            emojiPack = EmojiStylePack.MINIMAL_CLEAN,
+            cornerScale = 0.85f,
+            glassAlpha = 0.96f
+        ),
+        // 7: Xiaomi HyperOS Dark
+        GeneratedThemeSpec(
+            id = 7,
+            name = "HyperOS Dark",
+            family = ThemeFamily.HYPER_OS,
+            isDark = true,
+            primary = Color(0xFF007DFF),
+            secondary = Color(0xFF2ED573),
+            tertiary = Color(0xFFFF6900),     // Xiaomi orange
+            background = Color(0xFF0B0C10),
+            surface = Color(0xFF171920),
+            surfaceVariant = Color(0xFF232630),
+            cardBorder = Color(0xFF303442),
+            textPrimary = Color(0xFFF2F4F8),
+            textSecondary = Color(0xFF9399A8),
+            gridLine = Color(0xFF252936),
+            fontPreset = AppFontPreset.PLUS_JAKARTA,
+            navStyle = AppNavStyle.FLOATING_DOCK,
+            emojiPack = EmojiStylePack.IOS_STYLE,
+            cornerScale = 1.15f,
+            glassAlpha = 0.90f
+        )
     )
 
-    private val MOOD_SUFFIXES = arrayOf("Core", "Aura", "Prism", "Silk", "Pulse", "Pro")
-    private val SURFACE_SUFFIXES = arrayOf(
-        "Pure", "Glass", "Frost", "Velvet", "Matte",
-        "Mist", "Glow", "Edge", "Deep", "Max"
-    )
+    val TOTAL_THEMES: Int = CURATED_THEMES.size
+    val FEATURED_IDS: List<Int> = CURATED_THEMES.map { it.id }
 
     fun getThemeById(rawId: Int): GeneratedThemeSpec {
         val safeId = ((rawId % TOTAL_THEMES) + TOTAL_THEMES) % TOTAL_THEMES
-        val perFamily = HUE_STEPS * MOOD_STEPS * SURFACE_VARIANTS
-        val familyIdx = (safeId / perFamily).coerceIn(0, ThemeFamily.entries.lastIndex)
-        val rem1 = safeId % perFamily
-        val hueStep = rem1 / (MOOD_STEPS * SURFACE_VARIANTS)
-        val rem2 = rem1 % (MOOD_STEPS * SURFACE_VARIANTS)
-        val moodIdx = rem2 / SURFACE_VARIANTS
-        val surfaceIdx = rem2 % SURFACE_VARIANTS
-
-        val family = ThemeFamily.entries[familyIdx]
-        val hueShift = ((hueStep - 18) * 10f)
-        val primaryHue = normalizeHue(family.basePrimaryHue + hueShift * 0.55f)
-        val secondaryHue = normalizeHue(family.baseSecondaryHue + hueShift * 0.8f)
-        val tertiaryHue = normalizeHue(family.baseTertiaryHue + hueShift * 0.65f)
-
-        val isDark = when {
-            family == ThemeFamily.AMOLED_PITCH -> true
-            family == ThemeFamily.IOS_LIQUID_GLASS -> moodIdx % 3 != 2
-            family == ThemeFamily.IOS_MIDNIGHT_PRO -> true
-            moodIdx == 0 || moodIdx == 1 || moodIdx == 3 -> family.prefersDark
-            moodIdx == 2 -> !family.prefersDark
-            else -> family.prefersDark
-        }
-
-        val satBoost = 0.58f + (moodIdx * 0.06f).coerceAtMost(0.32f)
-        val primarySat = if (family == ThemeFamily.NOTHING_OS && moodIdx % 2 == 0) 0.85f else satBoost
-        val primaryLight = if (isDark) 0.56f + (surfaceIdx % 3) * 0.05f else 0.42f + (surfaceIdx % 3) * 0.03f
-
-        val primary = hslColor(primaryHue, primarySat, primaryLight)
-        val secondary = hslColor(secondaryHue, (satBoost + 0.05f).coerceAtMost(0.92f), if (isDark) 0.62f else 0.40f)
-        val tertiary = hslColor(tertiaryHue, (satBoost + 0.02f).coerceAtMost(0.90f), if (isDark) 0.66f else 0.45f)
-
-        val isTrueBlack = family == ThemeFamily.AMOLED_PITCH || (isDark && surfaceIdx == 8)
-        val background = when {
-            isTrueBlack -> Color(0xFF000000)
-            isDark -> hslColor(primaryHue, 0.22f + (surfaceIdx % 4) * 0.04f, 0.05f + (surfaceIdx % 4) * 0.015f)
-            else -> hslColor(primaryHue, 0.20f + (surfaceIdx % 4) * 0.04f, 0.965f - (surfaceIdx % 3) * 0.012f)
-        }
-        val surface = when {
-            isTrueBlack -> hslColor(primaryHue, 0.16f, 0.07f)
-            isDark -> hslColor(primaryHue, 0.20f + (surfaceIdx % 3) * 0.04f, 0.10f + (surfaceIdx % 4) * 0.016f)
-            else -> Color.White
-        }
-        val surfaceVariant = when {
-            isDark -> hslColor(primaryHue, 0.18f, 0.15f + (surfaceIdx % 3) * 0.02f)
-            else -> hslColor(primaryHue, 0.18f, 0.92f - (surfaceIdx % 3) * 0.015f)
-        }
-        val border = if (isDark) {
-            hslColor(primaryHue, 0.28f, 0.24f + (surfaceIdx % 3) * 0.04f)
-        } else {
-            hslColor(primaryHue, 0.22f, 0.84f - (surfaceIdx % 3) * 0.02f)
-        }
-        val textPrimary = if (isDark) Color(0xFFF3F6FA) else Color(0xFF0F172A)
-        val textSecondary = if (isDark) Color(0xFF9FB0C4) else Color(0xFF475569)
-        val gridLine = if (isDark) hslColor(primaryHue, 0.18f, 0.18f) else Color(0xFFE2E8F0)
-
-        val fontPreset = if (surfaceIdx % 5 == 0) {
-            family.defaultFont
-        } else {
-            AppFontPreset.entries[(familyIdx + moodIdx + surfaceIdx) % AppFontPreset.entries.size]
-        }
-        val navStyle = if (surfaceIdx % 3 == 0) family.defaultNav else AppNavStyle.entries[(familyIdx + surfaceIdx) % AppNavStyle.entries.size]
-        val emojiPack = family.defaultEmoji
-        val cornerScale = (family.cornerScale + ((surfaceIdx - 4) * 0.03f)).coerceIn(0.65f, 1.45f)
-        val glassAlpha = (0.78f + (surfaceIdx % 5) * 0.045f).coerceIn(0.70f, 0.98f)
-
-        val label = "${family.labelEn} ${MOOD_SUFFIXES[moodIdx]} ${SURFACE_SUFFIXES[surfaceIdx]} #${safeId + 1}"
-        return GeneratedThemeSpec(
-            id = safeId,
-            name = label,
-            family = family,
-            isDark = isDark,
-            primary = primary,
-            secondary = secondary,
-            tertiary = tertiary,
-            background = background,
-            surface = surface,
-            surfaceVariant = surfaceVariant,
-            cardBorder = border,
-            textPrimary = textPrimary,
-            textSecondary = textSecondary,
-            gridLine = gridLine,
-            fontPreset = fontPreset,
-            navStyle = navStyle,
-            emojiPack = emojiPack,
-            cornerScale = cornerScale,
-            glassAlpha = glassAlpha
-        )
-    }
-
-    fun searchThemes(
-        query: String,
-        familyFilter: ThemeFamily?,
-        moodFilter: String, // "ALL", "IOS", "DARK", "LIGHT", "FAV"
-        favorites: Set<Int>,
-        offset: Int,
-        limit: Int
-    ): Pair<List<GeneratedThemeSpec>, Int> {
-        val trimmed = query.trim().removePrefix("#")
-        val directId = trimmed.toIntOrNull()?.minus(1)
-        if (directId != null && directId in 0 until TOTAL_THEMES) {
-            return listOf(getThemeById(directId)) to 1
-        }
-
-        if (moodFilter == "FAV") {
-            val favSpecs = favorites.sorted().map { getThemeById(it) }.filter { spec ->
-                (familyFilter == null || spec.family == familyFilter) &&
-                    (trimmed.isBlank() || spec.name.contains(trimmed, ignoreCase = true) ||
-                        spec.family.labelAr.contains(trimmed, ignoreCase = true))
-            }
-            val page = favSpecs.drop(offset).take(limit)
-            return page to favSpecs.size
-        }
-
-        val matchingFamilies = ThemeFamily.entries.filter { fam ->
-            val famMatch = familyFilter == null || fam == familyFilter
-            val moodMatch = when (moodFilter) {
-                "IOS" -> fam in setOf(
-                    ThemeFamily.IOS_LIQUID_GLASS,
-                    ThemeFamily.IOS_MIDNIGHT_PRO,
-                    ThemeFamily.IOS_TITANIUM,
-                    ThemeFamily.DYNAMIC_ISLAND
-                )
-                "DARK" -> fam.prefersDark
-                "LIGHT" -> !fam.prefersDark
-                else -> true
-            }
-            val queryMatch = trimmed.isBlank() ||
-                fam.labelEn.contains(trimmed, ignoreCase = true) ||
-                fam.labelAr.contains(trimmed, ignoreCase = true)
-            famMatch && moodMatch && queryMatch
-        }
-
-        if (matchingFamilies.isEmpty()) {
-            // Fall back to scanning suffix matches across featured stride
-            val fallback = (0 until TOTAL_THEMES step 7).asSequence()
-                .map { getThemeById(it) }
-                .filter { it.name.contains(trimmed, ignoreCase = true) }
-                .drop(offset)
-                .take(limit)
-                .toList()
-            return fallback to fallback.size
-        }
-
-        val perFamily = HUE_STEPS * MOOD_STEPS * SURFACE_VARIANTS
-        val totalCount = matchingFamilies.size * perFamily
-        val results = ArrayList<GeneratedThemeSpec>(limit)
-        val start = offset.coerceAtLeast(0)
-        val end = minOf(totalCount, start + limit)
-        for (i in start until end) {
-            val famSlot = i / perFamily
-            val inFam = i % perFamily
-            val famOrdinal = matchingFamilies[famSlot].ordinal
-            val realId = famOrdinal * perFamily + inFam
-            results.add(getThemeById(realId))
-        }
-        return results to totalCount
+        return CURATED_THEMES[safeId]
     }
 
     /**
-     * Generates and saves a crisp 1080x2400 gradient wallpaper PNG matching the active theme
-     * into `Pictures/A_Manager_Themes` using MediaStore (zero broad storage permissions).
+     * Optional clean matte gradient export matching the selected OS theme (zero AI blobs/orbs).
      */
     fun exportThemeWallpaperToGallery(context: Context, spec: GeneratedThemeSpec): Uri? {
         return runCatching {
@@ -338,52 +328,17 @@ object ThemeCatalogEngine {
             val h = 2400
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
-                    0f, 0f, w.toFloat(), h.toFloat(),
-                    intArrayOf(
-                        spec.background.toArgb(),
-                        spec.surfaceVariant.toArgb(),
-                        spec.background.toArgb()
-                    ),
-                    floatArrayOf(0f, 0.55f, 1f),
+                    0f, 0f, 0f, h.toFloat(),
+                    intArrayOf(spec.background.toArgb(), spec.surfaceVariant.toArgb(), spec.background.toArgb()),
+                    floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-            val glow1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    w * 0.25f, h * 0.28f, w * 0.72f,
-                    intArrayOf(spec.primary.copy(alpha = 0.55f).toArgb(), Color.Transparent.toArgb()),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawCircle(w * 0.25f, h * 0.28f, w * 0.72f, glow1)
-
-            val glow2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    w * 0.78f, h * 0.68f, w * 0.68f,
-                    intArrayOf(spec.secondary.copy(alpha = 0.45f).toArgb(), Color.Transparent.toArgb()),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawCircle(w * 0.78f, h * 0.68f, w * 0.68f, glow2)
-
-            val glow3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    w * 0.50f, h * 0.12f, w * 0.45f,
-                    intArrayOf(spec.tertiary.copy(alpha = 0.32f).toArgb(), Color.Transparent.toArgb()),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.drawCircle(w * 0.50f, h * 0.12f, w * 0.45f, glow3)
-
-            val fileName = "AManager_Theme_${spec.id + 1}.png"
+            val fileName = "AManager_${spec.name.replace(' ', '_')}.png"
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -405,31 +360,5 @@ object ThemeCatalogEngine {
             }
             uri
         }.getOrNull()
-    }
-
-    private fun normalizeHue(h: Float): Float {
-        var out = h % 360f
-        if (out < 0f) out += 360f
-        return out
-    }
-
-    private fun hslColor(h: Float, s: Float, l: Float): Color {
-        val c = (1f - abs(2f * l - 1f)) * s
-        val x = c * (1f - abs((h / 60f) % 2f - 1f))
-        val m = l - c / 2f
-        val (r1, g1, b1) = when {
-            h < 60f -> Triple(c, x, 0f)
-            h < 120f -> Triple(x, c, 0f)
-            h < 180f -> Triple(0f, c, x)
-            h < 240f -> Triple(0f, x, c)
-            h < 300f -> Triple(x, 0f, c)
-            else -> Triple(c, 0f, x)
-        }
-        return Color(
-            red = (r1 + m).coerceIn(0f, 1f),
-            green = (g1 + m).coerceIn(0f, 1f),
-            blue = (b1 + m).coerceIn(0f, 1f),
-            alpha = 1f
-        )
     }
 }

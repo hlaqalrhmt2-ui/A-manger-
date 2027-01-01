@@ -686,14 +686,24 @@ fun RestrictedSettingsGuideDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val ctx = LocalContext.current
+            var copiedAdbCmd by remember { mutableStateOf(false) }
+            val adbUnlockCmd = "adb shell appops set ${ctx.packageName} ACCESS_RESTRICTED_SETTINGS allow && adb shell appops set ${ctx.packageName} GET_USAGE_STATS allow"
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = appText(
-                        "أندرويد 13 وما فوق يقفل خيار «الوصول للاستخدام» تلقائياً لأي تطبيق مثبّت بصيغة APK من خارج المتجر. لفك القفل خلال 5 ثوانٍ:",
-                        "Android 13+ locks Usage Access for sideloaded APKs by default. Unlock it in 5 seconds:"
+                        "إذا لم تظهر الثلاث نقاط (⋮) في معلومات التطبيق فهذا بسبب عدم لمس خيار «الوصول للاستخدام» أولاً! اتبع الترتيب الدقيق لأندرويد 13–16:",
+                        "If the 3-dots menu (⋮) does NOT appear in App Info, you must tap Usage Access FIRST to trigger Android's prompt. Exact Android 13–16 sequence:"
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = tc.mutedText
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Surface(
@@ -707,53 +717,102 @@ fun RestrictedSettingsGuideDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = appText("1) اضغط «فتح معلومات التطبيق» بالأسفل", "1) Tap Open App Info below"),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = appText(
-                                "2) اضغط النقاط الثلاث (⋮) أعلى الشاشة أو مرّر للأسفل واختر «السماح بالإعدادات المحظورة»",
-                                "2) Tap the 3-dots menu (⋮) or scroll down and tap \"Allow restricted settings\""
-                            ),
+                            text = appText("الخطوة 1: افتح «الوصول للاستخدام» واضغط على A Manager لتظهر رسالة «إعداد محظور» ثم أغلقها.", "Step 1: Open Usage Access and tap A Manager once so Android shows the 'Restricted setting' popup."),
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = appText("3) ارجع وافتح «الوصول للاستخدام» وسيُفعل الزر فوراً!", "3) Return to Usage Access and the toggle will work!"),
+                            text = appText("الخطوة 2: افتح «معلومات التطبيق» ← اضغط النقاط الثلاث (⋮) أعلى الشاشة ← «السماح بالإعدادات المحظورة».", "Step 2: Open App Info -> tap the 3-dots (⋮) at top-right -> 'Allow restricted settings'."),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = appText("الخطوة 3: ارجع إلى «الوصول للاستخدام» وفعّل A Manager وسيعمل فوراً.", "Step 3: Return to Usage Access and toggle A Manager ON."),
                             style = MaterialTheme.typography.bodySmall,
                             color = tc.ramAccent
                         )
                     }
                 }
 
-                Button(
-                    onClick = onOpenAppInfo,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("restricted_open_app_info_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
+                // OEM-specific notes (Samsung Auto Blocker, Xiaomi HyperOS, Transsion/Infinix/Tecno)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tc.batteryAccent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.SettingsApplications, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(appText("1. فتح معلومات التطبيق (فك الحظر)", "1. Open App Info (Unlock)"))
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = appText("ملاحظات الشركات (إذا لم تظهر ⋮ أبداً):", "OEM Tips (if ⋮ is still missing):"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = tc.batteryAccent
+                        )
+                        Text(
+                            text = appText(
+                                "• سامسونج (One UI 6/7): الإعدادات ← الحماية والخصوصية ← أوقف «الحظر التلقائي» (Auto Blocker) مؤقتاً.\n• شاومي (HyperOS): معلومات التطبيق ← مرّر للأسفل إلى «السماح بالإعدادات المقيدة».\n• Infinix / Tecno / Transsion: فعّل «تطبيقات غير معروفة» ثم أعد الخطوة 1.",
+                                "• Samsung (One UI 6/7): Settings -> Security & privacy -> disable 'Auto Blocker' temporarily.\n• Xiaomi (HyperOS): App Info -> scroll down for 'Allow restricted settings'.\n• Infinix / Tecno / Transsion: Re-open Usage Access once after enabling Install unknown apps."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
-                FilledTonalButton(
+                Button(
                     onClick = onOpenUsageAccessDirect,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .testTag("restricted_open_usage_direct_button")
+                        .testTag("restricted_open_usage_direct_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.cpuAccent)
                 ) {
                     Icon(Icons.Rounded.DataUsage, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(appText("2. الانتقال إلى الوصول للاستخدام", "2. Go to Usage Access"))
+                    Text(appText("1. الوصول للاستخدام (لإظهار ⋮ أولاً)", "1. Usage Access (Trigger ⋮ First)"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                FilledTonalButton(
+                    onClick = onOpenAppInfo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("restricted_open_app_info_button")
+                ) {
+                    Icon(Icons.Rounded.SettingsApplications, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(appText("2. فتح معلومات التطبيق (⋮ السماح)", "2. Open App Info (⋮ Allow)"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_unlock", adbUnlockCmd))
+                        copiedAdbCmd = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("restricted_copy_adb_cmd_button")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (copiedAdbCmd) appText("تم نسخ أمر ADB!", "ADB Command Copied!") else appText("نسخ أمر فك الحظر عبر Termux / ADB", "Copy Unlock Command (Termux / ADB)"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (isShellPrivileged) {
-                    OutlinedButton(
+                    Button(
                         onClick = onAutoUnlockWithBridge,
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -924,6 +983,34 @@ private fun BuiltInWirelessAdbDialog(
                                 text = "RSA-2048: ${adbState.keyFingerprint}",
                                 style = MonoMetricSmall,
                                 color = tc.mutedText
+                            )
+                        }
+                    }
+                }
+
+                if (adbState.diagnosticWarningAr.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = tc.dangerAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.2.dp, tc.dangerAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adb_diagnostic_warning_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = appText("⚠️ سبب فشل الاقتران المكتشف:", "⚠️ Pairing Blocker Detected:"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tc.dangerAccent
+                            )
+                            Text(
+                                text = appText(adbState.diagnosticWarningAr, adbState.diagnosticWarningEn),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

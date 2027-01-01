@@ -38,6 +38,11 @@ object ExternalAdbBridgeHelper {
         detectedConnectPort: Int?
     ): ExternalBridgeGuide {
         val host = detectedHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+        val isHotspotIp = host.startsWith("172.20.10.") ||
+            host.startsWith("192.168.43.") ||
+            host.startsWith("192.168.137.")
+        // On-device Termux must always pair/connect over loopback 127.0.0.1 — hotspot IPs fail on Android 14-16.
+        val termuxHost = "127.0.0.1"
         val pairPort = detectedPairPort?.toString() ?: "PAIR_PORT"
         val connectPort = detectedConnectPort?.toString() ?: "CONNECT_PORT"
         val rawShellGrants = buildRawShellPermissionsCommand(packageName)
@@ -48,9 +53,23 @@ object ExternalAdbBridgeHelper {
                 type = type,
                 titleAr = "التفعيل العملي عبر Termux (بدون كمبيوتر)",
                 titleEn = "Practical Termux Setup (No PC Needed)",
-                summaryAr = "نفّذ الخطوات بالترتيب داخل Termux بجانب «خيارات المطور» في شاشة مقسمة (أمر الاقتران يطلب رمز الـ 6 أرقام يدوياً). بعد الخطوة 3 اضغط «اتصال 5555».",
-                summaryEn = "Run these steps in order inside Termux beside Developer Options (adb pair asks for the 6-digit PIN). After Step 3, tap Connect 5555.",
-                primaryCommand = "adb pair $host:$pairPort",
+                summaryAr = buildString {
+                    append("استخدم دائماً 127.0.0.1 داخل Termux مع إبقاء نافذة رمز الاقتران مفتوحة في شاشة مقسمة. أوقف أي VPN/نقطة اتصال قبل الاقتران. ")
+                    if (isHotspotIp) {
+                        append("تم اكتشاف IP نقطة اتصال ($host) — استُبدل تلقائياً بـ 127.0.0.1 لتجنب فشل الاقتران.")
+                    } else {
+                        append("إذا ظهر «فشل الاقتران» شغّل خطوة إعادة تشغيل خادم ADB أولاً.")
+                    }
+                },
+                summaryEn = buildString {
+                    append("Always use 127.0.0.1 in Termux while keeping the pairing dialog open in Split Screen. Disable any VPN before pairing. ")
+                    if (isHotspotIp) {
+                        append("Hotspot IP ($host) detected — replaced with 127.0.0.1 automatically.")
+                    } else {
+                        append("If pairing fails, run the server reset step first.")
+                    }
+                },
+                primaryCommand = "adb pair $termuxHost:$pairPort",
                 freeformGrantCommand = freeformCmd,
                 steps = listOf(
                     ExternalBridgeStep(
@@ -59,14 +78,19 @@ object ExternalAdbBridgeHelper {
                         command = "pkg update -y && pkg install -y android-tools"
                     ),
                     ExternalBridgeStep(
-                        titleAr = "2. إقران الجهاز (أدخل رمز 6 أرقام عند الطلب)",
-                        titleEn = "2. Pair device (enter 6-digit PIN when prompted)",
-                        command = "adb pair $host:$pairPort"
+                        titleAr = "2. إعادة تشغيل خادم ADB (إذا فشل الاقتران سابقاً)",
+                        titleEn = "2. Reset ADB server (fixes stale pairing errors)",
+                        command = "adb kill-server && adb start-server"
                     ),
                     ExternalBridgeStep(
-                        titleAr = "3. الاتصال وفتح المنفذ المحلي 5555 ومنح الأذونات",
-                        titleEn = "3. Connect, enable port 5555 & unlock permissions",
-                        command = "adb connect $host:$connectPort && adb tcpip 5555 && $freeformCmd"
+                        titleAr = "3. إقران الجهاز (أدخل منفذ نافذة الرمز وليس منفذ التصحيح!)",
+                        titleEn = "3. Pair device (use Pairing Dialog port, NOT Connect port!)",
+                        command = "adb pair $termuxHost:$pairPort"
+                    ),
+                    ExternalBridgeStep(
+                        titleAr = "4. الاتصال وفتح المنفذ 5555 ومنح الأذونات",
+                        titleEn = "4. Connect, enable port 5555 & unlock permissions",
+                        command = "adb connect $termuxHost:$connectPort && adb tcpip 5555 && $freeformCmd"
                     )
                 ),
                 targetAppPackage = "com.termux"

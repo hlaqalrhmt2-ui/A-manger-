@@ -119,6 +119,7 @@ fun HomeLauncherScreen(
     var showDrawer by remember { mutableStateOf(false) }
     var showControlCenter by remember { mutableStateOf(false) }
     var showStyleSheet by remember { mutableStateOf(false) }
+    var iosLargeIcons by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var currentPage by remember { mutableIntStateOf(0) }
 
@@ -132,20 +133,21 @@ fun HomeLauncherScreen(
 
     val backgroundBrush = remember(style) {
         when (style) {
+            // Clean authentic matte OS system backdrops — zero glowing AI orbs or neon blobs
             LauncherStyle.IOS -> Brush.verticalGradient(
-                listOf(Color(0xFF0A1E3D), Color(0xFF1A437A), Color(0xFF0E1D34))
+                listOf(Color(0xFF1C2029), Color(0xFF141820), Color(0xFF0E1117))
             )
             LauncherStyle.ONE_UI -> Brush.verticalGradient(
-                listOf(Color(0xFF0B1120), Color(0xFF15294B), Color(0xFF0F172A))
+                listOf(Color(0xFF11141A), Color(0xFF151922), Color(0xFF0E1116))
             )
             LauncherStyle.PIXEL -> Brush.verticalGradient(
-                listOf(Color(0xFF14211D), Color(0xFF213A30), Color(0xFF0F1815))
+                listOf(Color(0xFF181C1A), Color(0xFF141816), Color(0xFF101312))
             )
             LauncherStyle.NOTHING -> Brush.verticalGradient(
-                listOf(Color(0xFF050505), Color(0xFF0D0D0F), Color(0xFF020202))
+                listOf(Color(0xFF000000), Color(0xFF050505), Color(0xFF000000))
             )
             LauncherStyle.HYPER_OS -> Brush.verticalGradient(
-                listOf(Color(0xFF19132E), Color(0xFF2E1E4A), Color(0xFF101829))
+                listOf(Color(0xFF12141B), Color(0xFF161922), Color(0xFF0C0E13))
             )
         }
     }
@@ -173,7 +175,12 @@ fun HomeLauncherScreen(
         dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }.take(style.dockMaxItems)
     }
 
-    val glassBaseColor = if (style == LauncherStyle.NOTHING) Color(0xFF121214) else Color(0xFF101827)
+    val glassBaseColor = when (style) {
+        LauncherStyle.NOTHING -> Color(0xFF141414)
+        LauncherStyle.IOS -> Color(0xFF1C1C1E)
+        LauncherStyle.ONE_UI -> Color(0xFF1A1D24)
+        else -> Color(0xFF151820)
+    }
 
     Box(
         modifier = Modifier
@@ -182,40 +189,6 @@ fun HomeLauncherScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Subtle ambient orbs to showcase frosted glassmorphism depth
-        if (style != LauncherStyle.NOTHING) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 60.dp, end = 24.dp)
-                    .size(180.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when (style) {
-                            LauncherStyle.IOS -> Color(0xFF38BDF8).copy(alpha = 0.20f)
-                            LauncherStyle.ONE_UI -> Color(0xFF60A5FA).copy(alpha = 0.18f)
-                            LauncherStyle.PIXEL -> Color(0xFF4ADE80).copy(alpha = 0.16f)
-                            LauncherStyle.HYPER_OS -> Color(0xFFF59E0B).copy(alpha = 0.18f)
-                            else -> Color.Transparent
-                        }
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(bottom = 90.dp, start = 16.dp)
-                    .size(190.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when (style) {
-                            LauncherStyle.IOS -> Color(0xFFA78BFA).copy(alpha = 0.18f)
-                            LauncherStyle.HYPER_OS -> Color(0xFFEC4899).copy(alpha = 0.16f)
-                            LauncherStyle.PIXEL -> Color(0xFFFACC15).copy(alpha = 0.14f)
-                            else -> Color(0xFF34D399).copy(alpha = 0.12f)
-                        }
-                    )
-            )
-        }
 
         Column(
             modifier = Modifier
@@ -226,72 +199,129 @@ fun HomeLauncherScreen(
             // 1. DISTINCT HEADER / WIDGET ZONE PER LAUNCHER ARCHITECTURE
             when (style) {
                 LauncherStyle.IOS -> {
-                    // Dynamic Island + Quick Control Center Pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Authentic iOS 18 status row: time start + centered matte Dynamic Island + battery/controls end
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 6.dp)
                     ) {
-                        Text(timeText, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            text = timeText,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 6.dp)
+                        )
                         Surface(
                             color = Color.Black,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                             modifier = Modifier
-                                .height(34.dp)
+                                .align(Alignment.Center)
+                                .height(32.dp)
                                 .clickable { showControlCenter = true }
                                 .testTag("launcher_dynamic_island")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (isCharging) Color(0xFF22C55E) else Color(0xFF38BDF8))
+                                        .background(if (isCharging) Color(0xFF30D158) else Color(0xFF0A84FF))
                                 )
                                 Text(
                                     text = "$batteryPercent%",
                                     style = MonoMetricSmall,
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold
                                 )
-                                Icon(Icons.Rounded.Tune, contentDescription = "Control Center", tint = Color.White, modifier = Modifier.size(15.dp))
+                                Icon(
+                                    imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                    contentDescription = "Battery",
+                                    tint = if (isCharging) Color(0xFF30D158) else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
-                        IconButton(onClick = { showStyleSheet = true }) {
-                            Icon(Icons.Rounded.Palette, contentDescription = "Switch Launcher", tint = Color.White)
+                        IconButton(
+                            onClick = { showStyleSheet = true },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = "Switch Launcher", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
 
                 LauncherStyle.ONE_UI -> {
-                    // Samsung One UI one-handed upper spacer with large centered clock & quick switcher
-                    Column(
+                    // Authentic Samsung One UI 7 rounded clock & status widget pill
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF1C2029).copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 18.dp, bottom = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(top = 6.dp, bottom = 10.dp)
+                            .clickable { showControlCenter = true }
                     ) {
-                        Text(
-                            text = timeText,
-                            color = Color.White,
-                            fontSize = 48.sp,
-                            fontWeight = FontWeight.Light,
-                            letterSpacing = (-1).sp
-                        )
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(dateText, color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodyMedium)
-                            Text("•", color = Color.White.copy(alpha = 0.4f))
-                            Text("$batteryPercent%", color = Color(0xFF60A5FA), style = MonoMetricSmall, fontWeight = FontWeight.Bold)
-                            IconButton(onClick = { showStyleSheet = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Rounded.Palette, contentDescription = "Launcher Style", tint = Color.White)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = timeText,
+                                    color = Color.White,
+                                    fontSize = 40.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-1).sp
+                                )
+                                Text(
+                                    text = dateText,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF3E91FF).copy(alpha = 0.16f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                                            contentDescription = null,
+                                            tint = Color(0xFF3E91FF),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "$batteryPercent%",
+                                            style = MonoMetricSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showStyleSheet = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Palette, contentDescription = "Launcher Style", tint = Color.White)
+                                }
                             }
                         }
                     }
@@ -426,21 +456,25 @@ fun HomeLauncherScreen(
                     columns = GridCells.Fixed(style.columns),
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (style == LauncherStyle.ONE_UI) 12.dp else 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (style == LauncherStyle.ONE_UI) 14.dp else 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (style == LauncherStyle.ONE_UI) 6.dp else 10.dp)
                 ) {
                     items(pageApps.first, key = { it.packageName }) { app ->
+                        val tileSize = if (style == LauncherStyle.IOS && iosLargeIcons) 62.dp else if (style == LauncherStyle.IOS) 56.dp else 52.dp
+                        val tileShowLabel = !(style == LauncherStyle.IOS && iosLargeIcons)
                         LauncherAppTile(
                             app = app,
                             style = style,
                             glassConfig = glassConfig,
+                            showLabel = tileShowLabel,
+                            iconSize = tileSize,
                             onClick = { onLaunchApp(app.packageName) },
                             onLongClick = { onToggleDockPin(app.packageName) }
                         )
                     }
                 }
 
-                // Page switcher dots + quick Drawer trigger
+                // Page switcher dots
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -458,13 +492,13 @@ fun HomeLauncherScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(width = if (selected) 18.dp else 7.dp, height = 7.dp)
+                                    .size(width = if (selected) 16.dp else 6.dp, height = 6.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            selected && style == LauncherStyle.NOTHING -> Color(0xFFEF4444)
+                                            selected && style == LauncherStyle.NOTHING -> Color(0xFFD71921)
                                             selected -> Color.White
-                                            else -> Color.White.copy(alpha = 0.35f)
+                                            else -> Color.White.copy(alpha = 0.30f)
                                         }
                                     )
                             )
@@ -473,19 +507,47 @@ fun HomeLauncherScreen(
                 }
             }
 
-            // 3. DISTINCT BOTTOM DOCK & SEARCH PLACEMENT PER LAUNCHER
+            // 3. DISTINCT BOTTOM DOCK & SEARCH PLACEMENT PER AUTHENTIC OS SPEC
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // One UI places search pill ABOVE the dock
+                // iOS 18 compact Spotlight Search pill directly above the Dock
+                if (style == LauncherStyle.IOS) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Surface(
+                            onClick = { showDrawer = true },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("ios_spotlight_search_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = appText("بحث", "Search"),
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // One UI 7 Finder Search pill above Dock
                 if (style == LauncherStyle.ONE_UI) {
                     LauncherSearchPill(
-                        text = appText("ابحث في التطبيقات...", "Search apps..."),
+                        text = appText("بحث Finder في التطبيقات...", "Finder search apps..."),
                         glassConfig = glassConfig,
                         baseColor = glassBaseColor,
                         onClick = { showDrawer = true }
                     )
                 }
 
-                // Frosted Glass Dock
+                // Translucent Dock (iOS 18: 4 icons, One UI 7: 5 icons, NO labels)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -494,11 +556,12 @@ fun HomeLauncherScreen(
                                 LauncherStyle.IOS -> RoundedCornerShape(30.dp)
                                 LauncherStyle.HYPER_OS -> CircleShape
                                 LauncherStyle.NOTHING -> RoundedCornerShape(18.dp)
-                                else -> RoundedCornerShape(24.dp)
+                                LauncherStyle.ONE_UI -> RoundedCornerShape(28.dp)
+                                else -> RoundedCornerShape(26.dp)
                             },
                             baseColor = glassBaseColor,
                             config = glassConfig,
-                            accentGlow = if (style == LauncherStyle.NOTHING) Color(0xFFEF4444) else Color.White
+                            accentGlow = if (style == LauncherStyle.NOTHING) Color(0xFFD71921) else Color.White.copy(alpha = 0.25f)
                         )
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -510,17 +573,17 @@ fun HomeLauncherScreen(
                             style = style,
                             glassConfig = glassConfig,
                             showLabel = false,
-                            iconSize = 50.dp,
+                            iconSize = if (style == LauncherStyle.IOS) 54.dp else 48.dp,
                             onClick = { onLaunchApp(app.packageName) },
                             onLongClick = { onToggleDockPin(app.packageName) }
                         )
                     }
-                    // All Apps Drawer trigger
+                    // All Apps / App Library trigger
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(if (style == LauncherStyle.IOS) 54.dp else 48.dp)
                             .clip(launcherIconShapeFor(style.iconShape))
-                            .background(Color.White.copy(alpha = if (style == LauncherStyle.NOTHING) 0.14f else 0.18f))
+                            .background(Color.White.copy(alpha = if (style == LauncherStyle.NOTHING) 0.14f else 0.16f))
                             .clickable { showDrawer = true }
                             .testTag("launcher_open_drawer_button"),
                         contentAlignment = Alignment.Center
@@ -529,7 +592,7 @@ fun HomeLauncherScreen(
                             imageVector = Icons.Rounded.Apps,
                             contentDescription = appText("كل التطبيقات", "All Apps"),
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -792,6 +855,26 @@ fun HomeLauncherScreen(
                         }
                     }
 
+                    if (style == LauncherStyle.IOS) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = !iosLargeIcons,
+                                onClick = { iosLargeIcons = false },
+                                label = { Text(appText("أيقونات قياسية (مع الأسماء)", "Small (Labels)")) },
+                                modifier = Modifier.height(48.dp)
+                            )
+                            FilterChip(
+                                selected = iosLargeIcons,
+                                onClick = { iosLargeIcons = true },
+                                label = { Text(appText("كبيرة (بدون أسماء iOS 18)", "Large (No Labels)")) },
+                                modifier = Modifier.height(48.dp)
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = { showStyleSheet = false; onOpenAManager("THEMES") },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -816,11 +899,13 @@ fun HomeLauncherScreen(
 
 private fun launcherIconShapeFor(kind: LauncherIconShape): Shape {
     return when (kind) {
-        LauncherIconShape.SQUIRCLE_GLOSS -> RoundedCornerShape(16.dp)
-        LauncherIconShape.ONE_UI_ROUND -> RoundedCornerShape(19.dp)
+        // Exact iOS 18 continuous squircle (~22.2% corner radius ratio)
+        LauncherIconShape.SQUIRCLE_GLOSS -> RoundedCornerShape(percent = 22)
+        // Exact Samsung One UI 7 soft rounded squircle (~36% corner radius ratio)
+        LauncherIconShape.ONE_UI_ROUND -> RoundedCornerShape(percent = 36)
         LauncherIconShape.CIRCLE -> CircleShape
         LauncherIconShape.MONO_CIRCLE -> CircleShape
-        LauncherIconShape.SUPER_ELLIPSE -> RoundedCornerShape(14.dp)
+        LauncherIconShape.SUPER_ELLIPSE -> RoundedCornerShape(percent = 26)
     }
 }
 

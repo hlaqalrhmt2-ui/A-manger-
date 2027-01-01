@@ -726,7 +726,9 @@ data class BuiltInAdbState(
     val isConnected: Boolean = false,
     val keyFingerprint: String = "",
     val lastStatusMessageAr: String = "المحرك اللاسلكي المدمج جاهز للربط التلقائي بدون أي تطبيقات خارجية",
-    val lastStatusMessageEn: String = "Built-in Wireless ADB Engine ready for auto-pairing without external apps"
+    val lastStatusMessageEn: String = "Built-in Wireless ADB Engine ready for auto-pairing without external apps",
+    val diagnosticWarningAr: String = "",
+    val diagnosticWarningEn: String = ""
 )
 
 data class RootReadinessReport(

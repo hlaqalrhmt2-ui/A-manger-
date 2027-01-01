@@ -313,9 +313,13 @@ class AdbPairingClient(private val keyPair: KeyPair) {
             val peerMaskPoint = if (isAlice) POINT_N else POINT_M
             val wPeerMask = scalarMult(peerMaskPoint, passwordScalar)
             val unmasked = pointSub(peerPoint, wPeerMask)
-            // Multiply by cofactor h = 8 and private scalar
-            val dhScalar = privateKeyScalar.shiftLeft(3).mod(ED25519_L)
-            val kPoint = scalarMult(unmasked, dhScalar)
+            // Clear cofactor h = 8 directly on the curve point BEFORE multiplying by privateKeyScalar.
+            // Reducing (8 * x) mod L breaks cofactor clearing whenever 8 * x >= L, leaving torsion error
+            // that causes BoringSSL/adbd PeerInfo decryption to fail.
+            val unmasked2 = pointAdd(unmasked, unmasked)
+            val unmasked4 = pointAdd(unmasked2, unmasked2)
+            val unmasked8 = pointAdd(unmasked4, unmasked4)
+            val kPoint = scalarMult(unmasked8, privateKeyScalar)
             val kBytes = encodePoint(kPoint)
 
             val sha = MessageDigest.getInstance("SHA-512")

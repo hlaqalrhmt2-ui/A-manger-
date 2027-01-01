@@ -19,6 +19,8 @@ import com.example.data.ThemeUserOverrides
 import com.example.data.BatteryChargerEngine
 import com.example.data.BatteryChargerState
 import com.example.data.BatteryDiagnosisState
+import com.example.data.BatteryThermal24hStore
+import com.example.data.BatteryThermalHourBucket
 import com.example.data.BuiltInAdbEngine
 import com.example.data.BuiltInAdbState
 import com.example.data.RootReadinessReport
@@ -143,6 +145,7 @@ data class SystemPulseUiState(
     val isTrimmingStorage: Boolean = false,
     val lastFstrimSummary: String? = null,
     val thermalHistory24h: Thermal24hSummary = Thermal24hSummary(),
+    val batteryHeatmap24h: List<BatteryThermalHourBucket> = emptyList(),
     val pendingDownloadUrl: String? = null,
     val showSetupWizardManually: Boolean = false,
     val showLanguagePicker: Boolean = false
@@ -154,6 +157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val wifiEngine = WifiOptimizerEngine(application, engine.rootAccessManager, engine.privilegeBridge)
     private val batteryEngine = BatteryChargerEngine(application, engine.rootAccessManager)
     private val thermalHistoryStore = ThermalHistoryStore(application)
+    private val batteryHeatmapStore = BatteryThermal24hStore(application)
     private val downloadEngine = MultiConnectionDownloadEngine(application)
     private val prefs = AppPreferencesRepository(application)
     private val fpsTracker = FpsMeterTracker(application)
@@ -303,6 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val tuning = engine.powerTools.readSystemDisplayTuningState()
             val readiness = engine.builtInAdb.inspectRootReadiness(engine.rootAccessManager)
             val history24h = thermalHistoryStore.readSummary()
+            val heatmap24h = batteryHeatmapStore.readLast24Hours()
             val privSnap = engine.privilegeBridge.refreshStatus()
             _uiState.update {
                 it.copy(
@@ -310,6 +315,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     fastAnimationsActive = tuning.animationScale in 0.01f..0.75f,
                     rootReadiness = readiness,
                     thermalHistory24h = history24h,
+                    batteryHeatmap24h = heatmap24h,
                     privilegeStatus = privSnap
                 )
             }
@@ -461,6 +467,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     osThermalStatus = snapshot.thermalLevel,
                     isThrottled = severity == ThermalSeverity.OVERHEAT || snapshot.thermalLevel >= 2
                 )
+                val updatedHeatmap24h = batteryHeatmapStore.recordIfDue(
+                    batteryTempC = chargerSnap.tempCelsius,
+                    cpuTempC = snapshot.realCpuTempCelsius,
+                    batteryPct = chargerSnap.batteryPercent,
+                    healthPct = chargerSnap.estimatedHealthPercent,
+                    voltageMv = chargerSnap.voltageMv,
+                    isCharging = chargerSnap.isCharging
+                )
 
                 _uiState.update {
                     val hasCustomPrivDns = !wifiSnap.privateDnsHost.isNullOrBlank() && wifiSnap.privateDnsHost != "تلقائي"
@@ -476,6 +490,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         hasNotificationPermission = notifGranted,
                         thermalSeverity = severity,
                         thermalHistory24h = updatedHistory24h ?: it.thermalHistory24h,
+                        batteryHeatmap24h = updatedHeatmap24h ?: it.batteryHeatmap24h,
                         wifiState = wifiSnap,
                         dnsShieldState = it.dnsShieldState.copy(
                             isPrivateDnsApplied = hasCustomPrivDns,
@@ -2963,6 +2978,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         "تعذر حفظ الخلفية في المعرض"
                     }
+                )
+            }
+        }
+    }
+
+    fun recordBatteryHeatmapSampleNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = engine.readTelemetrySnapshot()
+            val charger = batteryEngine.readBatteryChargerState(
+                previous = _uiState.value.batteryChargerState,
+                chargeBoosterActive = latestChargeBoosterEnabled
+            )
+            val updated = batteryHeatmapStore.recordSample(
+                batteryTempC = charger.tempCelsius,
+                cpuTempC = snap.realCpuTempCelsius,
+                batteryPct = charger.batteryPercent,
+                healthPct = charger.estimatedHealthPercent,
+                voltageMv = charger.voltageMv,
+                isCharging = charger.isCharging
+            )
+            _uiState.update {
+                it.copy(
+                    telemetry = snap,
+                    batteryChargerState = charger,
+                    batteryHeatmap24h = updated,
+                    statusBannerMessage = "تم تسجيل قراءة حقيقية في خريطة الحرارة (24 ساعة)!"
+                )
+            }
+        }
+    }
+
+    fun clearBatteryHeatmapHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val empty = batteryHeatmapStore.clearAll()
+            _uiState.update {
+                it.copy(
+                    batteryHeatmap24h = empty,
+                    statusBannerMessage = "تم مسح سجل خريطة الحرارة (24 ساعة)"
                 )
             }
         }

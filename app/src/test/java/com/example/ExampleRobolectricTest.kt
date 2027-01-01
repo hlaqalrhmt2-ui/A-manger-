@@ -674,55 +674,18 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `theme catalog engine generates over 40000 unique themes with ios featured and search`() {
-        assertTrue(ThemeCatalogEngine.TOTAL_THEMES >= 40_000)
-        val featured = ThemeCatalogEngine.FEATURED_IDS.map { ThemeCatalogEngine.getThemeById(it) }
-        assertTrue(featured.isNotEmpty())
-        assertEquals(featured.size, featured.map { it.id }.toSet().size)
-
-        // Direct #ID lookup
-        val (byId, byIdTotal) = ThemeCatalogEngine.searchThemes(
-            query = "#123",
-            familyFilter = null,
-            moodFilter = "ALL",
-            favorites = emptySet(),
-            offset = 0,
-            limit = 20
-        )
-        assertEquals(1, byIdTotal)
-        assertEquals(122, byId.first().id)
-
-        // iOS mood filter
-        val (iosThemes, iosTotal) = ThemeCatalogEngine.searchThemes(
-            query = "iOS",
-            familyFilter = null,
-            moodFilter = "IOS",
-            favorites = emptySet(),
-            offset = 0,
-            limit = 20
-        )
-        assertTrue(iosTotal > 0)
-        assertTrue(iosThemes.all {
-            it.family in setOf(
-                ThemeFamily.IOS_LIQUID_GLASS,
-                ThemeFamily.IOS_MIDNIGHT_PRO,
-                ThemeFamily.IOS_TITANIUM,
-                ThemeFamily.DYNAMIC_ISLAND
-            )
-        })
-
-        // Favorites filter
-        val favIds = setOf(0, 42, 777)
-        val (favThemes, favTotal) = ThemeCatalogEngine.searchThemes(
-            query = "",
-            familyFilter = null,
-            moodFilter = "FAV",
-            favorites = favIds,
-            offset = 0,
-            limit = 20
-        )
-        assertEquals(3, favTotal)
-        assertEquals(favIds, favThemes.map { it.id }.toSet())
+    fun `theme catalog engine exposes 8 authentic curated os themes without procedural generator`() {
+        assertEquals(8, ThemeCatalogEngine.TOTAL_THEMES)
+        val themes = ThemeCatalogEngine.CURATED_THEMES
+        assertEquals(8, themes.size)
+        assertEquals(themes.size, themes.map { it.id }.toSet().size)
+        assertEquals("iOS 18 Light", ThemeCatalogEngine.getThemeById(ThemeCatalogEngine.FEATURED_IOS_GLASS_LIGHT_ID).name)
+        assertEquals("iOS 18 Dark", ThemeCatalogEngine.getThemeById(ThemeCatalogEngine.FEATURED_IOS_MIDNIGHT_ID).name)
+        assertEquals("One UI 7 Light", ThemeCatalogEngine.getThemeById(ThemeCatalogEngine.FEATURED_ONE_UI_LIGHT_ID).name)
+        assertEquals("One UI 7 Dark", ThemeCatalogEngine.getThemeById(ThemeCatalogEngine.FEATURED_ONE_UI_DARK_ID).name)
+        assertEquals("Nothing OS", ThemeCatalogEngine.getThemeById(ThemeCatalogEngine.FEATURED_NOTHING_ID).name)
+        assertFalse(ThemeCatalogEngine.getThemeById(0).isDark)
+        assertTrue(ThemeCatalogEngine.getThemeById(1).isDark)
     }
 
     @Test
@@ -795,14 +758,17 @@ class ExampleRobolectricTest {
         val termux = com.example.data.ExternalAdbBridgeHelper.buildGuide(
             type = com.example.data.ExternalAdbBridgeType.TERMUX,
             packageName = "com.aistudio.systempulse.k9x4m2",
-            detectedHost = "127.0.0.1",
+            detectedHost = "172.20.10.2",
             detectedPairPort = 39213,
             detectedConnectPort = 37021
         )
-        assertEquals(3, termux.steps.size)
+        assertEquals(4, termux.steps.size)
         assertTrue(termux.steps[0].command.contains("android-tools"))
+        assertTrue(termux.steps[1].command.contains("adb kill-server"))
+        // Hotspot IP must be replaced with loopback 127.0.0.1 for on-device Termux
         assertTrue(termux.primaryCommand.contains("adb pair 127.0.0.1:39213"))
-        assertTrue(termux.steps[2].command.contains("adb tcpip 5555"))
+        assertFalse(termux.primaryCommand.contains("172.20.10.2"))
+        assertTrue(termux.steps[3].command.contains("adb tcpip 5555"))
         assertEquals("com.termux", termux.targetAppPackage)
 
         val ladb = com.example.data.ExternalAdbBridgeHelper.buildGuide(
@@ -861,5 +827,71 @@ class ExampleRobolectricTest {
         assertTrue(esLauncher.isNotBlank() && esLauncher != "System Home Launcher (5 Layouts)")
         val jaConnect = appTextForEnum(AppLanguage.JAPANESE, "اتصال 5555", "Connect 5555")
         assertTrue(jaConnect.contains("5555") && jaConnect != "Connect 5555")
+    }
+
+    @Test
+    fun `battery heatmap store aggregates real samples and leaves unrecorded hours empty`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = com.example.data.BatteryThermal24hStore(context)
+        store.clearAll()
+
+        val nowMs = 1_750_000_000_000L
+        val afterOne = store.recordSample(
+            batteryTempC = 32.0f,
+            cpuTempC = 48.0f,
+            batteryPct = 78,
+            healthPct = 94,
+            voltageMv = 4120,
+            isCharging = true,
+            nowMs = nowMs
+        )
+        assertEquals(24, afterOne.size)
+        assertEquals(1, afterOne.count { it.hasData })
+        assertEquals(23, afterOne.count { !it.hasData })
+
+        val afterTwo = store.recordSample(
+            batteryTempC = 36.0f,
+            cpuTempC = 54.0f,
+            batteryPct = 82,
+            healthPct = 94,
+            voltageMv = 4180,
+            isCharging = true,
+            nowMs = nowMs + 10_000L
+        )
+        val latest = afterTwo.last()
+        assertEquals(2, latest.sampleCount)
+        assertEquals(34.0f, latest.avgBatteryTempC ?: 0f, 0.01f)
+        assertEquals(51.0f, latest.avgCpuTempC ?: 0f, 0.01f)
+        assertEquals(32.0f, latest.tempMin, 0.01f)
+        assertEquals(36.0f, latest.tempMax, 0.01f)
+        assertEquals(4150, latest.avgVoltageMv)
+        assertTrue(latest.wasMostlyCharging)
+        store.clearAll()
+    }
+
+    @Test
+    fun `adb diagnostics flag vpn hotspot and port mismatch and spake2 derives matching keys`() {
+        val (warnAr, warnEn) = BuiltInAdbEngine.buildEnvironmentDiagnostic(
+            hasVpn = true,
+            hasWifi = false,
+            detectedHost = "172.20.10.2",
+            pairingPort = 37021,
+            connectPort = 37021
+        )
+        assertTrue(warnEn.contains("VPN"))
+        assertTrue(warnEn.contains("Wi-Fi"))
+        assertTrue(warnEn.contains("172.20.10.2"))
+        assertTrue(warnEn.contains("Port mismatch"))
+        assertTrue(warnAr.contains("VPN"))
+
+        // Verify SPAKE2 Ed25519 key agreement matches with cofactor doubling fix
+        val secret = "482910dummyEkmSecretBytes".toByteArray(Charsets.UTF_8)
+        val alice = AdbPairingClient.Spake25519Role.createClient(secret)
+        val bob = AdbPairingClient.Spake25519Role.createServerForTest(secret)
+        val aliceMsg = alice.generateMessage()
+        val bobMsg = bob.generateMessage()
+        val aliceKey = alice.processPeerMessage(bobMsg)
+        val bobKey = bob.processPeerMessage(aliceMsg)
+        assertTrue(aliceKey.contentEquals(bobKey))
     }
 }

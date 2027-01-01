@@ -72,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +114,11 @@ import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        private var splashShownOnce: Boolean = false
+    }
+
     private val incomingSharedTextFlow = MutableStateFlow<String?>(null)
 
     private fun extractSharedTextFromIntent(intent: Intent?) {
@@ -243,7 +249,9 @@ class MainActivity : ComponentActivity() {
 
             val activeLayoutDirection = getLayoutDirectionForLanguage(appLanguage)
             val currentLangEnum = AppLanguage.fromString(appLanguage)
-            var showSplash by remember { mutableStateOf(true) }
+            var showSplash by rememberSaveable {
+                mutableStateOf(!splashShownOnce && savedInstanceState == null)
+            }
 
             // Dynamic layout direction flipping cleanly between RTL and LTR across 16 languages
             CompositionLocalProvider(
@@ -271,7 +279,10 @@ class MainActivity : ComponentActivity() {
                                 "جاري تهيئة محرك النظام...",
                                 "Initializing system telemetry & IDM engine..."
                             ),
-                            onSplashFinished = { showSplash = false }
+                            onSplashFinished = {
+                                splashShownOnce = true
+                                showSplash = false
+                            }
                         )
                     } else if (setupCompleted == false || uiState.showSetupWizardManually) {
                         FirstTimeSetupWizardScreen(
@@ -652,7 +663,9 @@ private fun SystemPulseAppShell(
                                     onRunResidualDischarge = { viewModel.runResidualDischargeProtection() },
                                     onToggleChargeBooster = { viewModel.toggleChargeBooster(it) },
                                     onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings() },
-                                    onOpenBatteryDiagnosis = { viewModel.openBatteryDiagnosisScreen() }
+                                    onOpenBatteryDiagnosis = { viewModel.openBatteryDiagnosisScreen() },
+                                    onRecordHeatmapNow = { viewModel.recordBatteryHeatmapSampleNow() },
+                                    onClearHeatmapHistory = { viewModel.clearBatteryHeatmapHistory() }
                                 )
                             }
                         }

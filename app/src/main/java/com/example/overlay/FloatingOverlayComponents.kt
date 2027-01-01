@@ -1748,6 +1748,24 @@ fun FloatingAdbQuickPairOverlay(
                 }
             }
 
+            if (adbState.diagnosticWarningAr.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = tc.dangerAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, tc.dangerAccent.copy(alpha = 0.50f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = appText(adbState.diagnosticWarningAr, adbState.diagnosticWarningEn),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tc.dangerAccent,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
             if (adbState.lastStatusMessageAr.isNotBlank()) {
                 Text(
                     text = appText(adbState.lastStatusMessageAr, adbState.lastStatusMessageEn),
