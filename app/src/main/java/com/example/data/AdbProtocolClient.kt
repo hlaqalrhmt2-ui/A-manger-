@@ -76,9 +76,26 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
         useTls: Boolean,
         timeoutMs: Int = 3500
     ): Pair<Boolean, String> = synchronized(lock) {
+        if (!useTls) {
+            return performHandshake(host, port, directTls = false, allowStlsUpgrade = true, timeoutMs = timeoutMs)
+        }
+        // Android 11-16 Wireless Debugging (`_adb-tls-connect._tcp.`) expects plain CNXN first, then STLS upgrade.
+        val stlsAttempt = performHandshake(host, port, directTls = false, allowStlsUpgrade = true, timeoutMs = timeoutMs)
+        if (stlsAttempt.first) return stlsAttempt
+        // Fallback for OEM daemons expecting immediate TLS wrapper before CNXN.
+        return performHandshake(host, port, directTls = true, allowStlsUpgrade = false, timeoutMs = timeoutMs)
+    }
+
+    private fun performHandshake(
+        host: String,
+        port: Int,
+        directTls: Boolean,
+        allowStlsUpgrade: Boolean,
+        timeoutMs: Int
+    ): Pair<Boolean, String> {
         close()
         return runCatching {
-            val socket: Socket = if (useTls) {
+            var socket: Socket = if (directTls) {
                 createMutualTlsSocket(host, port, timeoutMs)
             } else {
                 Socket().apply {
@@ -87,25 +104,45 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
                 }
             }
             activeSocket = socket
-            val dis = DataInputStream(socket.getInputStream())
-            val os = socket.getOutputStream()
+            var dis = DataInputStream(socket.getInputStream())
+            var os = socket.getOutputStream()
             input = dis
             output = os
 
             // Send CNXN banner
-            val banner = "host::features=shell_v2,cmd\u0000".toByteArray(Charsets.UTF_8)
+            val banner = "host::features=shell_v2,cmd,stat_v2,ls_v2\u0000".toByteArray(Charsets.UTF_8)
             writePacket(os, CMD_CNXN, ADB_VERSION, MAX_DATA, banner)
 
             var sentSignature = false
             var sentPubKey = false
+            var didStlsUpgrade = false
 
-            // Loop up to 6 handshake frames
-            for (step in 0 until 6) {
+            // Loop up to 8 handshake frames (supports STLS + AUTH + CNXN)
+            for (step in 0 until 8) {
                 val pkt = readPacket(dis)
                 when (pkt.command) {
+                    CMD_STLS -> {
+                        if (!allowStlsUpgrade || didStlsUpgrade) {
+                            close()
+                            return@runCatching false to "Unexpected STLS frame from adbd"
+                        }
+                        didStlsUpgrade = true
+                        // Echo STLS frame to confirm StartTLS upgrade before wrapping socket in mutual TLS
+                        writePacket(os, CMD_STLS, STLS_VERSION, 0, ByteArray(0))
+                        val tlsSocket = wrapSocketWithMutualTls(socket, host, port, timeoutMs)
+                        socket = tlsSocket
+                        activeSocket = tlsSocket
+                        dis = DataInputStream(tlsSocket.getInputStream())
+                        os = tlsSocket.getOutputStream()
+                        input = dis
+                        output = os
+                        // Android 11+ adbd expects either CNXN continuation or directly replies CNXN after TLS handshake
+                        socket.soTimeout = 10_000
+                    }
                     CMD_CNXN -> {
                         maxPayloadSize = pkt.arg1.coerceIn(4096, MAX_DATA)
-                        return@runCatching true to "ADB handshake authenticated ($host:$port)"
+                        val modeTag = if (didStlsUpgrade) "STLS" else if (directTls) "TLS" else "TCP"
+                        return@runCatching true to "ADB handshake authenticated ($host:$port via $modeTag)"
                     }
                     CMD_AUTH -> {
                         if (pkt.arg0 == AUTH_TYPE_TOKEN) {
@@ -202,7 +239,7 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
     }
 
     @SuppressLint("TrustAllX509TrustManager", "CustomX509TrustManager")
-    private fun createMutualTlsSocket(host: String, port: Int, timeoutMs: Int): SSLSocket {
+    private fun buildMutualTlsContext(): SSLContext {
         val cert = buildSelfSignedX509Cert(keyPair)
         val km = object : X509KeyManager {
             override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?) = arrayOf("adb")
@@ -217,9 +254,33 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
             override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         })
-        val sslCtx = SSLContext.getInstance("TLS")
-        sslCtx.init(arrayOf<KeyManager>(km), trustAll, java.security.SecureRandom())
+        return SSLContext.getInstance("TLS").apply {
+            init(arrayOf<KeyManager>(km), trustAll, java.security.SecureRandom())
+        }
+    }
+
+    private fun configureTlsProtocols(sock: SSLSocket) {
+        runCatching {
+            val supported = sock.supportedProtocols.orEmpty()
+            if (supported.contains("TLSv1.3")) {
+                sock.enabledProtocols = arrayOf("TLSv1.3", "TLSv1.2")
+            }
+        }
+    }
+
+    private fun wrapSocketWithMutualTls(existing: Socket, host: String, port: Int, timeoutMs: Int): SSLSocket {
+        val sslCtx = buildMutualTlsContext()
+        val sock = sslCtx.socketFactory.createSocket(existing, host, port, true) as SSLSocket
+        configureTlsProtocols(sock)
+        sock.soTimeout = timeoutMs.coerceAtLeast(4000)
+        sock.startHandshake()
+        return sock
+    }
+
+    private fun createMutualTlsSocket(host: String, port: Int, timeoutMs: Int): SSLSocket {
+        val sslCtx = buildMutualTlsContext()
         val sock = sslCtx.socketFactory.createSocket() as SSLSocket
+        configureTlsProtocols(sock)
         sock.connect(InetSocketAddress(host, port), timeoutMs)
         sock.soTimeout = timeoutMs
         sock.startHandshake()
@@ -269,12 +330,14 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
         const val CMD_OKAY = 0x59414B4F // "OKAY"
         const val CMD_CLSE = 0x45534C43 // "CLSE"
         const val CMD_WRTE = 0x45545257 // "WRTE"
+        const val CMD_STLS = 0x534C5453 // "STLS" (Android 11+ StartTLS upgrade)
 
         const val AUTH_TYPE_TOKEN = 1
         const val AUTH_TYPE_SIGNATURE = 2
         const val AUTH_TYPE_RSAPUBLICKEY = 3
 
         const val ADB_VERSION = 0x01000001
+        const val STLS_VERSION = 0x01000000
         const val MAX_DATA = 1024 * 1024
 
         // Standard ADB SHA-1 DigestInfo prefix prepended before RSA PKCS#1 v1.5 signing

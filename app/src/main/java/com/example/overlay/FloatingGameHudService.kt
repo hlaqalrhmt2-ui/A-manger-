@@ -49,7 +49,9 @@ import com.example.ui.formatBytes
 import com.example.ui.localization.AppLanguage
 import com.example.ui.localization.LocalAppLanguage
 import com.example.ui.localization.getLayoutDirectionForLanguage
+import com.example.ui.theme.GlassmorphismConfig
 import com.example.ui.theme.SystemPulseTheme
+import com.example.ui.theme.applyWindowBlurCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,6 +110,7 @@ class FloatingGameHudService : Service() {
     private val allAppsFlow = MutableStateFlow<List<ManagedAppInfo>>(emptyList())
     private val themeModeFlow = MutableStateFlow("DARK")
     private val appLanguageFlow = MutableStateFlow("ARABIC")
+    private val glassConfigFlow = MutableStateFlow(GlassmorphismConfig())
     private val hudActionNoteFlow = MutableStateFlow<String?>(null)
     private val isExpandedFlow = MutableStateFlow(true)
 
@@ -284,6 +287,12 @@ class FloatingGameHudService : Service() {
         serviceScope.launch { prefs.antiLagConfig.collect { antiLagConfigFlow.value = it } }
         serviceScope.launch { prefs.themeMode.collect { themeModeFlow.value = it } }
         serviceScope.launch { prefs.appLanguage.collect { appLanguageFlow.value = it } }
+        serviceScope.launch {
+            prefs.glassmorphismConfig.collect { glass ->
+                glassConfigFlow.value = glass
+                applyBlurToAllAttachedOverlays(glass)
+            }
+        }
         serviceScope.launch { engine.privilegeBridge.status.collect { privilegeStatusFlow.value = it } }
         serviceScope.launch { engine.builtInAdb.state.collect { builtInAdbStateFlow.value = it } }
         serviceScope.launch { prefs.protectedPackages.collect { protectedPackagesFlow.value = it } }
@@ -545,10 +554,26 @@ class FloatingGameHudService : Service() {
         }
     }
 
+    private fun applyBlurToAllAttachedOverlays(glass: GlassmorphismConfig) {
+        listOf(
+            hudOverlayView to hudLayoutParams,
+            sideDockView to sideDockLayoutParams,
+            miniPopupView to miniPopupLayoutParams,
+            adbQuickPairView to adbQuickPairLayoutParams,
+            mediaCatcherView to mediaCatcherLayoutParams
+        ).forEach { (view, lp) ->
+            if (view != null && lp != null) {
+                applyWindowBlurCompat(lp, glass)
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
+        }
+    }
+
     private fun updateFpsHudLayoutParams(cfg: GameGraphicsConfig) {
         val view = hudOverlayView ?: return
         val lp = hudLayoutParams ?: return
         lp.flags = resolveFpsHudFlags(cfg.overlayTouchThrough)
+        applyWindowBlurCompat(lp, glassConfigFlow.value)
         applyPresetGeometry(lp, cfg)
         runCatching { windowManager.updateViewLayout(view, lp) }
     }
@@ -586,6 +611,7 @@ class FloatingGameHudService : Service() {
                 val antiLagCfg by antiLagConfigFlow.collectAsStateWithLifecycle()
                 val quickApps by quickAppsFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
                 val actionNote by hudActionNoteFlow.collectAsStateWithLifecycle()
                 val expanded by isExpandedFlow.collectAsStateWithLifecycle()
@@ -594,7 +620,7 @@ class FloatingGameHudService : Service() {
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         FloatingHudOverlayContent(
                             telemetry = telemetry,
                             fpsStats = fpsStats,
@@ -699,12 +725,13 @@ class FloatingGameHudService : Service() {
             setContent {
                 val state by entryBannerStateFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         ForegroundEntryAnimationBanner(state = state)
                     }
                 }
@@ -756,13 +783,14 @@ class FloatingGameHudService : Service() {
                 val allApps by allAppsFlow.collectAsStateWithLifecycle()
                 val pendingPopupApp by pendingPopupAppFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
 
                 CompositionLocalProvider(
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         val selectableApps = androidx.compose.runtime.remember(allApps) {
                             allApps.filter { it.packageName != packageName && !it.isSystemApp }
                         }
@@ -969,13 +997,14 @@ class FloatingGameHudService : Service() {
                 val antiLagCfg by antiLagConfigFlow.collectAsStateWithLifecycle()
                 val privStatus by privilegeStatusFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
 
                 CompositionLocalProvider(
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         FloatingMiniPopupWindowContent(
                             telemetry = telemetry,
                             fpsStats = fpsStats,
@@ -1061,12 +1090,13 @@ class FloatingGameHudService : Service() {
             setContent {
                 val adbState by builtInAdbStateFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         FloatingAdbQuickPairOverlay(
                             adbState = adbState,
                             onDragDelta = { dx, dy ->
@@ -1137,12 +1167,13 @@ class FloatingGameHudService : Service() {
             setContent {
                 val statusHint by catcherStatusFlow.collectAsStateWithLifecycle()
                 val themeMode by themeModeFlow.collectAsStateWithLifecycle()
+                val glassConfig by glassConfigFlow.collectAsStateWithLifecycle()
                 val lang by appLanguageFlow.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalLayoutDirection provides getLayoutDirectionForLanguage(lang),
                     LocalAppLanguage provides AppLanguage.fromString(lang)
                 ) {
-                    SystemPulseTheme(themeMode = themeMode) {
+                    SystemPulseTheme(themeMode = themeMode, glassConfig = glassConfig) {
                         FloatingMediaCatcherOverlay(
                             statusHint = statusHint,
                             onDragDelta = { dx, dy ->
@@ -1228,17 +1259,24 @@ class FloatingGameHudService : Service() {
     private fun triggerQuickSplitCurrentApp() {
         val candidate = quickAppsFlow.value.firstOrNull { it.packageName != lastDetectedForegroundPkg }
             ?: allAppsFlow.value.firstOrNull { !it.isSystemApp && it.packageName != packageName && it.packageName != lastDetectedForegroundPkg }
-        if (candidate != null && engine.launchAppSplitAdjacent(candidate.packageName)) {
-            showTransientNote("تم تشغيل تقسيم الشاشة مع ${candidate.appName}")
-        } else {
-            val openApp = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        when (engine.triggerSystemSplitOrFreeform(candidate?.packageName, isHostInMultiWindow = false)) {
+            SystemTelemetryEngine.SplitLaunchOutcome.SYSTEM_SPLIT_TRIGGERED -> {
+                showTransientNote("تم تفعيل تقسيم الشاشة الحقيقي على مستوى النظام")
             }
-            val started = runCatching { startActivity(openApp); true }.getOrDefault(false)
-            showTransientNote(
-                if (started) "تم تفعيل وضع تقسيم الشاشة"
-                else "استخدم زر التبديل السريع للتطبيقات لفتح تقسيم الشاشة"
-            )
+            SystemTelemetryEngine.SplitLaunchOutcome.LAUNCHED_ADJACENT_IN_SPLIT -> {
+                showTransientNote("تم فتح التطبيق بجانب النافذة الحالية")
+            }
+            SystemTelemetryEngine.SplitLaunchOutcome.LAUNCHED_FREEFORM_POPUP -> {
+                showTransientNote("تم فتح التطبيق كنافذة حرة منبثقة صغيرة")
+            }
+            SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION -> {
+                val openSplitHub = Intent(this, MainActivity::class.java).apply {
+                    putExtra("open_tab", "SPLIT_SCREEN")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                runCatching { startActivity(openSplitHub) }
+                showTransientNote("فعّل خدمة «مساعد تقسيم الشاشة» لتقسيم النظام بالكامل")
+            }
         }
     }
     // endregion

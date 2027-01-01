@@ -1230,7 +1230,48 @@ class SystemTelemetryEngine(private val context: Context) {
         return MiniLaunchOutcome.REQUIRES_IN_APP_POPUP
     }
 
-    fun launchAppSplitAdjacent(packageName: String): Boolean {
+    enum class SplitLaunchOutcome {
+        SYSTEM_SPLIT_TRIGGERED,
+        LAUNCHED_ADJACENT_IN_SPLIT,
+        LAUNCHED_FREEFORM_POPUP,
+        NEEDS_ACCESSIBILITY_PERMISSION
+    }
+
+    fun triggerSystemSplitOrFreeform(
+        targetPackageName: String? = null,
+        isHostInMultiWindow: Boolean = false
+    ): SplitLaunchOutcome {
+        // 1. Best root-free & ADB-free path: Accessibility GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(context)) {
+            return SplitLaunchOutcome.SYSTEM_SPLIT_TRIGGERED
+        }
+        // 2. If already inside multi-window mode, launch adjacent safely
+        if (isHostInMultiWindow && !targetPackageName.isNullOrBlank()) {
+            val intent = context.packageManager.getLaunchIntentForPackage(targetPackageName)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                    return SplitLaunchOutcome.LAUNCHED_ADJACENT_IN_SPLIT
+                }
+            }
+        }
+        // 3. Try real Android Freeform small popup window (never fullscreen!)
+        if (!targetPackageName.isNullOrBlank() &&
+            launchMiniAppFromOverlay(targetPackageName) == MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM
+        ) {
+            return SplitLaunchOutcome.LAUNCHED_FREEFORM_POPUP
+        }
+        return SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION
+    }
+
+    fun launchAppSplitAdjacent(packageName: String, isAlreadyInMultiWindow: Boolean = false): Boolean {
+        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(context)) {
+            return true
+        }
+        if (!isAlreadyInMultiWindow) {
+            // Do NOT fire FLAG_ACTIVITY_LAUNCH_ADJACENT from fullscreen — Android ignores it and opens fullscreen.
+            return false
+        }
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         return runCatching {

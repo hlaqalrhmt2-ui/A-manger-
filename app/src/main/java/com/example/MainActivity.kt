@@ -108,6 +108,7 @@ import com.example.ui.localization.getLayoutDirectionForLanguage
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.LocalThemeVisualConfig
 import com.example.ui.theme.SystemPulseTheme
+import com.example.ui.theme.glassSurface
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -154,7 +155,10 @@ class MainActivity : ComponentActivity() {
             val downloadSpeedLimitMb by viewModel.downloadSpeedLimitMb.collectAsStateWithLifecycle()
             val capturedLinksHistory by viewModel.capturedLinksHistory.collectAsStateWithLifecycle()
             val themeOverrides by viewModel.themeOverrides.collectAsStateWithLifecycle()
+            val glassmorphismConfig by viewModel.glassmorphismConfig.collectAsStateWithLifecycle()
+            val launcherStyle by viewModel.launcherStyle.collectAsStateWithLifecycle()
             val pendingIntentText by incomingSharedTextFlow.collectAsStateWithLifecycle()
+            var showSplitDisclosure by remember { mutableStateOf(false) }
 
             LaunchedEffect(pendingIntentText) {
                 val txt = pendingIntentText
@@ -248,7 +252,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 SystemPulseTheme(
                     themeMode = themeMode,
-                    themeOverrides = themeOverrides
+                    themeOverrides = themeOverrides,
+                    glassConfig = glassmorphismConfig
                 ) {
                     val tc = LocalTelemetryColors.current
                     val effectiveLiteAnimations = liteAnimations || uiState.telemetry.isLowRamDevice
@@ -298,6 +303,9 @@ class MainActivity : ComponentActivity() {
                             downloadSpeedLimitMb = downloadSpeedLimitMb,
                             capturedLinksHistory = capturedLinksHistory,
                             themeOverrides = themeOverrides,
+                            glassmorphismConfig = glassmorphismConfig,
+                            launcherStyle = launcherStyle,
+                            onShowSplitDisclosure = { showSplitDisclosure = true },
                             themeMode = themeMode,
                             liteAnimations = effectiveLiteAnimations,
                             onRequestNotifications = requestNotifAction
@@ -329,6 +337,14 @@ class MainActivity : ComponentActivity() {
                             onSelectLanguage = { viewModel.setAppLanguage(it.code) },
                             onDismiss = { viewModel.dismissLanguagePicker() }
                         )
+                        com.example.ui.components.SplitAccessibilityDisclosureDialog(
+                            isOpen = showSplitDisclosure,
+                            onConfirmOpenSettings = {
+                                showSplitDisclosure = false
+                                com.example.accessibility.AManagerSplitAccessibilityService.openAccessibilitySettings(this@MainActivity)
+                            },
+                            onDismiss = { showSplitDisclosure = false }
+                        )
                     }
                 }
             }
@@ -350,12 +366,16 @@ private fun SystemPulseAppShell(
     downloadSpeedLimitMb: Int,
     capturedLinksHistory: List<String>,
     themeOverrides: com.example.data.ThemeUserOverrides,
+    glassmorphismConfig: com.example.ui.theme.GlassmorphismConfig,
+    launcherStyle: com.example.launcher.LauncherStyle,
+    onShowSplitDisclosure: () -> Unit,
     themeMode: String,
     liteAnimations: Boolean,
     onRequestNotifications: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val visualConfig = LocalThemeVisualConfig.current
+    val shellContext = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(uiState.statusBannerMessage) {
         val msg = uiState.statusBannerMessage
@@ -409,13 +429,26 @@ private fun SystemPulseAppShell(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Surface(
-                            shape = barShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = visualConfig.glassAlpha),
-                            border = BorderStroke(1.2.dp, tc.cardBorder),
-                            shadowElevation = 14.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    val glassCfg = com.example.ui.theme.LocalGlassmorphismConfig.current
+                    Surface(
+                        shape = barShape,
+                        color = if (glassCfg.enabled) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = visualConfig.glassAlpha),
+                        border = if (glassCfg.enabled) null else BorderStroke(1.2.dp, tc.cardBorder),
+                        shadowElevation = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (glassCfg.enabled) {
+                                    Modifier.glassSurface(
+                                        shape = barShape,
+                                        baseColor = MaterialTheme.colorScheme.surface,
+                                        config = glassCfg,
+                                        borderWidth = 1.2.dp,
+                                        accentGlow = MaterialTheme.colorScheme.primary
+                                    )
+                                } else Modifier
+                            )
+                    ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -731,6 +764,24 @@ private fun SystemPulseAppShell(
 
                         MainTab.THEMES -> ThemeStudioScreen(
                             themeOverrides = themeOverrides,
+                            glassConfig = glassmorphismConfig,
+                            launcherStyle = launcherStyle,
+                            isDefaultHome = com.example.launcher.LauncherHelper.isDefaultHomeLauncher(shellContext),
+                            onSelectLauncherStyle = { viewModel.setLauncherStyle(it) },
+                            onSetDefaultHome = {
+                                runCatching {
+                                    shellContext.startActivity(com.example.launcher.LauncherHelper.buildDefaultHomePickerIntent(shellContext))
+                                }
+                            },
+                            onPreviewLauncher = {
+                                runCatching {
+                                    shellContext.startActivity(Intent(shellContext, com.example.launcher.HomeLauncherActivity::class.java))
+                                }
+                            },
+                            onGlassEnabledChange = { viewModel.setGlassmorphismEnabled(it) },
+                            onGlassBlurChange = { viewModel.setGlassBlurIntensity(it) },
+                            onGlassTintChange = { viewModel.setGlassTintOpacity(it) },
+                            onGlassSpecularChange = { viewModel.setGlassSpecularEdge(it) },
                             onApplyTheme = { viewModel.applyThemeId(it) },
                             onResetTheme = { viewModel.resetThemeToDefault() },
                             onSelectFont = { viewModel.setThemeFontOverride(it) },
@@ -753,8 +804,16 @@ private fun SystemPulseAppShell(
                             },
                             onApplyThemeId = { viewModel.applyThemeId(it) },
                             onLaunchApp = { viewModel.launchInstalledApp(it) },
-                            onForceEnableOsSplit = { viewModel.forceEnableSplitScreenAndFreeform() },
-                            onLaunchOsDevSplit = { viewModel.launchDeveloperOptionsSplitScreen() }
+                            onForceEnableOsSplit = {
+                                if (!viewModel.triggerSystemSplitFromApp()) {
+                                    onShowSplitDisclosure()
+                                }
+                            },
+                            onLaunchOsDevSplit = {
+                                if (!viewModel.triggerSystemSplitFromApp()) {
+                                    onShowSplitDisclosure()
+                                }
+                            }
                         )
 
                         MainTab.TOOLS -> ToolsScreen(

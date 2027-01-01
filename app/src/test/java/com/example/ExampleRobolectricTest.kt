@@ -772,4 +772,88 @@ class ExampleRobolectricTest {
         )
         assertTrue(apkName.endsWith(".apk"))
     }
+
+    @Test
+    fun `glassmorphism config maps blur intensity to radius, percent, and effective frost alpha`() {
+        val off = com.example.ui.theme.GlassmorphismConfig(enabled = false, blurIntensity = 0.8f)
+        assertEquals(0, off.toBlurRadiusPx())
+        assertEquals(0.96f, off.effectiveSurfaceAlpha(), 0.001f)
+
+        val mid = com.example.ui.theme.GlassmorphismConfig(enabled = true, blurIntensity = 0.5f, tintOpacity = 0.55f)
+        assertEquals(50, mid.blurPercent())
+        assertEquals(36, mid.toBlurRadiusPx())
+        assertTrue(mid.effectiveSurfaceAlpha() in 0.55f..0.85f)
+
+        val max = com.example.ui.theme.GlassmorphismConfig(enabled = true, blurIntensity = 1.0f, tintOpacity = 0.8f)
+        assertEquals(100, max.blurPercent())
+        assertEquals(72, max.toBlurRadiusPx())
+        assertTrue(max.specularRimAlpha(isDark = true) > 0.30f)
+    }
+
+    @Test
+    fun `external adb bridge helper generates practical termux, ladb, and pc commands`() {
+        val termux = com.example.data.ExternalAdbBridgeHelper.buildGuide(
+            type = com.example.data.ExternalAdbBridgeType.TERMUX,
+            packageName = "com.aistudio.systempulse.k9x4m2",
+            detectedHost = "127.0.0.1",
+            detectedPairPort = 39213,
+            detectedConnectPort = 37021
+        )
+        assertTrue(termux.primaryCommand.contains("android-tools"))
+        assertTrue(termux.primaryCommand.contains("adb pair 127.0.0.1:39213"))
+        assertTrue(termux.primaryCommand.contains("adb tcpip 5555"))
+
+        val ladb = com.example.data.ExternalAdbBridgeHelper.buildGuide(
+            type = com.example.data.ExternalAdbBridgeType.LADB,
+            packageName = "com.aistudio.systempulse.k9x4m2",
+            detectedHost = null,
+            detectedPairPort = null,
+            detectedConnectPort = null
+        )
+        assertTrue(ladb.primaryCommand.contains("adb tcpip 5555"))
+        assertTrue(ladb.freeformGrantCommand.contains("enable_freeform_support 1"))
+
+        val pc = com.example.data.ExternalAdbBridgeHelper.buildGuide(
+            type = com.example.data.ExternalAdbBridgeType.PC_USB,
+            packageName = "com.aistudio.systempulse.k9x4m2",
+            detectedHost = null,
+            detectedPairPort = null,
+            detectedConnectPort = null
+        )
+        assertTrue(pc.primaryCommand.contains("force_resizable_activities 1"))
+        assertTrue(pc.primaryCommand.contains("SYSTEM_ALERT_WINDOW allow"))
+    }
+
+    @Test
+    fun `launcher style exposes 5 distinct home launchers and split guard avoids fullscreen`() {
+        val styles = com.example.launcher.LauncherStyle.entries
+        assertEquals(5, styles.size)
+        assertTrue(styles.contains(com.example.launcher.LauncherStyle.IOS))
+        assertTrue(styles.contains(com.example.launcher.LauncherStyle.ONE_UI))
+        assertTrue(styles.contains(com.example.launcher.LauncherStyle.PIXEL))
+        assertTrue(styles.contains(com.example.launcher.LauncherStyle.NOTHING))
+        assertTrue(styles.contains(com.example.launcher.LauncherStyle.HYPER_OS))
+        // Ensure shapes/columns genuinely differ across launchers
+        assertTrue(styles.map { it.iconShape }.toSet().size >= 4)
+        assertEquals(5, com.example.launcher.LauncherStyle.ONE_UI.columns)
+        assertEquals(4, com.example.launcher.LauncherStyle.IOS.columns)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SystemTelemetryEngine(context)
+        val splitOutcome = engine.triggerSystemSplitOrFreeform("com.nonexistent.fake", isHostInMultiWindow = false)
+        assertEquals(SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_ACCESSIBILITY_PERMISSION, splitOutcome)
+
+        // Confirm STLS StartTLS constant matches Android 11+ adbd wire protocol ("STLS" little-endian)
+        assertEquals(0x534C5453, AdbProtocolClient.CMD_STLS)
+    }
+
+    @Test
+    fun `new localization keys translate cleanly for glassmorphism, launcher, and bridges`() {
+        val frGlass = appTextForEnum(AppLanguage.FRENCH, "الزجاج الضبابي", "Glassmorphism Blur")
+        assertTrue(frGlass.isNotBlank() && frGlass != "Glassmorphism Blur")
+        val esLauncher = appTextForEnum(AppLanguage.SPANISH, "لانشر النظام", "System Home Launcher (5 Layouts)")
+        assertTrue(esLauncher.isNotBlank() && esLauncher != "System Home Launcher (5 Layouts)")
+        val jaConnect = appTextForEnum(AppLanguage.JAPANESE, "اتصال 5555", "Connect 5555")
+        assertTrue(jaConnect.contains("5555") && jaConnect != "Connect 5555")
+    }
 }

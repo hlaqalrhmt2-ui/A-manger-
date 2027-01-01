@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.launcher.LauncherStyle
+import com.example.ui.theme.GlassmorphismConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -78,6 +80,12 @@ class AppPreferencesRepository(private val context: Context) {
         val THEME_CORNER_SCALE = floatPreferencesKey("theme_corner_scale")
         val THEME_GLASS_ALPHA = floatPreferencesKey("theme_glass_alpha")
         val FAVORITE_THEME_IDS = stringSetPreferencesKey("favorite_theme_ids")
+        val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        val GLASS_BLUR_INTENSITY = floatPreferencesKey("glass_blur_intensity")
+        val GLASS_TINT_OPACITY = floatPreferencesKey("glass_tint_opacity")
+        val GLASS_SPECULAR_EDGE = booleanPreferencesKey("glass_specular_edge")
+        val LAUNCHER_STYLE = stringPreferencesKey("launcher_style")
+        val LAUNCHER_DOCK_CSV = stringPreferencesKey("launcher_dock_csv")
     }
 
     val appLanguage: Flow<String> = context.dataStore.data.map { prefs ->
@@ -534,6 +542,54 @@ class AppPreferencesRepository(private val context: Context) {
             val current = prefs[Keys.FAVORITE_THEME_IDS] ?: emptySet()
             val key = themeId.toString()
             prefs[Keys.FAVORITE_THEME_IDS] = if (key in current) current - key else current + key
+        }
+    }
+
+    val glassmorphismConfig: Flow<GlassmorphismConfig> = context.dataStore.data.map { prefs ->
+        GlassmorphismConfig(
+            enabled = prefs[Keys.GLASS_ENABLED] ?: true,
+            blurIntensity = (prefs[Keys.GLASS_BLUR_INTENSITY] ?: 0.65f).coerceIn(0f, 1f),
+            tintOpacity = (prefs[Keys.GLASS_TINT_OPACITY] ?: 0.58f).coerceIn(0.15f, 0.92f),
+            specularEdgeEnabled = prefs[Keys.GLASS_SPECULAR_EDGE] ?: true
+        )
+    }
+
+    suspend fun setGlassmorphismEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GLASS_ENABLED] = enabled }
+    }
+
+    suspend fun setGlassBlurIntensity(intensity: Float) {
+        context.dataStore.edit { it[Keys.GLASS_BLUR_INTENSITY] = intensity.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setGlassTintOpacity(opacity: Float) {
+        context.dataStore.edit { it[Keys.GLASS_TINT_OPACITY] = opacity.coerceIn(0.15f, 0.92f) }
+    }
+
+    suspend fun setGlassSpecularEdge(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GLASS_SPECULAR_EDGE] = enabled }
+    }
+
+    val launcherStyle: Flow<LauncherStyle> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.LAUNCHER_STYLE] ?: LauncherStyle.IOS.name
+        runCatching { LauncherStyle.valueOf(raw) }.getOrDefault(LauncherStyle.IOS)
+    }
+
+    suspend fun setLauncherStyle(style: LauncherStyle) {
+        context.dataStore.edit { it[Keys.LAUNCHER_STYLE] = style.name }
+    }
+
+    val launcherDockPackages: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LAUNCHER_DOCK_CSV]
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
+    suspend fun setLauncherDockPackages(packages: List<String>) {
+        context.dataStore.edit {
+            it[Keys.LAUNCHER_DOCK_CSV] = packages.filter { p -> p.isNotBlank() }.distinct().take(5).joinToString(",")
         }
     }
 }

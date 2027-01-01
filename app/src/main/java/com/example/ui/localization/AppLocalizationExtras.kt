@@ -6,6 +6,67 @@ package com.example.ui.localization
  * Battery Diagnosis, Cleaner, Tools, and Setup Wizard across all 14 non-AR/EN languages.
  */
 internal val EXTENDED_LANG_TRANSLATIONS: Map<String, Map<AppLanguage, String>> = mapOf(
+    "Glassmorphism Blur" to mapOf(
+        AppLanguage.FRENCH to "Flou Glassmorphisme", AppLanguage.SPANISH to "Desenfoque Glassmorphism",
+        AppLanguage.GERMAN to "Glassmorphism-Unschärfe", AppLanguage.TURKISH to "Glassmorphism Bulanıklığı",
+        AppLanguage.RUSSIAN to "Стеклянное размытие", AppLanguage.CHINESE to "毛玻璃模糊效果",
+        AppLanguage.JAPANESE to "ガラスモーフィズムぼかし", AppLanguage.KOREAN to "글래스모피즘 블러",
+        AppLanguage.PORTUGUESE to "Desfoque Glassmorphism", AppLanguage.ITALIAN to "Sfocatura Glassmorphism",
+        AppLanguage.HINDI to "ग्लासमॉर्फिज़्म ब्लर", AppLanguage.INDONESIAN to "Blur Glassmorphism",
+        AppLanguage.PERSIAN to "تاری شیشه‌ای", AppLanguage.URDU to "گلاس مورفزم بلر"
+    ),
+    "Blur Intensity" to mapOf(
+        AppLanguage.FRENCH to "Intensité du flou", AppLanguage.SPANISH to "Intensidad de desenfoque",
+        AppLanguage.GERMAN to "Unschärfestärke", AppLanguage.TURKISH to "Bulanıklık Yoğunluğu",
+        AppLanguage.RUSSIAN to "Сила размытия", AppLanguage.CHINESE to "模糊强度",
+        AppLanguage.JAPANESE to "ぼかし強度", AppLanguage.KOREAN to "블러 강도",
+        AppLanguage.PORTUGUESE to "Intensidade do desfoque", AppLanguage.ITALIAN to "Intensità sfocatura",
+        AppLanguage.HINDI to "ब्लर तीव्रता", AppLanguage.INDONESIAN to "Intensitas Blur",
+        AppLanguage.PERSIAN to "شدت تاری", AppLanguage.URDU to "بلر کی شدت"
+    ),
+    "System Home Launcher (5 Layouts)" to mapOf(
+        AppLanguage.FRENCH to "Lanceur système (5 styles)", AppLanguage.SPANISH to "Lanzador del sistema (5 diseños)",
+        AppLanguage.GERMAN to "System-Launcher (5 Layouts)", AppLanguage.TURKISH to "Sistem Başlatıcı (5 Düzen)",
+        AppLanguage.RUSSIAN to "Системный лаунчер (5 видов)", AppLanguage.CHINESE to "系统桌面启动器 (5种布局)",
+        AppLanguage.JAPANESE to "システムランチャー (5種)", AppLanguage.KOREAN to "시스템 런처 (5가지 레이아웃)",
+        AppLanguage.PORTUGUESE to "Launcher do sistema (5 layouts)", AppLanguage.ITALIAN to "Launcher di sistema (5 layout)",
+        AppLanguage.HINDI to "सिस्टम लॉन्चर (5 लेआउट)", AppLanguage.INDONESIAN to "Peluncur Sistem (5 Tata Letak)",
+        AppLanguage.PERSIAN to "لانچر سیستم (۵ چیدمان)", AppLanguage.URDU to "سسٹم لانچر (5 لے آؤٹ)"
+    ),
+    "Set as Home" to mapOf(
+        AppLanguage.FRENCH to "Définir accueil", AppLanguage.SPANISH to "Usar como inicio",
+        AppLanguage.GERMAN to "Als Startbildschirm", AppLanguage.TURKISH to "Ana Ekran Yap",
+        AppLanguage.RUSSIAN to "Сделать главным", AppLanguage.CHINESE to "设为默认桌面",
+        AppLanguage.JAPANESE to "ホームに設定", AppLanguage.KOREAN to "기본 홈으로 설정",
+        AppLanguage.PORTUGUESE to "Definir como início", AppLanguage.ITALIAN to "Imposta come Home",
+        AppLanguage.HINDI to "होम के रूप में सेट करें", AppLanguage.INDONESIAN to "Atur sebagai Beranda",
+        AppLanguage.PERSIAN to "تنظیم به عنوان خانه", AppLanguage.URDU to "ہوم اسکرین بنائیں"
+    ),
+    "Preview" to mapOf(
+        AppLanguage.FRENCH to "Aperçu", AppLanguage.SPANISH to "Vista previa", AppLanguage.GERMAN to "Vorschau",
+        AppLanguage.TURKISH to "Önizle", AppLanguage.RUSSIAN to "Просмотр", AppLanguage.CHINESE to "预览",
+        AppLanguage.JAPANESE to "プレビュー", AppLanguage.KOREAN to "미리보기", AppLanguage.PORTUGUESE to "Prévia",
+        AppLanguage.ITALIAN to "Anteprima", AppLanguage.HINDI to "पूर्वावलोकन", AppLanguage.INDONESIAN to "Pratinjau",
+        AppLanguage.PERSIAN to "پیش‌نمایش", AppLanguage.URDU to "پیش نظارہ"
+    ),
+    "Copy Command" to mapOf(
+        AppLanguage.FRENCH to "Copier commande", AppLanguage.SPANISH to "Copiar comando",
+        AppLanguage.GERMAN to "Befehl kopieren", AppLanguage.TURKISH to "Komutu Kopyala",
+        AppLanguage.RUSSIAN to "Копировать команду", AppLanguage.CHINESE to "复制命令",
+        AppLanguage.JAPANESE to "コマンドをコピー", AppLanguage.KOREAN to "명령어 복사",
+        AppLanguage.PORTUGUESE to "Copiar comando", AppLanguage.ITALIAN to "Copia comando",
+        AppLanguage.HINDI to "कमांड कॉपी करें", AppLanguage.INDONESIAN to "Salin Perintah",
+        AppLanguage.PERSIAN to "کپی دستور", AppLanguage.URDU to "کمانڈ کاپی کریں"
+    ),
+    "Connect 5555" to mapOf(
+        AppLanguage.FRENCH to "Connecter 5555", AppLanguage.SPANISH to "Conectar 5555",
+        AppLanguage.GERMAN to "Verbinden 5555", AppLanguage.TURKISH to "5555 Bağlan",
+        AppLanguage.RUSSIAN to "Подкл. 5555", AppLanguage.CHINESE to "连接 5555",
+        AppLanguage.JAPANESE to "5555に接続", AppLanguage.KOREAN to "5555 연결",
+        AppLanguage.PORTUGUESE to "Conectar 5555", AppLanguage.ITALIAN to "Connetti 5555",
+        AppLanguage.HINDI to "5555 से जुड़ें", AppLanguage.INDONESIAN to "Hubungkan 5555",
+        AppLanguage.PERSIAN to "اتصال 5555", AppLanguage.URDU to "5555 سے جڑیں"
+    ),
     "Themes" to mapOf(
         AppLanguage.FRENCH to "Thèmes", AppLanguage.SPANISH to "Temas", AppLanguage.GERMAN to "Designs",
         AppLanguage.TURKISH to "Temalar", AppLanguage.RUSSIAN to "Темы", AppLanguage.CHINESE to "主题",

@@ -119,6 +119,7 @@ private fun contrastingForeground(bg: Color): Color {
 fun SystemPulseTheme(
     themeMode: String = "DARK",
     themeOverrides: ThemeUserOverrides = ThemeUserOverrides(),
+    glassConfig: GlassmorphismConfig = GlassmorphismConfig(),
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -246,7 +247,8 @@ fun SystemPulseTheme(
 
     CompositionLocalProvider(
         LocalTelemetryColors provides telemetryColors,
-        LocalThemeVisualConfig provides visualConfig
+        LocalThemeVisualConfig provides visualConfig,
+        LocalGlassmorphismConfig provides glassConfig
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

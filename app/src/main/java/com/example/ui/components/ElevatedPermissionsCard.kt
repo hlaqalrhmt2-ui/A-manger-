@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -763,10 +767,13 @@ private fun BuiltInWirelessAdbDialog(
 ) {
     if (!isOpen) return
     val tc = LocalTelemetryColors.current
+    val context = LocalContext.current
     var pairingCode by remember { mutableStateOf(adbState.autoDetectedCode) }
     var manualPort by remember {
         mutableStateOf((adbState.autoDetectedPort ?: adbState.pairingPort)?.toString().orEmpty())
     }
+    var selectedBridgeTab by remember { mutableIntStateOf(0) } // 0=Built-In, 1=Termux, 2=LADB, 3=PC USB
+    var copiedFeedback by remember { mutableStateOf<String?>(null) }
 
     // Automatically fill pairing code & port whenever clipboard, notification RemoteInput, or NsdManager detects them
     LaunchedEffect(adbState.autoDetectedCode, adbState.autoDetectedPort, adbState.pairingPort) {
@@ -907,6 +914,127 @@ private fun BuiltInWirelessAdbDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+
+                // Mode Switcher: Built-In Wireless ADB vs Practical External Bridges (Termux, LADB, PC)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        0 to appText("المدمج", "Built-In"),
+                        1 to "Termux",
+                        2 to "LADB",
+                        3 to appText("الكمبيوتر", "PC USB")
+                    ).forEach { (idx, label) ->
+                        FilterChip(
+                            selected = selectedBridgeTab == idx,
+                            onClick = {
+                                selectedBridgeTab = idx
+                                copiedFeedback = null
+                            },
+                            label = { Text(label, maxLines = 1) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("adb_bridge_tab_$idx")
+                        )
+                    }
+                }
+
+                if (selectedBridgeTab > 0) {
+                    val bridgeType = when (selectedBridgeTab) {
+                        1 -> com.example.data.ExternalAdbBridgeType.TERMUX
+                        2 -> com.example.data.ExternalAdbBridgeType.LADB
+                        else -> com.example.data.ExternalAdbBridgeType.PC_USB
+                    }
+                    val guide = remember(bridgeType, adbState.pairingHost, adbState.pairingPort, adbState.connectPort) {
+                        com.example.data.ExternalAdbBridgeHelper.buildGuide(
+                            type = bridgeType,
+                            packageName = context.packageName,
+                            detectedHost = adbState.pairingHost ?: adbState.connectHost,
+                            detectedPairPort = manualPort.toIntOrNull() ?: adbState.pairingPort ?: adbState.autoDetectedPort,
+                            detectedConnectPort = adbState.connectPort
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tc.cpuAccent.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, tc.cpuAccent.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adb_external_bridge_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = appText(guide.titleAr, guide.titleEn),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tc.cpuAccent
+                            )
+                            Text(
+                                text = appText(guide.summaryAr, guide.summaryEn),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = guide.primaryCommand,
+                                    style = MonoMetricSmall,
+                                    color = tc.ramAccent,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                            val copiedText = appText("تم نسخ الأمر!", "Command copied!")
+                            val freeformCopiedText = appText("تم نسخ أمر النوافذ الحرة!", "Freeform command copied!")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_bridge", guide.primaryCommand))
+                                        copiedFeedback = copiedText
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("adb_copy_bridge_cmd_button")
+                                ) {
+                                    Text(copiedFeedback ?: appText("نسخ الأمر", "Copy Command"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Button(
+                                    onClick = { onPairAndConnect("", 5555) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = tc.ramAccent),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("adb_connect_5555_button")
+                                ) {
+                                    Text(appText("اتصال 5555", "Connect 5555"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_freeform", guide.freeformGrantCommand))
+                                    copiedFeedback = freeformCopiedText
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(appText("نسخ أمر تفعيل النوافذ الحرة (Freeform)", "Copy Freeform Popup Grant Command"))
+                            }
+                        }
                     }
                 }
 

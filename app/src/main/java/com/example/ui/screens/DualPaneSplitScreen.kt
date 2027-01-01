@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -164,8 +165,8 @@ fun DualPaneSplitScreen(
                     modifier = Modifier.testTag("split_force_os_button")
                 ) {
                     Icon(
-                        Icons.Rounded.DeveloperMode,
-                        contentDescription = appText("تفعيل تقسيم النظام", "Enable OS Split"),
+                        Icons.Rounded.Splitscreen,
+                        contentDescription = appText("تقسيم شاشة الجهاز بالكامل", "Device-Wide Split Screen"),
                         tint = tc.ramAccent
                     )
                 }

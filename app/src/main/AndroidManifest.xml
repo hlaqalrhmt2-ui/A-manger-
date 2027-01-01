@@ -92,6 +92,35 @@
         <receiver
             android:name=".data.AdbQuickPairReceiver"
             android:exported="false" />
+
+        <activity
+            android:name=".launcher.HomeLauncherActivity"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="A Manager Home"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".accessibility.AManagerSplitAccessibilityService"
+            android:exported="false"
+            android:label="A Manager Split Helper"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/split_accessibility_service_config" />
+        </service>
     </application>
 
 </manifest>

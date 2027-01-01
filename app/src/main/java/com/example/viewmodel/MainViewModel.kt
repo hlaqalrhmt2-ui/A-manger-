@@ -63,9 +63,11 @@ import com.example.data.UpscaleTechMode
 import com.example.data.WifiDnsPreset
 import com.example.data.WifiHealthState
 import com.example.data.WifiOptimizerEngine
+import com.example.launcher.LauncherStyle
 import com.example.overlay.FloatingGameHudService
 import com.example.thermal.ThermalMonitorService
 import com.example.thermal.ThermalNotificationHelper
+import com.example.ui.theme.GlassmorphismConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -169,6 +171,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = ThemeUserOverrides()
+    )
+    val glassmorphismConfig: StateFlow<GlassmorphismConfig> = prefs.glassmorphismConfig.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = GlassmorphismConfig()
+    )
+    val launcherStyle: StateFlow<LauncherStyle> = prefs.launcherStyle.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = LauncherStyle.IOS
     )
     val setupCompleted: StateFlow<Boolean?> = prefs.setupCompleted.stateIn(
         scope = viewModelScope,
@@ -2687,29 +2699,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun launchDeveloperOptionsSplitScreen() {
-        val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            )
+        val app = getApplication<Application>()
+        if (com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(app)) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "تم تفعيل تقسيم الشاشة على مستوى النظام — اختر خيارات المطور في النصف الثاني")
+            }
+            return
         }
-        val ok = runCatching {
-            getApplication<Application>().startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (!ok) {
-            openDeveloperOptions()
-        }
+        openDeveloperOptions()
         _uiState.update {
-            it.copy(
-                statusBannerMessage = if (ok) {
-                    "تم فتح خيارات المطور في شاشة مقسمة — أبقِ نافذة رمز الاقتران مفتوحة"
-                } else {
-                    "تم فتح خيارات المطور — استخدم إشعار الرد السريع لإدخال الرمز"
-                }
-            )
+            it.copy(statusBannerMessage = "تم فتح خيارات المطور — فعّل «مساعد تقسيم الشاشة» من إمكانية الوصول لتقسيم النظام مباشرة أو استخدم الشريط العائم")
         }
+    }
+
+    fun triggerSystemSplitFromApp(): Boolean {
+        val app = getApplication<Application>()
+        return com.example.accessibility.AManagerSplitAccessibilityService.toggleSystemSplitScreenNow(app)
+    }
+
+    fun setGlassmorphismEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setGlassmorphismEnabled(enabled) }
+    }
+
+    fun setGlassBlurIntensity(intensity: Float) {
+        viewModelScope.launch { prefs.setGlassBlurIntensity(intensity) }
+    }
+
+    fun setGlassTintOpacity(opacity: Float) {
+        viewModelScope.launch { prefs.setGlassTintOpacity(opacity) }
+    }
+
+    fun setGlassSpecularEdge(enabled: Boolean) {
+        viewModelScope.launch { prefs.setGlassSpecularEdge(enabled) }
+    }
+
+    fun setLauncherStyle(style: LauncherStyle) {
+        viewModelScope.launch { prefs.setLauncherStyle(style) }
     }
 
     fun launchTwoAppsSplitScreen(pkg1: String, pkg2: String) {

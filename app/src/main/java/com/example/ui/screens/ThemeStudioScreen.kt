@@ -67,7 +67,11 @@ import com.example.data.GeneratedThemeSpec
 import com.example.data.ThemeCatalogEngine
 import com.example.data.ThemeFamily
 import com.example.data.ThemeUserOverrides
+import com.example.launcher.LauncherStyle
+import com.example.ui.components.LauncherStudioSection
 import com.example.ui.localization.appText
+import com.example.ui.theme.GlassmorphismConfig
+import com.example.ui.theme.GlassmorphismControlsCard
 import com.example.ui.theme.LocalTelemetryColors
 import com.example.ui.theme.MonoMetricSmall
 import com.example.ui.theme.fontFamilyForPreset
@@ -77,6 +81,16 @@ import kotlin.random.Random
 @Composable
 fun ThemeStudioScreen(
     themeOverrides: ThemeUserOverrides,
+    glassConfig: GlassmorphismConfig = GlassmorphismConfig(),
+    launcherStyle: LauncherStyle = LauncherStyle.IOS,
+    isDefaultHome: Boolean = false,
+    onSelectLauncherStyle: (LauncherStyle) -> Unit = {},
+    onSetDefaultHome: () -> Unit = {},
+    onPreviewLauncher: () -> Unit = {},
+    onGlassEnabledChange: (Boolean) -> Unit = {},
+    onGlassBlurChange: (Float) -> Unit = {},
+    onGlassTintChange: (Float) -> Unit = {},
+    onGlassSpecularChange: (Boolean) -> Unit = {},
     onApplyTheme: (Int) -> Unit,
     onResetTheme: () -> Unit,
     onSelectFont: (AppFontPreset?) -> Unit,
@@ -133,6 +147,28 @@ fun ThemeStudioScreen(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 1. Real System Home Launcher Picker (5 structurally distinct layouts)
+        item {
+            LauncherStudioSection(
+                activeStyle = launcherStyle,
+                isDefaultHome = isDefaultHome,
+                onSelectStyle = onSelectLauncherStyle,
+                onSetAsDefaultHome = onSetDefaultHome,
+                onPreviewLauncher = onPreviewLauncher
+            )
+        }
+
+        // 2. Customizable Glassmorphism Blur Design Controls
+        item {
+            GlassmorphismControlsCard(
+                config = glassConfig,
+                onEnabledChange = onGlassEnabledChange,
+                onBlurIntensityChange = onGlassBlurChange,
+                onTintOpacityChange = onGlassTintChange,
+                onSpecularEdgeChange = onGlassSpecularChange
+            )
+        }
+
         // Header + Stats
         item {
             Surface(

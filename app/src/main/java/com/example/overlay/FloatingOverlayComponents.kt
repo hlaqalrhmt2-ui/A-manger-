@@ -118,7 +118,9 @@ import com.example.ui.formatBytes
 import com.example.ui.formatClockMhz
 import com.example.ui.formatPercent
 import com.example.ui.localization.appText
+import com.example.ui.theme.LocalGlassmorphismConfig
 import com.example.ui.theme.LocalTelemetryColors
+import com.example.ui.theme.glassSurface
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
 import kotlinx.coroutines.delay
@@ -190,12 +192,21 @@ fun FloatingHudOverlayContent(
     val bgAlpha = graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f)
 
     if (!isExpanded) {
-        // Ultra-Light Zero-Lag Game Pill: zero Canvas/gradient overhead, minimal elevation
+        val glass = LocalGlassmorphismConfig.current
+        // Sleek frosted Glassmorphism Game Pill with optional Android 12+ hardware blur behind window
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha.coerceAtLeast(0.72f)),
-            border = BorderStroke(1.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.72f)),
-            shadowElevation = 2.dp
+            color = if (glass.enabled) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = bgAlpha.coerceAtLeast(0.72f)),
+            border = if (glass.enabled) null else BorderStroke(1.dp, (if (pinned) tc.ramAccent else fpsColor).copy(alpha = 0.72f)),
+            shadowElevation = if (glass.enabled) 6.dp else 2.dp,
+            modifier = if (glass.enabled) {
+                Modifier.glassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    baseColor = MaterialTheme.colorScheme.surface,
+                    config = glass,
+                    accentGlow = if (pinned) tc.ramAccent else fpsColor
+                )
+            } else Modifier
         ) {
             Row(
                 modifier = Modifier
@@ -2268,14 +2279,27 @@ fun FloatingMediaCatcherOverlay(
     onClose: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
+    val glass = LocalGlassmorphismConfig.current
     var expanded by remember { mutableStateOf(false) }
+    val catcherShape = if (expanded) RoundedCornerShape(22.dp) else CircleShape
 
     Surface(
-        shape = if (expanded) RoundedCornerShape(20.dp) else CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = BorderStroke(1.5.dp, tc.ramAccent),
+        shape = catcherShape,
+        color = if (glass.enabled) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = if (glass.enabled) null else BorderStroke(1.5.dp, tc.ramAccent),
         shadowElevation = 12.dp,
         modifier = Modifier
+            .then(
+                if (glass.enabled) {
+                    Modifier.glassSurface(
+                        shape = catcherShape,
+                        baseColor = MaterialTheme.colorScheme.surface,
+                        config = glass,
+                        borderWidth = 1.4.dp,
+                        accentGlow = tc.ramAccent
+                    )
+                } else Modifier
+            )
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
