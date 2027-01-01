@@ -64,11 +64,15 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -146,7 +150,14 @@ fun HomeLauncherScreen(
         }
     }
 
-    val now = remember(batteryPercent) { Date() }
+    var liveClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000L)
+            liveClockMs = System.currentTimeMillis()
+        }
+    }
+    val now = remember(liveClockMs) { Date(liveClockMs) }
     val timeText = remember(now) { SimpleDateFormat("HH:mm", Locale.US).format(now) }
     val dateText = remember(now) { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now) }
 
@@ -618,14 +629,21 @@ fun HomeLauncherScreen(
                     }
 
                     Column {
+                        var localBlur by remember(glassConfig.blurIntensity) {
+                            mutableFloatStateOf(glassConfig.blurIntensity)
+                        }
                         Text(
-                            appText("شدة تمويه الزجاج: ${glassConfig.blurPercent()}%", "Glass Blur: ${glassConfig.blurPercent()}%"),
+                            appText(
+                                "شدة تمويه الزجاج: ${(localBlur.coerceIn(0f, 1f) * 100f).toInt()}%",
+                                "Glass Blur: ${(localBlur.coerceIn(0f, 1f) * 100f).toInt()}%"
+                            ),
                             color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.labelMedium
                         )
                         Slider(
-                            value = glassConfig.blurIntensity,
-                            onValueChange = onBlurIntensityChange,
+                            value = localBlur,
+                            onValueChange = { localBlur = it },
+                            onValueChangeFinished = { onBlurIntensityChange(localBlur) },
                             valueRange = 0f..1f
                         )
                     }
@@ -820,9 +838,9 @@ private fun LauncherAppTile(
 ) {
     val context = LocalContext.current
     val bitmap = remember(app.packageName) {
-        runCatching {
+        LauncherIconCache.get(app.packageName) ?: runCatching {
             val d = context.packageManager.getApplicationIcon(app.packageName)
-            drawableToBitmap(d, 128)
+            drawableToBitmap(d, 128).also { LauncherIconCache.put(app.packageName, it) }
         }.getOrNull()
     }
     val shape = launcherIconShapeFor(style.iconShape)
@@ -951,6 +969,14 @@ private fun ControlCenterTile(
                 Text(subtitle, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         }
+    }
+}
+
+private object LauncherIconCache {
+    private val cache = android.util.LruCache<String, Bitmap>(160)
+    fun get(packageName: String): Bitmap? = cache.get(packageName)
+    fun put(packageName: String, bitmap: Bitmap) {
+        cache.put(packageName, bitmap)
     }
 }
 

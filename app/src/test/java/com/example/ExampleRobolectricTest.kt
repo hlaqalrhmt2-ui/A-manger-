@@ -799,9 +799,11 @@ class ExampleRobolectricTest {
             detectedPairPort = 39213,
             detectedConnectPort = 37021
         )
-        assertTrue(termux.primaryCommand.contains("android-tools"))
+        assertEquals(3, termux.steps.size)
+        assertTrue(termux.steps[0].command.contains("android-tools"))
         assertTrue(termux.primaryCommand.contains("adb pair 127.0.0.1:39213"))
-        assertTrue(termux.primaryCommand.contains("adb tcpip 5555"))
+        assertTrue(termux.steps[2].command.contains("adb tcpip 5555"))
+        assertEquals("com.termux", termux.targetAppPackage)
 
         val ladb = com.example.data.ExternalAdbBridgeHelper.buildGuide(
             type = com.example.data.ExternalAdbBridgeType.LADB,
@@ -810,8 +812,11 @@ class ExampleRobolectricTest {
             detectedPairPort = null,
             detectedConnectPort = null
         )
-        assertTrue(ladb.primaryCommand.contains("adb tcpip 5555"))
+        // LADB runs inside adb shell directly — commands must NOT start with "adb "
+        assertFalse(ladb.primaryCommand.startsWith("adb "))
         assertTrue(ladb.freeformGrantCommand.contains("enable_freeform_support 1"))
+        assertTrue(ladb.freeformGrantCommand.contains("ACCESS_RESTRICTED_SETTINGS allow"))
+        assertEquals("com.draco.ladb", ladb.targetAppPackage)
 
         val pc = com.example.data.ExternalAdbBridgeHelper.buildGuide(
             type = com.example.data.ExternalAdbBridgeType.PC_USB,
@@ -822,6 +827,7 @@ class ExampleRobolectricTest {
         )
         assertTrue(pc.primaryCommand.contains("force_resizable_activities 1"))
         assertTrue(pc.primaryCommand.contains("SYSTEM_ALERT_WINDOW allow"))
+        assertTrue(com.example.data.AppFontPreset.entries.size >= 11)
     }
 
     @Test

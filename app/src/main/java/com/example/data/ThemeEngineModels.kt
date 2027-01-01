@@ -18,7 +18,13 @@ import kotlin.math.abs
 
 enum class AppFontPreset(val labelAr: String, val labelEn: String) {
     CAIRO("Cairo عصري", "Cairo Modern"),
+    TAJAWAL("Tajawal أنيق", "Tajawal Clean"),
+    ALMARAI("Almarai واضح", "Almarai Sharp"),
+    READEX_PRO("Readex Pro حديث", "Readex Pro Modern"),
+    IBM_PLEX_ARABIC("IBM Plex عربي", "IBM Plex Arabic"),
     PLUS_JAKARTA("Jakarta (نمط iOS)", "Jakarta (iOS Clean)"),
+    DM_SANS("DM Sans ناعم", "DM Sans Soft"),
+    SPACE_GROTESK("Space Grotesk هندسي", "Space Grotesk"),
     OUTFIT("Outfit مستدير", "Outfit Rounded"),
     PLAYFAIR("Playfair فاخر", "Playfair Editorial"),
     JETBRAINS_MONO("JetBrains تقني", "JetBrains Tech")

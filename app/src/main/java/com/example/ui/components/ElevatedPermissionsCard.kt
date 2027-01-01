@@ -389,6 +389,71 @@ fun ElevatedPermissionsCard(
 
             HorizontalDivider(color = tc.cardBorder)
 
+            // Android 13-16 Restricted Settings Unblocker (solves "إعداد محظور")
+            if (!status.isUsageWatcherEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tc.batteryAccent.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, tc.batteryAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restricted_settings_unblocker_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LockOpen,
+                                contentDescription = null,
+                                tint = tc.batteryAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = appText(
+                                    "حل رسالة «إعداد محظور» (Restricted Setting)",
+                                    "Fix 'Restricted Setting' Block (Android 13–16)"
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tc.batteryAccent
+                            )
+                        }
+                        Text(
+                            text = appText(
+                                "إذا ظهر لك «تم حظر الوصول» عند تفعيل إذن: 1) اضغط «فتح معلومات التطبيق» بالأسفل. 2) اضغط قائمة (⋮) بأعلى اليسار. 3) اختر «السماح بالإعدادات المحظورة» ثم عد لتفعيل الإذن.",
+                                "If Android blocks an access toggle: 1) Tap 'Open App Info' below. 2) Tap the ⋮ menu at top corner. 3) Select 'Allow restricted settings', then return and grant access."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenRestrictedAppInfo,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = tc.batteryAccent.copy(alpha = 0.22f),
+                                contentColor = tc.batteryAccent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_restricted_app_info_button")
+                        ) {
+                            Icon(Icons.Rounded.SettingsApplications, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = appText("فتح معلومات التطبيق لفك الحظر", "Open App Info to Allow Restricted Settings"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
             // 2. Usage Stats Smart Watcher + Android 13+ Restricted Settings Fix
             PrivilegeRowItem(
                 icon = Icons.Rounded.DataUsage,
@@ -996,22 +1061,117 @@ private fun BuiltInWirelessAdbDialog(
                             }
                             val copiedText = appText("تم نسخ الأمر!", "Command copied!")
                             val freeformCopiedText = appText("تم نسخ أمر النوافذ الحرة!", "Freeform command copied!")
+                            if (guide.steps.isNotEmpty()) {
+                                guide.steps.forEachIndexed { stepIdx, step ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, tc.cardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = appText(step.titleAr, step.titleEn),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = tc.cpuAccent,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_step_$stepIdx", step.command))
+                                                        copiedFeedback = copiedText
+                                                    },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(appText("نسخ", "Copy"))
+                                                }
+                                            }
+                                            Text(
+                                                text = step.command,
+                                                style = MonoMetricSmall,
+                                                color = tc.ramAccent
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = guide.primaryCommand,
+                                        style = MonoMetricSmall,
+                                        color = tc.ramAccent,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                            if (copiedFeedback != null) {
+                                Text(
+                                    text = copiedFeedback.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tc.ramAccent
+                                )
+                            }
+                            val targetPkg = guide.targetAppPackage
+                            val hasCompanionApp = remember(targetPkg) {
+                                targetPkg != null && runCatching {
+                                    context.packageManager.getLaunchIntentForPackage(targetPkg) != null
+                                }.getOrDefault(false)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_bridge", guide.primaryCommand))
-                                        copiedFeedback = copiedText
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("adb_copy_bridge_cmd_button")
-                                ) {
-                                    Text(copiedFeedback ?: appText("نسخ الأمر", "Copy Command"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (targetPkg != null && hasCompanionApp) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val launch = context.packageManager.getLaunchIntentForPackage(targetPkg)
+                                                if (launch != null) {
+                                                    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    context.startActivity(launch)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("adb_launch_companion_button")
+                                    ) {
+                                        Text(
+                                            text = if (targetPkg == "com.termux") appText("فتح Termux", "Open Termux") else appText("فتح LADB", "Open LADB"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb_bridge", guide.primaryCommand))
+                                            copiedFeedback = copiedText
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("adb_copy_bridge_cmd_button")
+                                    ) {
+                                        Text(appText("نسخ الأمر", "Copy Command"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                                 Button(
                                     onClick = { onPairAndConnect("", 5555) },

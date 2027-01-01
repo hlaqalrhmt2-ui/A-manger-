@@ -129,14 +129,14 @@ class AdbProtocolClient(private val keyPair: KeyPair) {
                         didStlsUpgrade = true
                         // Echo STLS frame to confirm StartTLS upgrade before wrapping socket in mutual TLS
                         writePacket(os, CMD_STLS, STLS_VERSION, 0, ByteArray(0))
-                        val tlsSocket = wrapSocketWithMutualTls(socket, host, port, timeoutMs)
+                        val tlsSocket = wrapSocketWithMutualTls(socket, host, port, timeoutMs.coerceAtLeast(5000))
                         socket = tlsSocket
                         activeSocket = tlsSocket
                         dis = DataInputStream(tlsSocket.getInputStream())
                         os = tlsSocket.getOutputStream()
                         input = dis
                         output = os
-                        // Android 11+ adbd expects either CNXN continuation or directly replies CNXN after TLS handshake
+                        // Android 11-16 adbd sends CNXN over the mutual TLS stream after TLS handshake completes
                         socket.soTimeout = 10_000
                     }
                     CMD_CNXN -> {

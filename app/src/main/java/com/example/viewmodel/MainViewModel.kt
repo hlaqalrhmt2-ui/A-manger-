@@ -2705,10 +2705,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun triggerSystemSplitFromApp(): Boolean {
-        val app = getApplication<Application>()
-        return engine.triggerSystemSplitOrFreeform(null, isHostInMultiWindow = false) !=
-            SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE && app != null
+    fun triggerSystemSplitFromApp(targetPackageName: String? = null): Boolean {
+        val outcome = engine.triggerSystemSplitOrFreeform(targetPackageName, isHostInMultiWindow = false)
+        return outcome != SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE
+    }
+
+    fun launchAppAsOsFreeform(packageName: String): Boolean {
+        val result = engine.launchMiniAppFromOverlay(packageName)
+        return if (result == SystemTelemetryEngine.MiniLaunchOutcome.LAUNCHED_SYSTEM_FREEFORM) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "تم فتح التطبيق كنافذة أندرويد حرة منبثقة!")
+            }
+            true
+        } else {
+            _uiState.update {
+                it.copy(statusBannerMessage = "فعّل «تفعيل النوافذ الحرة» في خيارات المطور أو اربط المحرك اللاسلكي لفتح النوافذ الحرة")
+            }
+            false
+        }
     }
 
     fun setGlassmorphismEnabled(enabled: Boolean) {

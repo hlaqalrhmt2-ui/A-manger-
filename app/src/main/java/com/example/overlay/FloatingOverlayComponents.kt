@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -1499,20 +1500,23 @@ fun FloatingAdbQuickPairOverlay(
     adbState: BuiltInAdbState,
     onDragDelta: (Float, Float) -> Unit,
     onReadClipboard: () -> String?,
+    onRescan: () -> Unit = {},
+    onOpenDevOptions: () -> Unit = {},
     onSubmitPair: (String, Int?) -> Unit,
     onClose: () -> Unit
 ) {
     val tc = LocalTelemetryColors.current
     var pinCode by remember { mutableStateOf(adbState.autoDetectedCode) }
     var portText by remember { mutableStateOf((adbState.autoDetectedPort ?: adbState.pairingPort)?.toString().orEmpty()) }
+    var userEditedPort by remember { mutableStateOf(false) }
     var activeField by remember { mutableIntStateOf(0) } // 0 = PIN, 1 = Port
 
     LaunchedEffect(adbState.autoDetectedCode, adbState.autoDetectedPort, adbState.pairingPort) {
-        if (adbState.autoDetectedCode.length == 6) {
+        if (adbState.autoDetectedCode.length == 6 && pinCode != adbState.autoDetectedCode) {
             pinCode = adbState.autoDetectedCode
         }
-        val detectedPort = adbState.autoDetectedPort ?: adbState.pairingPort
-        if (detectedPort != null && portText.isBlank()) {
+        val detectedPort = adbState.pairingPort ?: adbState.autoDetectedPort
+        if (detectedPort != null && (!userEditedPort || portText.isBlank())) {
             portText = detectedPort.toString()
         }
     }
@@ -1523,7 +1527,7 @@ fun FloatingAdbQuickPairOverlay(
         border = BorderStroke(1.5.dp, tc.ramAccent.copy(alpha = 0.85f)),
         shadowElevation = 18.dp,
         modifier = Modifier
-            .widthIn(min = 286.dp, max = 330.dp)
+            .widthIn(min = 296.dp, max = 340.dp)
             .testTag("floating_adb_quick_pair_bar")
     ) {
         Column(
@@ -1560,19 +1564,33 @@ fun FloatingAdbQuickPairOverlay(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        val livePort = adbState.pairingPort?.let { "mDNS :$it" } ?: appText("فحص المنفذ...", "Scanning port...")
+                        val livePort = when {
+                            adbState.isConnected -> appText("متصل ✓", "Connected ✓")
+                            adbState.pairingPort != null -> "mDNS :${adbState.pairingPort}"
+                            adbState.connectPort != null -> "TLS :${adbState.connectPort}"
+                            else -> appText("فحص المنفذ...", "Scanning port...")
+                        }
                         Text(
                             text = livePort,
                             style = MonoMetricSmall,
-                            color = if (adbState.pairingPort != null) tc.ramAccent else tc.batteryAccent,
+                            color = if (adbState.isConnected || adbState.pairingPort != null) tc.ramAccent else tc.batteryAccent,
                             maxLines = 1
                         )
                     }
                 }
-                IconButton(onClick = onClose, modifier = Modifier.testTag("floating_adb_close_button")) {
-                    Icon(Icons.Rounded.Close, contentDescription = appText("إغلاق", "Close"), tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onRescan, modifier = Modifier.testTag("floating_adb_rescan_button")) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = appText("إعادة فحص المنافذ", "Rescan ports"), tint = tc.cpuAccent, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onOpenDevOptions, modifier = Modifier.testTag("floating_adb_dev_button")) {
+                        Icon(Icons.Rounded.DeveloperMode, contentDescription = appText("خيارات المطور", "Developer Options"), tint = tc.batteryAccent, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.testTag("floating_adb_close_button")) {
+                        Icon(Icons.Rounded.Close, contentDescription = appText("إغلاق", "Close"), tint = tc.dangerAccent, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 
@@ -1622,9 +1640,23 @@ fun FloatingAdbQuickPairOverlay(
                 }
             }
 
-            // Built-in Compact Keypad (0..9 + Backspace + Paste) — works cleanly without IME stealing focus
+            // Built-in Compact Keypad (0..9 + Backspace + Smart Paste) — works cleanly without IME stealing focus
             val digitsRow1 = listOf("1", "2", "3", "4", "5", "6")
             val digitsRow2 = listOf("7", "8", "9", "0")
+            val onDigitTap: (String) -> Unit = { d ->
+                if (activeField == 0) {
+                    if (pinCode.length < 6) {
+                        val next = pinCode + d
+                        pinCode = next
+                        if (next.length == 6) activeField = 1
+                    }
+                } else {
+                    if (portText.length < 5) {
+                        userEditedPort = true
+                        portText += d
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1632,10 +1664,7 @@ fun FloatingAdbQuickPairOverlay(
                 ) {
                     digitsRow1.forEach { d ->
                         Surface(
-                            onClick = {
-                                if (activeField == 0 && pinCode.length < 6) pinCode += d
-                                else if (activeField == 1 && portText.length < 5) portText += d
-                            },
+                            onClick = { onDigitTap(d) },
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier
@@ -1657,10 +1686,7 @@ fun FloatingAdbQuickPairOverlay(
                 ) {
                     digitsRow2.forEach { d ->
                         Surface(
-                            onClick = {
-                                if (activeField == 0 && pinCode.length < 6) pinCode += d
-                                else if (activeField == 1 && portText.length < 5) portText += d
-                            },
+                            onClick = { onDigitTap(d) },
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier
@@ -1678,7 +1704,10 @@ fun FloatingAdbQuickPairOverlay(
                     Surface(
                         onClick = {
                             if (activeField == 0 && pinCode.isNotEmpty()) pinCode = pinCode.dropLast(1)
-                            else if (activeField == 1 && portText.isNotEmpty()) portText = portText.dropLast(1)
+                            else if (activeField == 1 && portText.isNotEmpty()) {
+                                portText = portText.dropLast(1)
+                                if (portText.isEmpty()) userEditedPort = false
+                            }
                         },
                         shape = RoundedCornerShape(8.dp),
                         color = tc.dangerAccent.copy(alpha = 0.16f),
@@ -1696,11 +1725,12 @@ fun FloatingAdbQuickPairOverlay(
                     Surface(
                         onClick = {
                             val clip = onReadClipboard().orEmpty()
-                            val codeMatch = Regex("\\b(\\d{6})\\b").find(clip)?.groupValues?.getOrNull(1)
-                            val portMatch = Regex(""":(\d{4,5})\b""").find(clip)?.groupValues?.getOrNull(1)
-                                ?: Regex("""\b(\d{5})\b""").find(clip)?.groupValues?.getOrNull(1)
-                            if (codeMatch != null) pinCode = codeMatch
-                            if (portMatch != null) portText = portMatch
+                            val (parsedCode, parsedPort) = com.example.data.BuiltInAdbEngine.extractPairingInfoFromText(clip)
+                            if (parsedCode.length == 6) pinCode = parsedCode
+                            if (parsedPort != null) {
+                                portText = parsedPort.toString()
+                                userEditedPort = true
+                            }
                         },
                         shape = RoundedCornerShape(8.dp),
                         color = tc.cpuAccent.copy(alpha = 0.16f),
@@ -1712,7 +1742,7 @@ fun FloatingAdbQuickPairOverlay(
                             modifier = Modifier.padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.ContentPasteGo, contentDescription = appText("لصق", "Paste"), tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.ContentPasteGo, contentDescription = appText("لصق ذكي", "Smart Paste"), tint = tc.cpuAccent, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1729,7 +1759,7 @@ fun FloatingAdbQuickPairOverlay(
             }
 
             Surface(
-                onClick = { onSubmitPair(pinCode, portText.toIntOrNull()) },
+                onClick = { onSubmitPair(pinCode, portText.toIntOrNull() ?: adbState.pairingPort) },
                 shape = RoundedCornerShape(12.dp),
                 color = tc.ramAccent,
                 modifier = Modifier

@@ -44,7 +44,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -403,16 +405,25 @@ fun ThermalMonitorCard(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    var localCpuThreshold by remember(thermalConfig.cpuThresholdC) {
+                        mutableFloatStateOf(thermalConfig.cpuThresholdC.toFloat())
+                    }
+                    var localBatteryThreshold by remember(thermalConfig.batteryThresholdC) {
+                        mutableFloatStateOf(thermalConfig.batteryThresholdC.toFloat())
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("تنبيه حرارة المعالج", style = MaterialTheme.typography.bodySmall)
-                        Text("${thermalConfig.cpuThresholdC}°C", style = MonoMetricSmall, color = tc.cpuAccent)
+                        Text("${localCpuThreshold.roundToInt()}°C", style = MonoMetricSmall, color = tc.cpuAccent)
                     }
                     Slider(
-                        value = thermalConfig.cpuThresholdC.toFloat(),
-                        onValueChange = { onChangeThresholds(it.roundToInt(), thermalConfig.batteryThresholdC) },
+                        value = localCpuThreshold,
+                        onValueChange = { localCpuThreshold = it },
+                        onValueChangeFinished = {
+                            onChangeThresholds(localCpuThreshold.roundToInt(), localBatteryThreshold.roundToInt())
+                        },
                         valueRange = 50f..80f,
                         colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
                         modifier = Modifier.testTag("thermal_cpu_slider")
@@ -423,11 +434,14 @@ fun ThermalMonitorCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("تنبيه حرارة البطارية", style = MaterialTheme.typography.bodySmall)
-                        Text("${thermalConfig.batteryThresholdC}°C", style = MonoMetricSmall, color = tc.batteryAccent)
+                        Text("${localBatteryThreshold.roundToInt()}°C", style = MonoMetricSmall, color = tc.batteryAccent)
                     }
                     Slider(
-                        value = thermalConfig.batteryThresholdC.toFloat(),
-                        onValueChange = { onChangeThresholds(thermalConfig.cpuThresholdC, it.roundToInt()) },
+                        value = localBatteryThreshold,
+                        onValueChange = { localBatteryThreshold = it },
+                        onValueChangeFinished = {
+                            onChangeThresholds(localCpuThreshold.roundToInt(), localBatteryThreshold.roundToInt())
+                        },
                         valueRange = 37f..48f,
                         colors = SliderDefaults.colors(thumbColor = tc.batteryAccent, activeTrackColor = tc.batteryAccent),
                         modifier = Modifier.testTag("thermal_battery_slider")

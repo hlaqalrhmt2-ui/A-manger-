@@ -1063,9 +1063,12 @@ class FloatingGameHudService : Service() {
 
     // region 5. Floating Quick-Pair ADB Bar (stays above Developer Options)
     private fun ensureAdbQuickPairAttached() {
-        engine.builtInAdb.startDiscovery()
         engine.builtInAdb.startAutoClipboardMonitor()
-        if (adbQuickPairView != null) return
+        if (adbQuickPairView != null) {
+            engine.builtInAdb.forceRescanDiscovery()
+            return
+        }
+        engine.builtInAdb.acquireDiscovery()
         val owner = OverlayLifecycleOwner().also { it.onCreate() }
         adbQuickPairLifecycleOwner = owner
 
@@ -1107,6 +1110,16 @@ class FloatingGameHudService : Service() {
                                 }
                             },
                             onReadClipboard = { readClipboardText() },
+                            onRescan = { engine.builtInAdb.forceRescanDiscovery() },
+                            onOpenDevOptions = {
+                                runCatching {
+                                    startActivity(
+                                        Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
                             onSubmitPair = { pin, port ->
                                 serviceScope.launch {
                                     val result = engine.builtInAdb.attemptPairAndConnect(
@@ -1134,11 +1147,15 @@ class FloatingGameHudService : Service() {
     }
 
     private fun detachAdbQuickPair() {
+        val hadView = adbQuickPairView != null
         adbQuickPairView?.let { v -> runCatching { windowManager.removeView(v) } }
         adbQuickPairView = null
         adbQuickPairLifecycleOwner?.onDestroy()
         adbQuickPairLifecycleOwner = null
         adbQuickPairLayoutParams = null
+        if (hadView) {
+            engine.builtInAdb.releaseDiscovery()
+        }
     }
 
     private fun ensureMediaCatcherAttached() {
@@ -1270,12 +1287,11 @@ class FloatingGameHudService : Service() {
                 showTransientNote("تم فتح التطبيق كنافذة حرة منبثقة صغيرة")
             }
             SystemTelemetryEngine.SplitLaunchOutcome.NEEDS_FREEFORM_OR_DUAL_PANE -> {
-                val openSplitHub = Intent(this, MainActivity::class.java).apply {
-                    putExtra("open_tab", "SPLIT_SCREEN")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                runCatching { startActivity(openSplitHub) }
-                showTransientNote("تم فتح تقسيم الشاشة المزدوج — أو فعّل النوافذ الحرة من خيارات المطور")
+                runCatching { startActivity(devIntent) }
+                showTransientNote("فعّل «تفعيل النوافذ الحرة» و«فرض تغيير الحجم» بأسفل خيارات المطور لتقسيم النظام")
             }
         }
     }

@@ -92,7 +92,7 @@ import com.example.ui.screens.BatteryMonitorScreen
 import com.example.ui.screens.CleanerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DownloadsScreen
-import com.example.ui.screens.DualPaneSplitScreen
+import com.example.ui.screens.OsMultiWindowHubScreen
 import com.example.ui.screens.FirstTimeSetupWizardScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.PerformanceScreen
@@ -793,27 +793,21 @@ private fun SystemPulseAppShell(
                             onExportWallpaper = { viewModel.exportThemeWallpaper(it) }
                         )
 
-                        MainTab.SPLIT_SCREEN -> DualPaneSplitScreen(
-                            telemetry = uiState.telemetry,
+                        MainTab.SPLIT_SCREEN -> OsMultiWindowHubScreen(
                             apps = uiState.apps,
-                            downloads = downloadTasks,
-                            rootReadiness = uiState.rootReadiness,
-                            onSmartBoost = { viewModel.runSmartBoost(clearCache = true) },
-                            onStartClipboardDownload = { url ->
-                                viewModel.startMultiDownload(url, 32, null, "", null)
-                            },
-                            onApplyThemeId = { viewModel.applyThemeId(it) },
-                            onLaunchApp = { viewModel.launchInstalledApp(it) },
-                            onForceEnableOsSplit = {
-                                if (!viewModel.triggerSystemSplitFromApp()) {
+                            isShellPrivileged = uiState.privilegeStatus.isAdbEngineConnected || uiState.privilegeStatus.isRootGranted,
+                            onEnableFreeformFlags = { viewModel.forceEnableSplitScreenAndFreeform() },
+                            onLaunchFreeformApp = { pkg ->
+                                if (!viewModel.launchAppAsOsFreeform(pkg)) {
                                     onShowSplitDisclosure()
                                 }
                             },
-                            onLaunchOsDevSplit = {
-                                if (!viewModel.triggerSystemSplitFromApp()) {
+                            onLaunchSplitAdjacent = { pkg ->
+                                if (!viewModel.triggerSystemSplitFromApp(pkg)) {
                                     onShowSplitDisclosure()
                                 }
-                            }
+                            },
+                            onOpenFloatingOverlay = { viewModel.setFpsOverlayEnabled(true) }
                         )
 
                         MainTab.TOOLS -> ToolsScreen(

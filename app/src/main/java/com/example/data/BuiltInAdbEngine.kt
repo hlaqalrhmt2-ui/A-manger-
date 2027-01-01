@@ -232,8 +232,33 @@ class BuiltInAdbEngine(private val context: Context) {
         runCatching { nm.notify(ADB_HELPER_NOTIF_ID, notif) }
     }
 
+    fun acquireDiscovery() {
+        val count = activeDiscoveryConsumers.incrementAndGet()
+        syncFromClipboard()
+        if (count == 1 || !sharedState.value.isDiscovering) {
+            startDiscoveryInternal()
+        }
+    }
+
+    fun releaseDiscovery() {
+        val count = activeDiscoveryConsumers.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (count == 0) {
+            stopDiscoveryInternal()
+        }
+    }
+
     fun startDiscovery() {
         syncFromClipboard()
+        startDiscoveryInternal()
+    }
+
+    fun forceRescanDiscovery() {
+        syncFromClipboard()
+        stopDiscoveryInternal()
+        startDiscoveryInternal()
+    }
+
+    private fun startDiscoveryInternal() {
         val mgr = nsdManager ?: run {
             sharedState.update {
                 it.copy(
@@ -244,7 +269,7 @@ class BuiltInAdbEngine(private val context: Context) {
             }
             return
         }
-        stopDiscovery()
+        stopDiscoveryInternal()
         sharedState.update {
             it.copy(
                 isDiscovering = true,
@@ -267,6 +292,11 @@ class BuiltInAdbEngine(private val context: Context) {
     }
 
     fun stopDiscovery() {
+        if (activeDiscoveryConsumers.get() > 0) return
+        stopDiscoveryInternal()
+    }
+
+    private fun stopDiscoveryInternal() {
         val mgr = nsdManager ?: return
         pairingDiscoveryListener?.let { listener ->
             runCatching { mgr.stopServiceDiscovery(listener) }
@@ -402,6 +432,7 @@ class BuiltInAdbEngine(private val context: Context) {
         }
 
         // 1. Perform genuine Android 11+ Wireless Pairing (TLS 1.3 + SPAKE2+ AES-128-GCM PeerInfo) first if PIN & Port are available
+        // CRITICAL: Never pre-probe the pairing port with an empty TCP socket; Android 11-16 adbd resets/closes the ephemeral pairing server on aborted connects!
         var pairAttemptResult: AdbPairingClient.PairingResult? = null
         val kp = getOrCreateRsaKeyPair()
         val connectPortAlreadyActive = cur.connectPort != null
@@ -414,24 +445,25 @@ class BuiltInAdbEngine(private val context: Context) {
             ).distinct()
             val pairingClient = AdbPairingClient(kp)
             for (pHost in pairHostCandidates) {
-                if (!probeTcpPort(pHost, resolvedPairPort, timeoutMs = 450)) continue
-                val res = pairingClient.pairWithDevice(pHost, resolvedPairPort, cleanCode, timeoutMs = 5500)
+                val res = pairingClient.pairWithDevice(pHost, resolvedPairPort, cleanCode, timeoutMs = 7000)
                 pairAttemptResult = res
                 if (res.success) {
-                    // Brief pause so adbd updates authorized keys before _adb-tls-connect handshake
-                    kotlinx.coroutines.delay(350L)
+                    // Brief pause so adbd persists authorized keys before _adb-tls-connect handshake
+                    kotlinx.coroutines.delay(500L)
                     break
                 }
             }
         }
 
         // 2. Authenticate ADB shell connection against discovered TLS connect port or local TCP 5555
+        // Connect directly without a throwaway probeTcpPort socket to avoid resetting OEM adbd listeners.
         var authenticatedEndpoint: String? = null
         var authDetail = ""
+        val latestState = sharedState.value
         val candidateEndpoints = buildList {
-            if (cur.connectPort != null) {
-                add(Triple(cur.connectHost ?: "127.0.0.1", cur.connectPort, true))
-                add(Triple("127.0.0.1", cur.connectPort, true))
+            if (latestState.connectPort != null) {
+                add(Triple(latestState.connectHost ?: "127.0.0.1", latestState.connectPort, true))
+                add(Triple("127.0.0.1", latestState.connectPort, true))
             }
             add(Triple("127.0.0.1", 5555, false))
             if (targetHost != "127.0.0.1") {
@@ -439,18 +471,17 @@ class BuiltInAdbEngine(private val context: Context) {
             }
             // Only test pairPort as connect fallback if it differs from pairing port and was NOT just paired
             if (resolvedPairPort != null && resolvedPairPort in 1024..65535 && pairAttemptResult == null && !connectPortAlreadyActive) {
-                add(Triple(cur.pairingHost ?: "127.0.0.1", resolvedPairPort, true))
+                add(Triple(latestState.pairingHost ?: "127.0.0.1", resolvedPairPort, true))
                 add(Triple("127.0.0.1", resolvedPairPort, true))
             }
         }.distinct()
 
         if (client != null) {
             for ((host, port, useTls) in candidateEndpoints) {
-                if (!probeTcpPort(host, port, timeoutMs = 450)) continue
-                val (ok, detail) = client.connectAndAuthenticate(host, port, useTls = useTls, timeoutMs = 2800)
+                val (ok, detail) = client.connectAndAuthenticate(host, port, useTls = useTls, timeoutMs = 3200)
                 authDetail = detail
                 if (ok) {
-                    val (shellOk, idOut) = client.execShell("id", timeoutMs = 2000L)
+                    val (shellOk, idOut) = client.execShell("id", timeoutMs = 2500L)
                     if (shellOk && (idOut.contains("uid=2000") || idOut.contains("uid=0"))) {
                         authenticatedEndpoint = "$host:$port"
                         break
@@ -667,6 +698,7 @@ class BuiltInAdbEngine(private val context: Context) {
         private const val ADB_HELPER_NOTIF_ID = 4108
 
         private val sharedState = MutableStateFlow(BuiltInAdbState())
+        private val activeDiscoveryConsumers = java.util.concurrent.atomic.AtomicInteger(0)
 
         @Volatile
         private var sharedClient: AdbProtocolClient? = null

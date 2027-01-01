@@ -279,7 +279,7 @@ class DeepStorageCleaner(
         if (!privilegeBridge.isShellPrivileged()) return emptyList()
         val items = mutableListOf<JunkScanItem>()
         val cmd = """
-            for d in /sdcard/DCIM/.thumbnails /sdcard/Pictures/.thumbnails; do
+            for d in /sdcard/DCIM/.thumbnails /sdcard/Pictures/.thumbnails /sdcard/Movies/.thumbnails; do
                 if [ -d "${'$'}d" ]; then
                     kb=$(du -sk "${'$'}d" 2>/dev/null | cut -f1)
                     if [ -n "${'$'}kb" ] && [ "${'$'}kb" -gt 64 ] 2>/dev/null; then
@@ -287,15 +287,15 @@ class DeepStorageCleaner(
                     fi
                 fi
             done
-            for c in /sdcard/Android/data/*/cache; do
+            for c in /sdcard/Android/data/*/cache /sdcard/Android/data/*/code_cache; do
                 if [ -d "${'$'}c" ]; then
                     kb=$(du -sk "${'$'}c" 2>/dev/null | cut -f1)
                     if [ -n "${'$'}kb" ] && [ "${'$'}kb" -gt 256 ] 2>/dev/null; then
                         echo "ACACHE|${'$'}c|${'$'}kb"
                     fi
                 fi
-            done | sort -t'|' -k3 -nr | head -n 20
-            for f in /sdcard/Download/*.tmp /sdcard/Download/*.log /sdcard/Download/*.bak /sdcard/Download/*.crdownload; do
+            done | sort -t'|' -k3 -nr | head -n 30
+            for f in /sdcard/Download/*.tmp /sdcard/Download/*.temp /sdcard/Download/*.log /sdcard/Download/*.bak /sdcard/Download/*.crdownload /sdcard/Download/*.part /sdcard/Download/*.exo; do
                 if [ -f "${'$'}f" ]; then
                     sz=$(wc -c < "${'$'}f" 2>/dev/null || echo 0)
                     echo "TEMP|${'$'}f|${'$'}sz"

@@ -30,6 +30,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -307,6 +311,8 @@ fun GlassmorphismControlsCard(
         }
 
         if (config.enabled) {
+            var localBlur by remember(config.blurIntensity) { mutableFloatStateOf(config.blurIntensity) }
+            var localTint by remember(config.tintOpacity) { mutableFloatStateOf(config.tintOpacity) }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -322,14 +328,15 @@ fun GlassmorphismControlsCard(
                         )
                     }
                     Text(
-                        "${config.blurPercent()}% (${config.toBlurRadiusPx()}px)",
+                        "${(localBlur.coerceIn(0f, 1f) * 100f).roundToInt()}% (${(localBlur.coerceIn(0f, 1f) * 72f).roundToInt()}px)",
                         style = MonoMetricSmall,
                         color = cs.primary
                     )
                 }
                 Slider(
-                    value = config.blurIntensity,
-                    onValueChange = onBlurIntensityChange,
+                    value = localBlur,
+                    onValueChange = { localBlur = it },
+                    onValueChangeFinished = { onBlurIntensityChange(localBlur) },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(thumbColor = cs.primary, activeTrackColor = cs.primary),
                     modifier = Modifier.testTag("glass_blur_slider")
@@ -351,14 +358,15 @@ fun GlassmorphismControlsCard(
                         )
                     }
                     Text(
-                        "${(config.tintOpacity * 100f).roundToInt()}%",
+                        "${(localTint * 100f).roundToInt()}%",
                         style = MonoMetricSmall,
                         color = cs.secondary
                     )
                 }
                 Slider(
-                    value = config.tintOpacity,
-                    onValueChange = onTintOpacityChange,
+                    value = localTint,
+                    onValueChange = { localTint = it },
+                    onValueChangeFinished = { onTintOpacityChange(localTint) },
                     valueRange = 0.15f..0.92f,
                     colors = SliderDefaults.colors(thumbColor = cs.secondary, activeTrackColor = cs.secondary),
                     modifier = Modifier.testTag("glass_tint_slider")

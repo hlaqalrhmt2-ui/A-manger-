@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import com.example.data.ThemeCatalogEngine
 import com.example.data.ThemeFamily
 import com.example.data.ThemeUserOverrides
 import com.example.launcher.LauncherStyle
+import com.example.ui.components.EmojiFontStudioSection
 import com.example.ui.components.LauncherStudioSection
 import com.example.ui.localization.appText
 import com.example.ui.theme.GlassmorphismConfig
@@ -258,7 +260,7 @@ fun ThemeStudioScreen(
             }
         }
 
-        // Live Mini Phone Preview Card
+        // Live Mini Phone Preview Card (clean real theme preview, no generated wallpaper button)
         item {
             LiveThemePhonePreview(
                 spec = activeSpec,
@@ -267,8 +269,19 @@ fun ThemeStudioScreen(
                 emojiPack = effectiveEmoji,
                 cornerScale = effectiveCorner,
                 glassAlpha = effectiveGlass,
-                onExportWallpaper = { onExportWallpaper(activeSpec) },
+                onApplyRandom = {
+                    val randomId = Random.nextInt(0, ThemeCatalogEngine.TOTAL_THEMES)
+                    onApplyTheme(randomId)
+                },
                 onResetTheme = onResetTheme
+            )
+        }
+
+        // Real 11-Font Engine & Categorized Unicode Emoji Browser
+        item {
+            EmojiFontStudioSection(
+                activeFont = effectiveFont,
+                onSelectFont = { onSelectFont(it) }
             )
         }
 
@@ -452,18 +465,21 @@ fun ThemeStudioScreen(
                             }
                         }
 
+                        var localCorner by remember(effectiveCorner) { mutableFloatStateOf(effectiveCorner) }
+                        var localGlass by remember(effectiveGlass) { mutableFloatStateOf(effectiveGlass) }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = appText(
-                                    "انحناء الزوايا: ${(effectiveCorner * 100).roundToInt()}%",
-                                    "Corner Roundness: ${(effectiveCorner * 100).roundToInt()}%"
+                                    "انحناء الزوايا: ${(localCorner * 100).roundToInt()}%",
+                                    "Corner Roundness: ${(localCorner * 100).roundToInt()}%"
                                 ),
                                 style = MonoMetricSmall,
                                 color = tc.cpuAccent
                             )
                             Slider(
-                                value = effectiveCorner,
-                                onValueChange = onChangeCornerScale,
+                                value = localCorner,
+                                onValueChange = { localCorner = it },
+                                onValueChangeFinished = { onChangeCornerScale(localCorner) },
                                 valueRange = 0.65f..1.45f,
                                 modifier = Modifier.testTag("theme_corner_slider")
                             )
@@ -472,15 +488,16 @@ fun ThemeStudioScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = appText(
-                                    "شفافية الزجاج: ${(effectiveGlass * 100).roundToInt()}%",
-                                    "Glass Opacity: ${(effectiveGlass * 100).roundToInt()}%"
+                                    "شفافية الزجاج: ${(localGlass * 100).roundToInt()}%",
+                                    "Glass Opacity: ${(localGlass * 100).roundToInt()}%"
                                 ),
                                 style = MonoMetricSmall,
                                 color = tc.ramAccent
                             )
                             Slider(
-                                value = effectiveGlass,
-                                onValueChange = onChangeGlassAlpha,
+                                value = localGlass,
+                                onValueChange = { localGlass = it },
+                                onValueChangeFinished = { onChangeGlassAlpha(localGlass) },
                                 valueRange = 0.70f..0.98f,
                                 modifier = Modifier.testTag("theme_glass_slider")
                             )
@@ -638,7 +655,7 @@ private fun LiveThemePhonePreview(
     emojiPack: EmojiStylePack,
     cornerScale: Float,
     glassAlpha: Float,
-    onExportWallpaper: () -> Unit,
+    onApplyRandom: () -> Unit,
     onResetTheme: () -> Unit
 ) {
     val radius = (18f * cornerScale).dp
@@ -746,27 +763,27 @@ private fun LiveThemePhonePreview(
                 }
             }
 
-            // Action Buttons: Save Wallpaper + Reset
+            // Action Buttons: Shuffle Theme + Reset Default (no AI-generated wallpaper export)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onExportWallpaper,
+                    onClick = onApplyRandom,
                     colors = ButtonDefaults.buttonColors(containerColor = spec.primary),
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.2f)
                         .height(48.dp)
-                        .testTag("theme_export_wallpaper_button")
+                        .testTag("theme_shuffle_preview_button")
                 ) {
-                    Icon(Icons.Rounded.Wallpaper, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(appText("حفظ الخلفية بالمعرض", "Save Wallpaper"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(appText("تجربة سمة أخرى", "Try Another Theme"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = onResetTheme,
                     modifier = Modifier
-                        .weight(0.7f)
+                        .weight(0.8f)
                         .height(48.dp)
                         .testTag("theme_reset_default_button")
                 ) {

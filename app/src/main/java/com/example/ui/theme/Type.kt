@@ -37,6 +37,48 @@ val PlayfairDisplayFontFamily = FontFamily(
     Font(R.font.playfair_display, FontWeight.Bold)
 )
 
+val TajawalFontFamily = FontFamily(
+    Font(R.font.tajawal, FontWeight.Normal),
+    Font(R.font.tajawal, FontWeight.Medium),
+    Font(R.font.tajawal, FontWeight.SemiBold),
+    Font(R.font.tajawal, FontWeight.Bold)
+)
+
+val AlmaraiFontFamily = FontFamily(
+    Font(R.font.almarai, FontWeight.Normal),
+    Font(R.font.almarai, FontWeight.Medium),
+    Font(R.font.almarai, FontWeight.SemiBold),
+    Font(R.font.almarai, FontWeight.Bold)
+)
+
+val ReadexProFontFamily = FontFamily(
+    Font(R.font.readex_pro, FontWeight.Normal),
+    Font(R.font.readex_pro, FontWeight.Medium),
+    Font(R.font.readex_pro, FontWeight.SemiBold),
+    Font(R.font.readex_pro, FontWeight.Bold)
+)
+
+val IbmPlexArabicFontFamily = FontFamily(
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold)
+)
+
+val SpaceGroteskFontFamily = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.Normal),
+    Font(R.font.space_grotesk, FontWeight.Medium),
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold)
+)
+
+val DmSansFontFamily = FontFamily(
+    Font(R.font.dm_sans, FontWeight.Normal),
+    Font(R.font.dm_sans, FontWeight.Medium),
+    Font(R.font.dm_sans, FontWeight.SemiBold),
+    Font(R.font.dm_sans, FontWeight.Bold)
+)
+
 val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium),
@@ -45,7 +87,13 @@ val JetBrainsMonoFamily = FontFamily(
 
 fun fontFamilyForPreset(preset: AppFontPreset): FontFamily = when (preset) {
     AppFontPreset.CAIRO -> CairoFontFamily
+    AppFontPreset.TAJAWAL -> TajawalFontFamily
+    AppFontPreset.ALMARAI -> AlmaraiFontFamily
+    AppFontPreset.READEX_PRO -> ReadexProFontFamily
+    AppFontPreset.IBM_PLEX_ARABIC -> IbmPlexArabicFontFamily
     AppFontPreset.PLUS_JAKARTA -> PlusJakartaSansFontFamily
+    AppFontPreset.DM_SANS -> DmSansFontFamily
+    AppFontPreset.SPACE_GROTESK -> SpaceGroteskFontFamily
     AppFontPreset.OUTFIT -> OutfitFontFamily
     AppFontPreset.PLAYFAIR -> PlayfairDisplayFontFamily
     AppFontPreset.JETBRAINS_MONO -> JetBrainsMonoFamily

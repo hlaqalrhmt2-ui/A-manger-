@@ -39,6 +39,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -317,6 +321,9 @@ fun FloatingFpsHudCard(
 
             // Floating HUD Opacity, Position Presets & Ghost Touch Lock
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                var localOpacity by remember(graphicsConfig.overlayOpacity) {
+                    mutableFloatStateOf(graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -327,14 +334,15 @@ fun FloatingFpsHudCard(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "${(graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f) * 100f).roundToInt()}%",
+                        text = "${(localOpacity * 100f).roundToInt()}%",
                         style = MonoMetricSmall,
                         color = tc.cpuAccent
                     )
                 }
                 Slider(
-                    value = graphicsConfig.overlayOpacity.coerceIn(0.25f, 1.0f),
-                    onValueChange = onChangeOverlayOpacity,
+                    value = localOpacity,
+                    onValueChange = { localOpacity = it },
+                    onValueChangeFinished = { onChangeOverlayOpacity(localOpacity) },
                     valueRange = 0.25f..1.0f,
                     colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
                     modifier = Modifier.testTag("overlay_opacity_slider")
@@ -640,21 +648,29 @@ fun ProGraphicsAndFrameGenCard(
 
             // Custom Render Scale (60%..200%) & Contrast Clarity Sliders
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                var localScale by remember(graphicsConfig.renderScalePercent) {
+                    mutableFloatStateOf(graphicsConfig.renderScalePercent.toFloat().coerceIn(60f, 200f))
+                }
+                var localSharpness by remember(graphicsConfig.sharpnessPercent) {
+                    mutableFloatStateOf(graphicsConfig.sharpnessPercent.toFloat())
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val scalePct = localScale.roundToInt()
                     val scaleModeHint = when {
-                        graphicsConfig.renderScalePercent > 100 -> "مضاعفة الدقة (Super Res)"
-                        graphicsConfig.renderScalePercent < 100 -> "تخفيف الرندر للألعاب"
+                        scalePct > 100 -> "مضاعفة الدقة (Super Res)"
+                        scalePct < 100 -> "تخفيف الرندر للألعاب"
                         else -> "الدقة الأصلية"
                     }
                     Text(scaleModeHint, style = MaterialTheme.typography.bodySmall)
-                    Text("${graphicsConfig.renderScalePercent}%", style = MonoMetricSmall, color = tc.cpuAccent)
+                    Text("${scalePct}%", style = MonoMetricSmall, color = tc.cpuAccent)
                 }
                 Slider(
-                    value = graphicsConfig.renderScalePercent.toFloat().coerceIn(60f, 200f),
-                    onValueChange = { onChangeRenderScale(it.roundToInt()) },
+                    value = localScale,
+                    onValueChange = { localScale = it },
+                    onValueChangeFinished = { onChangeRenderScale(localScale.roundToInt()) },
                     valueRange = 60f..200f,
                     colors = SliderDefaults.colors(thumbColor = tc.cpuAccent, activeTrackColor = tc.cpuAccent),
                     modifier = Modifier.testTag("upscale_render_scale_slider")
@@ -665,11 +681,12 @@ fun ProGraphicsAndFrameGenCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("توازن الاستجابة وتخفيف الحرارة", style = MaterialTheme.typography.bodySmall)
-                    Text("${graphicsConfig.sharpnessPercent}%", style = MonoMetricSmall, color = tc.ramAccent)
+                    Text("${localSharpness.roundToInt()}%", style = MonoMetricSmall, color = tc.ramAccent)
                 }
                 Slider(
-                    value = graphicsConfig.sharpnessPercent.toFloat(),
-                    onValueChange = { onChangeSharpness(it.roundToInt()) },
+                    value = localSharpness,
+                    onValueChange = { localSharpness = it },
+                    onValueChangeFinished = { onChangeSharpness(localSharpness.roundToInt()) },
                     valueRange = 0f..100f,
                     colors = SliderDefaults.colors(thumbColor = tc.ramAccent, activeTrackColor = tc.ramAccent),
                     modifier = Modifier.testTag("upscale_sharpness_slider")
